@@ -23,8 +23,8 @@ class DmeCodingScopes(unittest.TestCase):
     def setUp(self):
         self.rows = json.loads(SCOPES.read_text())['profiles']
 
-    def test_twelve_explicit_981_scopes_keep_all_twenty_eight_factory_blocks(self):
-        self.assertEqual(len(self.rows),12)
+    def test_reviewed_981_scopes_keep_all_twenty_eight_factory_blocks(self):
+        self.assertEqual(len(self.rows),13)
         for row in self.rows:
             p,s,c,g = model(row)
             scope,groups = complete_dme_scope(p,s,c,g)
@@ -32,6 +32,16 @@ class DmeCodingScopes(unittest.TestCase):
             self.assertEqual(len(groups),28)
             self.assertEqual([v['expectedTotalBytes'] for v in groups],
                              [v['bytes'] for v in scope['requestLengths']])
+
+    def test_factory_state_has_its_own_exact_version_and_stays_981_only(self):
+        row=next(r for r in self.rows if r['profileId'].endswith(':SDI9_1_Werksdatensatz'))
+        self.assertEqual(row['identityConstraints'],{'versionRules':['C000']})
+        self.assertEqual(row['generations'],['981'])
+        p,s,c,g=model(row)
+        self.assertEqual(complete_dme_scope(p,s,c,g)[0],row['completeScopeSource'])
+        for change in (dict(generation='982'),dict(identityConstraints={'versionRules':['W300']})):
+            with self.assertRaisesRegex(ValueError,'coding-complete-scope-unqualified'):
+                complete_dme_scope(p,s,{**c,**change},g)
 
     def test_wrong_vehicle_route_session_version_or_identity_layout_is_rejected(self):
         p,s,c,g = model(self.rows[0])
@@ -53,8 +63,8 @@ class DmeCodingScopes(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'coding-complete-scope-conflict'):
                 complete_dme_scope(p,s,c,bad)
 
-    def test_other_models_and_factory_or_unprogrammed_states_are_not_approved(self):
+    def test_remaining_generic_and_unprogrammed_states_are_not_approved(self):
         p,s,c,g = model(self.rows[0])
         for name in ('DME_BDE_Continental_BaseSys','SDI_9_1_unprogrammiert',
-                     'SDI9_1_Werksdatensatz','SDI9_1_991_3_8L_EU5','DME_BDE_Continental'):
+                     'SDI9_1_991_3_8L_EU5','DME_BDE_Continental'):
             self.assertIsNone(complete_dme_scope({'profileId':'9x1:DME_BDE_Continental:'+name},s,c,g))

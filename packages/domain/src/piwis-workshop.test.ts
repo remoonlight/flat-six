@@ -1,11 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { buildWorkshopPreview, type WorkshopFlashRule, type WorkshopPreviewInput } from "./piwis-workshop.js";
+import { buildWorkshopPreview, PSM_ROLLER_MODES, type WorkshopFlashRule, type WorkshopPreviewInput } from "./piwis-workshop.js";
 
 const rule: WorkshopFlashRule = { id: "test-rule", generation: "982", ecu: "DME", description: "982 test",
   conditions: [{ field: "PRODUKTSCHLUESSEL", values: ["TEST"] }],
   targets: [{ logicalLink: "DME_UDS", softwarePartNumber: "TEST-SW", session: null }], source: "fixture.xml" };
 
 describe("PIWIS offline preparation", () => {
+  it("distinguishes all four roller choices without claiming that leaving diagnostics stops them", () => {
+    expect(PSM_ROLLER_MODES.map(mode => mode.id)).toEqual([
+      "single-axle-persistent", "two-axle-persistent", "single-axle-ignition-cycle", "two-axle-ignition-cycle",
+    ]);
+    expect(PSM_ROLLER_MODES.map(mode => mode.label.startsWith("单轴"))).toEqual([true, false, true, false]);
+    for (const mode of PSM_ROLLER_MODES.filter(mode => mode.id.endsWith("ignition-cycle"))) {
+      expect(mode.description).toContain("软件复位或停止请求");
+      expect(mode.description).not.toContain("退出客户诊断");
+    }
+  });
   it("rejects other families and unknown functions", () => {
     expect(() => buildWorkshopPreview({ generation: "991.2", functionId: "psm-roller" } as unknown as WorkshopPreviewInput)).toThrow("generation-unsupported");
     expect(() => buildWorkshopPreview({ generation: "981", functionId: "unknown" })).toThrow("function-unknown");

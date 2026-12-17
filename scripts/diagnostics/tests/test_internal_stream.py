@@ -12,6 +12,58 @@ from scripts.diagnostics.can_monitor import ALLOWED
 
 
 class TestInternalStream(unittest.TestCase):
+    def test_control_failures_during_configuration_are_distinguished_from_normal_stop(self):
+        from scripts.diagnostics.tests.test_elm_internal import ElmPort
+        for model, port_type in [('OBDLink MX+', Port), ('ELM327', ElmPort)]:
+            for lines, expected in [(['{"action":"receive-start"}\n'], 'internal-control-invalid'),
+                    (['x' * 4097], 'internal-control-limit'),
+                    ([json.dumps({'action': 'receive-start', 'receiveBatchId': 'queued-' + str(n),
+                        'receiveMilliseconds': 1000}) + '\n' for n in range(9)], 'internal-control-queue-limit'),
+                    ([''], None), (['{"action":"stop"}\n'], None)]:
+                with self.subTest(model=model, expected=expected):
+                    ready, entered = threading.Event(), threading.Event()
+                    class Input:
+                        def __init__(inner): inner.lines = iter(lines); inner.thread = None
+                        def readline(inner, limit):
+                            inner.thread = threading.current_thread(); entered.set()
+                            if not ready.wait(1): raise RuntimeError('SYNTHETIC setup signal missing')
+                            return next(inner.lines, '')
+                    control = Input()
+                    class DuringSetup(port_type):
+                        def read(inner, amount):
+                            data = super().read(amount)
+                            if data and not ready.is_set():
+                                self.assertTrue(entered.wait(1)); ready.set()
+                                control.thread.join(1); self.assertFalse(control.thread.is_alive())
+                            return data
+                    clock, output = Clock(), io.StringIO(); port = DuringSetup(clock)
+                    result = run_internal_monitor(MX, 'drive', stdout=output, stdin=control,
+                        port=port, clock=clock, max_reads=1, adapter_model=model)
+                    rows = [json.loads(line) for line in output.getvalue().splitlines()]
+                    self.assertEqual(result, 1 if expected else 0)
+                    if expected:
+                        self.assertTrue(any(row.get('error') == expected for row in rows), rows)
+                    else:
+                        self.assertFalse(any(row['type'] == 'error' for row in rows))
+                    self.assertEqual(rows[-1]['type'], 'stopped')
+                    self.assertEqual(rows[-1]['restoration']['errors'], [])
+                    self.assertNotIn(b'STM\r', port.writes); self.assertNotIn(b'ATMA\r', port.writes)
+                    self.assertTrue(port.closed)
+
+    def test_interrupted_port_read_without_cancellation_is_a_transport_error(self):
+        clock, output = Clock(), io.StringIO()
+        class InterruptedPort(Port):
+            def read(inner, amount):
+                if inner.writes and inner.writes[-1] == b'STM\r':
+                    raise InterruptedError('SYNTHETIC interrupted serial read')
+                return super().read(amount)
+        port = InterruptedPort(clock)
+        result = run_internal_monitor(MX, 'drive', stdout=output, port=port, clock=clock, max_reads=1)
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(result, 1)
+        self.assertTrue(any(row.get('error') == 'port-io:SYNTHETIC interrupted serial read' for row in rows))
+        self.assertTrue(port.closed)
+
     def test_dense_serial_reads_publish_bounded_events_without_losing_frames(self):
         # A real 4096-byte read can contain 1024 zero-byte CAN frames, or
         # 585 one-byte frames. The desktop accepts at most 512 per event.

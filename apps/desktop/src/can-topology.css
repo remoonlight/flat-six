@@ -4,15 +4,6 @@
   gap: 10px;
 }
 
-.topo-banner {
-  margin: 0;
-}
-
-.topo-switch-row {
-  display: flex;
-  align-items: center;
-}
-
 .topo-detail-col {
   display: flex;
   flex-direction: column;
@@ -50,65 +41,11 @@
   font-weight: 650;
 }
 
-.topo-primary,
 .topo-secondary {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
-}
-
-.topo-confirm {
-  border: 1px solid var(--line);
-  padding: 8px;
-  margin-bottom: 10px;
-  font-size: 13px;
-}
-
-.topo-confirm p {
-  margin: 0 0 8px;
-}
-
-.topo-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  align-items: end;
-}
-
-.topo-toolbar label {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 12px;
-}
-
-.topo-toolbar .btn,
-.topo-toolbar select,
-.topo-toolbar input {
-  font-size: 13px;
-}
-
-.topo-toolbar input[type="search"],
-.topo-toolbar input[type="text"] {
-  min-width: 8rem;
-}
-
-.topo-adv {
-  font-size: 12px;
-}
-
-.topo-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  margin-top: 6px;
-}
-
-.topo-checks label {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
 }
 
 .topo-legend {
@@ -117,14 +54,6 @@
   gap: 6px 12px;
   font-size: 12px;
   color: var(--muted);
-}
-
-.topo-swatch {
-  display: inline-block;
-  width: 0.7em;
-  height: 2px;
-  margin-right: 4px;
-  vertical-align: middle;
 }
 
 .topo-layout {
@@ -192,7 +121,6 @@
 }
 .topo-bus-track > .topo-chip:nth-child(odd)::after { top: 100%; }
 .topo-bus-track > .topo-chip:nth-child(even)::after { bottom: 100%; }
-.topo-empty { grid-column: 1 / -1; }
 .topo-chip:hover,
 .topo-chip:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent);
@@ -301,16 +229,6 @@
 .topo-detail h3 {
   margin-top: 0;
 }
-
-.topo-raw {
-  white-space: pre-wrap;
-  font-size: 11px;
-  max-height: 14rem;
-  overflow: auto;
-}
-
-.topo-banner { font-size: 13px; }
-.topo-adv { margin-top: 10px; }
 .topo-layout .panel { margin: 0; }
 
 .topo-map-heading { padding: 0 0 16px; }
@@ -327,8 +245,6 @@
 .topo-list td { overflow-wrap: anywhere; }
 .topo-list tr[data-kind="dtc"] td:first-child { border-left: 4px solid #c62828; }
 .topo-list tr[data-kind="dtc"] td:last-child { color: #c62828; font-weight: 650; }
-.topo-confirm { background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
-.topo-confirm p { line-height: 1.6; }
 @container (max-width: 430px) {
   .topo-map { grid-template-columns: 48px 2px minmax(0, 1fr); }
   .topo-spine-v { width: 6px; }

@@ -1,6 +1,6 @@
 export type CodingField = { id:string;name:string;group:string;sourceGroup?:string;description?:string;editable:boolean;currentOptionId:string|null;currentDisplay:string;options:{id:string;label:string}[];numeric?:{minimum:string;maximum:string;currentValue:string|null;unit:string};text?:{length:number;minimumLength?:number;termination?:'ZERO';encoding:'ASCII'|'ISO-8859-1'|'ISO-8859-2';currentValue:string|null} };
 export function codingFieldName(field:CodingField):string;
-export type CodingSnapshot = {ecu:string;readId:string;identity:{generation:'981'|'982';vin:string;ecu:string;hardware:string;software:string};sourceHash:string;completeOriginal:true;sourceQualified:true;freshRead:true;desktopBackupSaved:true;desktopPath?:string;canWrite:boolean;canRestore:boolean;canPreviewRestore?:boolean;fields:CodingField[]};
+export type CodingSnapshot = {ecu:string;readId:string;identity:{generation:'981'|'982';vin:string;ecu:string;hardware:string;software:string;unitIdentifiers?:{requestHex:string;pduHex:string}[]};sourceHash:string;completeOriginal:true;sourceQualified:true;freshRead:true;desktopBackupSaved:true;desktopPath?:string;canWrite:boolean;canRestore:boolean;canPreviewRestore?:boolean;reconciliation?:'completed'|'not-written'|'foreign-change';fields:CodingField[]};
 export type CodingEdit={fieldId:string;name:string;label:string;unresolved:boolean}&({optionId:string;physicalValue?:never;textValue?:never}|{physicalValue:string;optionId?:never;textValue?:never}|{textValue:string;optionId?:never;physicalValue?:never});
 export type CodingReviewChange={fieldId:string}&({beforeOptionId:string|null;targetOptionId:string;beforePhysicalValue?:never;targetPhysicalValue?:never;beforeTextValue?:never;targetTextValue?:never}|{beforePhysicalValue:string|null;targetPhysicalValue:string;beforeOptionId?:never;targetOptionId?:never;beforeTextValue?:never;targetTextValue?:never}|{beforeTextValue:string|null;targetTextValue:string;beforeOptionId?:never;targetOptionId?:never;beforePhysicalValue?:never;targetPhysicalValue?:never});
 export type CodingReviewInput={id:string;readId:string;mode:'edit'|'restore';canExecute:boolean;changes:CodingReviewChange[];conditions:string[];rawDiffs:{name:string;beforeHex:string;targetHex:string}[]};
@@ -11,7 +11,7 @@ export type CodingDraft={snapshot:CodingSnapshot|null;edits:CodingEdit[];numeric
 export function acceptCodingSnapshot(input:unknown,ecu:string):CodingSnapshot;
 export function createCodingDraft():CodingDraft;
 export function codingDraftDirty(state:CodingDraft):boolean;
-export function acceptCodingRead(state:CodingDraft,input:unknown,ecu:string,preserveEdits?:boolean):CodingDraft;
+export function acceptCodingRead(state:CodingDraft,input:unknown,ecu:string,preserveEdits?:boolean,retainMatchingEdits?:boolean):CodingDraft;
 export function codingReadFailed(state:CodingDraft):CodingDraft;
 export function discardCodingEdits(state:CodingDraft):CodingDraft;
 export function editCodingChoice(state:CodingDraft,fieldId:string,optionId:string):CodingDraft;

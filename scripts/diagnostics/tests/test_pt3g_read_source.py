@@ -25,7 +25,9 @@ def fixture():
     for index,name in enumerate(names):
         param=ET.SubElement(doc,'COMPARAM',EID=name)
         for tag,text in dict(ID=str(index),SHORT_NAME=name,DATA_TYPE='PDU_PT_UNUM32',
-            CLASS='UNIQUE_ID' if name in source.UNIQUE or name in ('CP_CanPhysReqId','CP_CanRespUSDTId') else 'COM',LAYER='PHYSICAL' if name=='CP_Baudrate' else 'TRANSPORT',DEFAULT_VALUE='0').items():
+            CLASS=('BUSTYPE' if name in ('CP_Baudrate','CP_ListenOnly') else
+                   'UNIQUE_ID' if name in source.UNIQUE or name in ('CP_CanPhysReqId','CP_CanRespUSDTId') else 'COM'),
+            LAYER='PHYSICAL' if name in ('CP_Baudrate','CP_ListenOnly') else 'TRANSPORT',DEFAULT_VALUE='0').items():
             ET.SubElement(param,tag).text=text
     for index,(_,resource_name,protocol_name,_,_) in enumerate(source.RESOURCES):
         eid='resource'+str(index);protocol_eid='protocol'+str(index)
@@ -38,8 +40,8 @@ def fixture():
         protocol=ET.SubElement(doc,'PROTOCOL',EID=protocol_eid)
         ET.SubElement(protocol,'SHORT_NAME').text=protocol_name;ET.SubElement(protocol,'ID').text=str(index+1)
         for name in names:
-            if name=='CP_Baudrate' and index:continue
-            ref=ET.SubElement(bus if name=='CP_Baudrate' else protocol,'COMPARAM_REF')
+            if name in ('CP_Baudrate','CP_ListenOnly') and index:continue
+            ref=ET.SubElement(bus if name in ('CP_Baudrate','CP_ListenOnly') else protocol,'COMPARAM_REF')
             ET.SubElement(ref,'COMPARAM',IDREF=name)
             for tag,text in (('DEFAULT_VALUE','1' if name=='CP_TesterPresentHandling' else '0'),('MIN_VALUE','0'),('MAX_VALUE','4294967295')):ET.SubElement(ref,tag).text=text
     return doc
@@ -54,10 +56,13 @@ class Pt3gReadSourceTests(unittest.TestCase):
                 return source.read_source_contract(path)
 
     def test_named_routes_and_parameter_candidates_keep_all_vehicle_gates_closed(self):
-        out=self.contract();self.assertEqual(len(out['routes']),3);self.assertEqual(len(out['objectQueries']),25)
+        out=self.contract();self.assertEqual(len(out['routes']),3);self.assertEqual(len(out['objectQueries']),26)
         for route in out['routes']:
             settings={r['name']:r for r in route['parameters']}
             self.assertEqual(settings['CP_Baudrate']['candidateValue'],500000)
+            self.assertEqual(settings['CP_ListenOnly']['candidateValue'],0)
+            self.assertEqual(settings['CP_ListenOnly']['parameterClass'],'BUSTYPE')
+            self.assertEqual(settings['CP_ListenOnly']['layer'],'PHYSICAL')
             self.assertEqual(settings['CP_TesterPresentHandling']['defaultValue'],'1')
             self.assertEqual(settings['CP_TesterPresentHandling']['candidateValue'],0)
             self.assertEqual(settings['CP_RepeatReqCountApp']['candidateValue'],0)
@@ -85,7 +90,8 @@ class Pt3gReadSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'pin-mismatch'):self.contract(doc)
         doc=fixture();doc.find('PROTOCOL/COMPARAM_REF/COMPARAM').set('IDREF','missing')
         with self.assertRaisesRegex(ValueError,'reference-missing'):self.contract(doc)
-        for name,tag,value in (('CP_CanPhysReqId','CLASS','COM'),('CP_Baudrate','DATA_TYPE','PDU_PT_BYTEFIELD')):
+        for name,tag,value in (('CP_CanPhysReqId','CLASS','COM'),('CP_Baudrate','DATA_TYPE','PDU_PT_BYTEFIELD'),
+                               ('CP_ListenOnly','CLASS','COM'),('CP_ListenOnly','LAYER','TRANSPORT')):
             doc=fixture();doc.find(f"COMPARAM[@EID='{name}']/{tag}").text=value
             with self.assertRaisesRegex(ValueError,'contract-invalid'):self.contract(doc)
         doc=fixture();doc.find('BUSTYPE/COMPARAM_REF/MAX_VALUE').text='250000'

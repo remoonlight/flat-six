@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 const document = JSON.parse(readFileSync(new URL('../../../scripts/diagnostics/uds-coding-scopes.json',import.meta.url),'utf8'));
-if (document.schemaVersion !== 1 || document.kind !== 'reviewed-source-coding-read-scopes' || document.profiles.length !== 154)
+if (document.schemaVersion !== 1 || document.kind !== 'reviewed-source-coding-read-scopes' || document.profiles.length !== 173)
   throw new Error('coding-source-manifest-invalid');
 const decorate = row => ({...row,scopeSha256:row.completeScopeSource.sha256,identityRequests:row.identityFields.map(v=>v.requestHex)});
 export const UDS_CODING_SOURCES = Object.freeze(Object.fromEntries(document.profiles.map(row=>[row.profileId,decorate(row)])));

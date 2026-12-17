@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   WORKSHOP_FUNCTIONS,
-  type RollerPersistence, type WorkshopGeneration, type WorkshopSection,
+  PSM_ROLLER_MODES, type PsmRollerMode, type WorkshopGeneration, type WorkshopSection,
 } from "@porsche981/domain";
 import { obdFunctionLabel } from "../obd/function-label";
 import { WorkshopExecutionPanel } from "../obd/WorkshopExecutionPanel";
@@ -17,7 +17,7 @@ export function PiwisWorkshopPage({ section: selectedSection, embedded = false, 
   const section = selectedSection ?? localSection;
   const [query, setQuery] = useState("");
   const [activeId, setActiveId] = useState("psm-roller");
-  const [persistence, setPersistence] = useState<RollerPersistence>("ignition-cycle");
+  const [rollerMode, setRollerMode] = useState<PsmRollerMode | "">("");
   const [flowVisible, setFlowVisible] = useState(false);
   const [readyFunctionId, setReadyFunctionId] = useState("");
 
@@ -30,8 +30,10 @@ export function PiwisWorkshopPage({ section: selectedSection, embedded = false, 
     (!functionId || f.id === functionId) &&
     `${f.name} ${f.german} ${f.ecu} ${f.summary}`.toLowerCase().includes(query.trim().toLowerCase())), [section, query, functionId]);
   const active = functions.find((f) => f.id === activeId) ?? functions[0];
-  const executionReady = readyFunctionId === active?.id;
-  const setExecutionReady = useCallback((ready: boolean) => setReadyFunctionId(ready ? active?.id || "" : ""), [active?.id]);
+  const executionKey = `${active?.id}:${generation}:${active?.id === "psm-roller" ? rollerMode : ""}`;
+  const executionReady = readyFunctionId === executionKey;
+  const setExecutionReady = useCallback((ready: boolean) => setReadyFunctionId(ready ? executionKey : ""), [executionKey]);
+  useEffect(() => { setRollerMode(""); }, [active?.id, generation]);
 
   function changeSection(next: WorkshopSection) {
     setSection(next); setQuery(""); setActiveId(next === "maintenance" ? "psm-roller" : "program-dme");
@@ -62,18 +64,20 @@ export function PiwisWorkshopPage({ section: selectedSection, embedded = false, 
       </section>}
       {active && <section className="panel workshop-detail" data-testid="workshop-detail">
         <span className="workshop-module">{active.ecu} · {combined ? "981 / 982" : generation}</span><h3>{obdFunctionLabel(active.name, active.section === "maintenance" && executionReady)}</h3>
-        {active.section === "maintenance" && <WorkshopExecutionPanel key={`${active.id}:${generation}`} functionId={active.id} generation={generation}
-          persistence={active.id === "psm-roller" ? persistence : undefined} onReady={setExecutionReady} onVisibleChange={setFlowVisible} />}
+        {active.section === "maintenance" && <WorkshopExecutionPanel key={executionKey} functionId={active.id} generation={generation}
+          rollerMode={active.id === "psm-roller" ? rollerMode || undefined : undefined} onReady={setExecutionReady} onVisibleChange={setFlowVisible} />}
         {!flowVisible && <>
         <p className="muted">{active.german} · {EVIDENCE[active.evidence]}</p>
         <p>{active.summary}</p>
         {combined ? (["981", "982"] as const).map((family) => active.familyNotes?.[family] && <p key={family} className="workshop-status" data-testid="workshop-family-note">{family}：{active.familyNotes[family]}</p>) : active.familyNotes?.[generation] && <p className="workshop-status" data-testid="workshop-family-note">{active.familyNotes[generation]}</p>}
         {active.id === "psm-roller" && <div className="workshop-roller">
           <p><strong>当前滚筒状态：</strong>未读取</p>
-          <label>保持方式<select aria-label="滚筒保持方式" value={persistence} onChange={(e) => setPersistence(e.target.value as RollerPersistence)}>
-            <option value="ignition-cycle">下次点火周期／软件复位／退出客户诊断时结束</option><option value="persistent">跨点火周期保持</option>
+          <label>滚筒模式<select aria-label="滚筒模式" value={rollerMode} onChange={(e) => setRollerMode(e.target.value as PsmRollerMode | "")}>
+            <option value="">请选择模式</option>
+            {PSM_ROLLER_MODES.map(mode => <option key={mode.id} value={mode.id}>{mode.label}</option>)}
           </select></label>
-          <p className="muted">保持方式来自 PSM 配置；启用前需核实当前版本支持，结束后需读取并确认退出状态。</p>
+          {rollerMode && <p data-testid="workshop-mode-description">{PSM_ROLLER_MODES.find(mode => mode.id === rollerMode)?.description}</p>}
+          <p className="muted">模式来自已核对的原厂参数定义；启用前需核实当前版本支持，结束后需读取并确认退出状态。</p>
           {!executionReady && <div className="row">{["启用滚筒模式", "读取滚筒状态", "退出滚筒模式"].map(name => <button key={name} disabled>{obdFunctionLabel(name, false)}</button>)}</div>}
         </div>}
         {!!active.dependencies.length && <div className="workshop-dependencies"><strong>流程依赖</strong><ul>{active.dependencies.map((s) => <li key={s}>{s}</li>)}</ul></div>}

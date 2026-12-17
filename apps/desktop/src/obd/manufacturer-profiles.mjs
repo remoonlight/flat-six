@@ -189,6 +189,11 @@ const faultReadTargets = profileId => FAULT_ONLY_PROFILES.has(profileId)
   ? [].concat(FAULT_ONLY_PROFILES.get(profileId)) : liveReadTargets(profileId);
 const faultProfileFitsGeneration = (profileId,generation) => FAULT_ONLY_PROFILES.has(profileId)
   ? ['981','982'].includes(generation) : profileFitsGeneration(profileId,generation);
+const IDENTITY_ONLY_PROFILES = new Map([['9x1:SWSG:unprogrammiertes_SG',[47,48]]]);
+const identityReadTargets = profileId => IDENTITY_ONLY_PROFILES.get(profileId) || liveReadTargets(profileId);
+const identityProfileFitsGeneration = (profileId,generation) => IDENTITY_ONLY_PROFILES.has(profileId)
+  ? ['981','982'].includes(generation) : profileFitsGeneration(profileId,generation);
 
 export { READ_PROFILES, LIVE_READ_PROFILES, liveReadTargets, profileFitsGeneration,
-  FAULT_ONLY_PROFILES, faultReadTargets, faultProfileFitsGeneration };
+  FAULT_ONLY_PROFILES, faultReadTargets, faultProfileFitsGeneration,
+  IDENTITY_ONLY_PROFILES, identityReadTargets, identityProfileFitsGeneration };

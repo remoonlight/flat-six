@@ -96,7 +96,7 @@ class DpuConfigurationTests(unittest.TestCase):
                               ('ISO_OBD_on_ISO_15765_4',0x7df,0x7e8)):
             driver=DriverStorage();driver.native.create_link(protocol,tx,rx)
             self.assertEqual(driver.calls[-1],'PDUConnect');self.assertTrue(driver.native.online)
-            self.assertEqual(driver.param_gets,33);self.assertEqual(driver.table_gets,2)
+            self.assertEqual(driver.param_gets,36);self.assertEqual(driver.table_gets,2)
             self.assertEqual(driver.parameters['CP_RequestAddrMode'],2 if tx==0x7df else 1)
             for name in ('CP_TesterPresentHandling','CP_RepeatReqCountApp','CP_RepeatReqCountTrans',
                          'CP_RC21Handling','CP_RC23Handling'):self.assertEqual(driver.parameters[name],0)

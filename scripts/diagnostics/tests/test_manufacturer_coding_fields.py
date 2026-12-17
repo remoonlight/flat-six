@@ -50,25 +50,22 @@ class CodingDisplayTests(unittest.TestCase):
         with patch('scripts.diagnostics.manufacturer_coding_fields.ANCHORS',{'variants':hashlib.sha256(self.file.read_bytes()).hexdigest()}):
             self.blocks[0]['dataHex']='4F4C44210058595A'
             shown=coding_display_fields(self.source,self.blocks,lambda:None,draft_choices=True)[0]
-            self.assertEqual(shown['text'],dict(length=7,minimumLength=0,termination='ZERO',encoding='ISO-8859-2',currentValue='OLD!'))
-            self.assertFalse(coding_display_fields(self.source,self.blocks,lambda:None)[0]['editable'])
-            draft=coding_edit_draft(self.source,self.blocks,[dict(fieldId='100',textValue='')],lambda:None)
-            self.assertEqual(draft['blocks'][0]['afterHex'],'004C44210058595A')
-            self.assertEqual(draft['blocks'][0]['beforeHex'],self.blocks[0]['dataHex'])
+            self.assertFalse(shown['editable']);self.assertNotIn('text',shown)
+            self.assertEqual(shown['currentDisplay'],'OLD!')
+            with self.assertRaisesRegex(ValueError,'coding-text-legal-domain-unqualified'):
+                coding_edit_draft(self.source,self.blocks,[dict(fieldId='100',textValue='NEW!')],lambda:None)
+
     def test_fixed_text_metadata_is_private_source_editing_only(self):
         self.record['formula']='IDENTICAL:Standar,BitMask=0,BaseDataType=A_ASCIISTRING,BitLength=32,Encoding=ISO-8859-2,HighLow=1,Radix=10,DataType=A_UNICODE2STRING,Precision=null;'
         self.file.write_text(json.dumps(variant([self.record]))+'\n')
-        self.anchor.stop();self.anchor=patch('scripts.diagnostics.manufacturer_coding_fields.ANCHORS',{'variants':hashlib.sha256(self.file.read_bytes()).hexdigest()})
-        self.anchor.start();self.addCleanup(self.anchor.stop)
-        self.blocks[0]['dataHex']='4F4C4421'
-        shown=coding_display_fields(self.source,self.blocks,lambda:None,draft_choices=True)[0]
-        self.assertEqual(shown['text'],dict(length=4,encoding='ISO-8859-2',currentValue='OLD!'))
-        self.assertTrue(shown['editable']);self.assertEqual(shown['options'],[])
-        self.assertFalse(coding_display_fields(self.source,self.blocks,lambda:None)[0]['editable'])
-        draft=coding_edit_draft(self.source,self.blocks,[dict(fieldId='100',textValue='NEW!')],lambda:None)
-        self.assertEqual(draft['blocks'][0]['afterHex'],'4E455721')
-        self.blocks[0]['dataHex']='4F4C0000'
-        self.assertIsNone(coding_display_fields(self.source,self.blocks,lambda:None,draft_choices=True)[0]['text']['currentValue'])
+        with patch('scripts.diagnostics.manufacturer_coding_fields.ANCHORS',{'variants':hashlib.sha256(self.file.read_bytes()).hexdigest()}):
+            self.blocks[0]['dataHex']='4F4C4421'
+            shown=coding_display_fields(self.source,self.blocks,lambda:None,draft_choices=True)[0]
+            self.assertFalse(shown['editable']);self.assertNotIn('text',shown)
+            self.assertEqual(shown['currentDisplay'],'OLD!')
+            with self.assertRaisesRegex(ValueError,'coding-text-legal-domain-unqualified'):
+                coding_edit_draft(self.source,self.blocks,[dict(fieldId='100',textValue='NEW!')],lambda:None)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

@@ -66,6 +66,51 @@ const hs = (volts = 12.6, at = 1000) =>
     at,
   }) + "\n";
 
+// The capability label and connection admission must use the same profile.
+// Hardware identity is checked separately by the actual Python worker.
+for (const [id, brand, network, supported] of [
+  ["bt:001122334455", "OBDLink MX+", "drive", true],
+  ["bt:001122334455", "OBDLink", "drive", true],
+  ["usb:" + "a".repeat(64), "OBDLink", "drive", true],
+  ["vnci:10001", "VNCI", "drive", true],
+  ["usb:" + "a".repeat(64), "OBDLink MX+", "drive", false],
+  ["bt:001122334455", "OBDLink", "chassis", false],
+  ["usb:" + "a".repeat(64), "OBDLink", "comfort", false],
+  ["vnci:10001", "VNCI", "crash", false],
+  ["pt3g:10001", "PT3G", "drive", false],
+  ["bt:001122334455", "vLinker", "drive", true],
+  ["usb:" + "a".repeat(64), "vLinker", "drive", true],
+  ["bt:001122334455", "vLinker", "comfort", false],
+  ["bt:001122334455", "ELM327", "drive", true],
+  ["usb:" + "a".repeat(64), "ELM327", "drive", true],
+  ["bt:001122334455", "ELM327", "chassis", false],
+  ["bt:001122334455", "OBDKey", "drive", false],
+]) {
+  const d = { id, brand, available: true, paired: id.startsWith("bt:") };
+  let spawns = 0, input = "";
+  const m = manager({ listFn: async () => ({ devices: [d] }), monitorSpawnFn: () => {
+    spawns++;
+    const child = fakeChild(); child.stdin.on("data", bytes => { input += String(bytes); });
+    return child;
+  } });
+  try {
+    await m.handle({ action: "list" });
+    assert.equal((await m.handle({ action: "select", deviceId: id })).ok, true);
+    await m.handle({ action: "configure", purpose: "internal", canNetwork: network });
+    assert.equal(m.snapshot().internalSupported, supported, `${brand}/${id}/${network}`);
+    const result = await m.handle({ action: "connect" });
+    assert.equal(result.ok, supported);
+    assert.equal(spawns, supported ? 1 : 0);
+    if (supported) {
+      const request = JSON.parse(input.trim());
+      assert.equal(request.adapterModel, brand);
+      assert.equal(request.deviceId, id);
+      assert.equal(request.receiveMilliseconds, 0, "connecting must remain standby");
+    } else assert.equal(result.error, "internal_profile_not_qualified");
+  } finally { await m.shutdown(); }
+}
+console.log("PASS internal profile admission/capability: MX+, LX/MC/FS Bluetooth, SX/EX/FS USB, ELM327 Bluetooth/USB and VNCI; unsupported heads/networks remain blocked");
+
 // Terminating a handshake uses the existing disconnect route, including native
 // heads. Late output cannot revive the connection while cleanup is pending.
 for (const waitingDevice of [device,
@@ -181,7 +226,7 @@ const processManager = manager({
 await select(processManager);
 await processManager.handle({ action: "connect" });
 assert.match(String(processGate.owner()), /^monitor:/);
-child.stdout.emit("data", Buffer.alloc(65 * 1024, 65));
+child.stdout.emit("data", Buffer.alloc(129 * 1024, 65));
 assert.equal(child.killed, true);
 assert.match(String(processGate.owner()), /^monitor:/, "retain lock before child closes");
 child.exitCode = 1;
@@ -646,7 +691,7 @@ console.log("obd-connection convergence checks PASS: settings, current devices, 
   await select(conn); await conn.handle({ action: "connect" });
   child.stdout.emit("data", Buffer.from(hs()));
   // A genuinely oversized UTF-8 line must still fail and retain the port lock.
-  child.stdout.emit("data", Buffer.from(JSON.stringify({ note: "测".repeat(25000) }) + "\n"));
+  child.stdout.emit("data", Buffer.from(JSON.stringify({ note: "测".repeat(45000) }) + "\n"));
   assert.equal(conn.snapshot().connectionError, "output_cap");
   assert.equal(conn.snapshot().connected, false);
   assert.equal(child.killed, true); assert.ok(conn.gate.owner());

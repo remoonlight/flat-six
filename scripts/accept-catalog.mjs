@@ -86,6 +86,7 @@ function startBridge(fixture, dbPath) {
       stdio: ["pipe", "pipe", "pipe"],
     });
     let buf = "";
+    child.stdout.setEncoding("utf8");
     let settled = false;
     const timer = setTimeout(() => {
       if (settled) return;
@@ -134,10 +135,10 @@ function stopBridge(child) {
   });
 }
 
-function rpcPartsList(child) {
+function rpcParts(child, method = "parts:list", params = null) {
   return new Promise((resolve, reject) => {
     let buf = "";
-    const timer = setTimeout(() => reject(new Error("parts:list timeout")), 60_000);
+    const timer = setTimeout(() => reject(new Error(`${method} timeout`)), 60_000);
     const onData = (chunk) => {
       buf += String(chunk);
       const lines = buf.split("\n");
@@ -160,7 +161,7 @@ function rpcPartsList(child) {
     };
     child.stdout.on("data", onData);
     child.stdin.write(
-      JSON.stringify({ id: 1, method: "parts:list", params: null }) + "\n",
+      JSON.stringify({ id: 1, method, params }) + "\n",
     );
   });
 }
@@ -245,9 +246,13 @@ async function main() {
 
   try {
     const { child } = await startBridge(fixture, freshDb);
-    let listed;
+    let listed, version;
     try {
-      listed = await rpcPartsList(child);
+      listed = await rpcParts(child);
+      const snapshot = await rpcParts(child, "parts:catalog");
+      version = snapshot.version;
+      assert(version && JSON.stringify(snapshot.parts) === JSON.stringify(listed), "catalog mismatch");
+      assert(await rpcParts(child, "parts:catalog", version) === null, "catalog unchanged");
     } finally {
       await stopBridge(child);
     }
@@ -275,7 +280,12 @@ async function main() {
     );
 
     const { child: child2 } = await startBridge(fixture, freshDb);
-    await stopBridge(child2);
+    try {
+      const next = await rpcParts(child2, "parts:catalog", version);
+      assert(next && next.version !== version && next.parts.length === listed.length, "catalog restart");
+    } finally {
+      await stopBridge(child2);
+    }
     const again = checkCatalogShape(freshDb, fixture);
     assert(again.total === fresh.total, `repeat ${again.total} vs ${fresh.total}`);
 

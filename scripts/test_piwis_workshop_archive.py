@@ -41,6 +41,17 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(containers[0]["selectionBasis"], "shared-platform-system-unverified")
         self.assertEqual(containers[0]["sharedSystem"]["logicalLink"], "BCM_HINTEN")
 
+    def test_platform_service_mapping_is_retained_without_other_model_or_folder_fallback(self):
+        result = selection(self.inventory(["diff-result.xml", "cts-config/diff-result.xml",
+                                           "991/diff-result.xml", "other/diff-result.xml",
+                                           "diff-result.xml.bak"]), {"rules": []})
+        matches = [row for row in result if "diff-result" in row["relativePath"]]
+        self.assertEqual([row["relativePath"] for row in matches], ["diff-result.xml"])
+        self.assertEqual(matches[0]["selectionBasis"], "support-source")
+        self.assertEqual(matches[0]["matchedRuleIds"], [])
+        self.assertIsNone(matches[0]["namedFamily"])
+        self.assertIsNone(matches[0]["sharedSystem"])
+
     def test_archive_path_cannot_escape_or_use_windows_drive(self):
         for name in ["../other.pdx", "/other.pdx", "C:/other.pdx", "a\\other.pdx", "a\nother.pdx"]:
             with self.subTest(name=name), self.assertRaises(ValueError):

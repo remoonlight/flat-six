@@ -121,7 +121,8 @@ try {
   });
   garage.seedDtcIfEmpty(dtcSeed.dtcs);
   garage.seedDtcMissing(dtcSeed.dtcs);
-  garage.applyBundledCatalog(repoRoot);
+  const catalog = dbMod.loadBundledCatalog(repoRoot, garage.getMeta(dbMod.BUNDLED_CATALOG_HASH_KEY));
+  if (catalog) garage.applyLoadedCatalog(catalog);
 } catch (e) {
   console.error("seed failed", e);
 }
@@ -139,6 +140,7 @@ const handlers = {
       interior: payload?.interior ?? null,
       top: payload?.top ?? null,
     }),
+  "parts:catalog": (version) => garage.catalogSnapshot(version),
   "parts:list": () => garage.listParts(),
   "parts:updatePrices": (payload) =>
     garage.updatePartPrices(
@@ -160,6 +162,7 @@ const handlers = {
       pr_label: payload?.pr_label === undefined ? undefined : payload.pr_label,
     }),
   "parts:interval": (partId) => garage.partIntervalStatus(Number(partId)),
+  "service:maintenance": () => garage.getMaintenance(),
   "service:list": () => garage.listServiceRecords(),
   "service:add": (input) => garage.addServiceRecord(input),
   "service:remove": (id) => garage.deleteServiceRecord(Number(id)),
@@ -189,6 +192,12 @@ const handlers = {
   },
   "coding:list": () => garage.listCodingSnapshots(),
   "coding:add": (input) => garage.addCodingSnapshot(input),
+  // Private stdio RPC for a future owned diagnostic client. This is not an
+  // Electron IPC channel and is intentionally absent from preload/renderer.
+  "codingTesterIdentity:getOrCreate": (input) => {
+    if (input !== undefined && input !== null) throw new Error("coding-tester-identity-parameters-forbidden");
+    return garage.codingTesterIdentity.getOrCreate();
+  },
   "locator:map": () => loadLocatorMap(),
   "locator:hotspots": () => flattenHotspots(loadLocatorMap()),
   "locator:systemsDraft": () => {

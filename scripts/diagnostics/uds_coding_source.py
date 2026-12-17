@@ -90,6 +90,8 @@ def complete_uds_scope(profile, source, contract, groups):
                 and contract.get('identityLayoutResolvedByDsn') != row['identityLayoutResolvedByDsn']
             or row.get('transportAddressing') is not None
                 and contract.get('transportAddressing') != row['transportAddressing']
+            or any(key in row and contract.get(key) != row[key] for key in
+                ('sourceBridge','identityOnlyProfile','versionIdentityRequests','identityResponseLengths'))
             or (contract.get('identityRequests') != row['identityLayout'] if 'identityLayout' in row else
                 [(r.get('requestHex'), r.get('record', {}).get('at')) for r in contract.get('identityRequests', [])]
                 != [(r['requestHex'], r['sourceOffset']) for r in row['identityFields']])

@@ -9,6 +9,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import math
 from pathlib import Path
 import struct
 
@@ -35,6 +36,8 @@ REGIONS = {
         ('_Z9testInputSsRSsSsi', 0x33fd8, 4116, '2eb44d71d052c8b9e92119cdf484300b4a46983db5bea077ced0c25c51aa8d51'),
         ('_Z14GetLINEARInforSsRSsRiS_S_i', 0x314a8, 2084, '9c06f1eec1036df8b34c904c6c4d59da30ff10629d4d9b5d9540bce5a4bb3457'),
         ('_Z12GetLINEARAnsSsSsPhiiiRSs', 0x31cd0, 1552, '0bc7ba11cd20ae53ae6fa4714f544569246e0785ba83f6c2f8bd1b08ede8ef47'),
+        ('_Z18GetBitChangAnsDatadPhiiiSs', 0x26d0c, 808, '4a0e3739d01d5aa1d76bdc1d9237876e5346f150220a3986dd836d7514bcfbc9'),
+        ('_Z23GetBitChangAnsDataExBitdPhiii', 0x26b1c, 496, '86953f9b5a30dcd024c814acbab90de35f8adf52e8f813c6ba4f66e22cac1472'),
         ('_Z21GetIDENTICALInputInfoSsRSsSsi', 0x36900, 224, '9bb644b1b51035c201b182a9a8496d70e94158d471ead82225b05eead41dc0c0'),
         ('_Z17GetIDENTICALInforSsRSsS_RiS0_S0_S_i', 0x30fa0, 1288, '712350aeaf016f0853677ee5c1ee06da03ba597d4e9446066ee62a7dbee3ecf8'),
         ('_Z15GetIDENTICALAnsSsSsPhiiiRSs', 0x2ef44, 5008, '0eef53a4432d4f1a69c7bcc81c94363f1ec62b6bb33c226e8189b5dd23d0acfd'),
@@ -65,6 +68,111 @@ STRINGS = (
     (0x2f2da, 0x2f2de, 'Termination='), (0x2f328, 0x2f32c, 'ZERO'),
     (0x2464e, 0x24650, 'Encoding='), (0x24698, 0x2469a, 'BCD-P'),
 )
+
+
+def _native_linear_arithmetic(physical, xa, xb, xc):
+    values = []
+    for value in (physical, xa, xb, xc):
+        if type(value) not in (int, float):
+            raise ValueError('coding-inverse-finite-number-required')
+        try:
+            value = float(value)
+        except OverflowError as error:
+            raise ValueError('coding-inverse-finite-number-required') from error
+        if not math.isfinite(value):
+            raise ValueError('coding-inverse-finite-number-required')
+        values.append(value)
+    physical, xa, xb, xc = values
+    if xc == 0:
+        raise ValueError('coding-inverse-zero-divisor')
+    product = physical * xb
+    numerator = product + xa
+    inverse = numerator / xc
+    if not all(math.isfinite(v) for v in (product, numerator, inverse)):
+        raise ValueError('coding-inverse-nonfinite-arithmetic')
+    return inverse
+
+
+def model_native_linear_inverse(physical, *, xa=0, xb=1, xc=1):
+    """Model this library's finite binary64 inverse and two bit encoders.
+
+    Inputs are explicit numeric values after the source's strtod/strtoul step.
+    FPSCR uses round-to-nearest, with flush-to-zero disabled. This models the
+    source's signed-32 intermediate and wrapped increment. The encoder uses
+    signed-32 conversion when width + bit offset <= 8, unsigned-32 otherwise.
+    This is not symmetric rounding or a legal editing policy.
+    Layout, text/UI parsing, nonfinite results and FP exception flags are outside
+    this model. Product drafts retain their exact, source-bounded policy.
+    """
+    inverse = _native_linear_arithmetic(physical, xa, xb, xc)
+    truncated = min(2**31 - 1, max(-2**31, math.trunc(inverse)))
+    incremented = (truncated + 1 + 2**31) % 2**32 - 2**31
+    forwarded = float(incremented) if inverse - truncated >= 0.5 else inverse
+    coded = min(2**32 - 1, max(0, math.trunc(forwarded)))
+    signed = min(2**31 - 1, max(-2**31, math.trunc(forwarded)))
+    return dict(inverse=inverse, signedIntermediate=truncated, forwarded=forwarded,
+        unsignedCodedValue=coded, singleByteSignedValue=signed,
+        sourceMultiBytePackerUnsigned=True,
+        fpscrRoundingMode='nearest-even-no-flush', floatingExceptionFlagsModeled=False,
+        fullNativeInputWorkflowVerified=False, legalInputDomainQualified=False, **GUARDS)
+
+
+def model_native_linear_patch(data, physical, *, byte_offset, bit_offset, width, high_low,
+                              xa=0, xb=1, xc=1, encoding='Undefined'):
+    """Reproduce the pinned finite numeric inverse's source bytes.
+
+    Integer width 1..32 and HighLow 0/1. The multi-byte integer source
+    builds a big-endian bit string even for HighLow=0: the callee and caller
+    each reverse the result. Its partial-byte prefix calculation can insert
+    eight prefix bits at an exact byte boundary. Preserve those quirks here;
+    do not use this model as field-layout or vehicle write qualification.
+    Encoding=ISO-8859-1 selects the source's binary32 branch, with four bytes
+    in big-endian order regardless of bit offset, width or HighLow. It does
+    not encode text. Binary32 overflow produces infinity in the source model;
+    this does not qualify it as a valid editable field value.
+    The float model bounds declared widths to 1..65535; it does not infer a
+    backup extent or treat the declaration as the number of bytes written.
+    """
+    if type(encoding) is not str or encoding not in ('Undefined', 'ISO-8859-1'):
+        raise ValueError('coding-inverse-patch-layout-unreviewed')
+    width_limit = 65535 if encoding == 'ISO-8859-1' else 32
+    if (type(data) is not bytes or not 1 <= len(data) <= 4095
+            or type(byte_offset) is not int or not 0 <= byte_offset < len(data)
+            or type(bit_offset) is not int or not 0 <= bit_offset <= 7
+            or type(width) is not int or not 1 <= width <= width_limit
+            or type(high_low) is not int or high_low not in (0, 1)):
+        raise ValueError('coding-inverse-patch-layout-unreviewed')
+    count = 4 if encoding == 'ISO-8859-1' else (width + bit_offset + 7) // 8
+    if byte_offset + count > len(data):
+        raise ValueError('coding-inverse-patch-data-incomplete')
+    if encoding == 'ISO-8859-1':
+        inverse = _native_linear_arithmetic(physical, xa, xb, xc)
+        try:
+            raw = struct.pack('>f', inverse)
+        except OverflowError:
+            raw = struct.pack('>f', math.copysign(math.inf, inverse))
+        after = data[:byte_offset] + raw + data[byte_offset + 4:]
+        return dict(inverse=inverse, afterHex=after.hex().upper(), byteCount=4,
+            sourceBinary32Hex=raw.hex().upper(), sourceBinary32Finite=math.isfinite(struct.unpack('>f', raw)[0]),
+            sourceBitLayoutIgnored=True, sourceLayoutIsProductPolicy=False,
+            fpscrRoundingMode='nearest-even-no-flush', floatingExceptionFlagsModeled=False,
+            fullNativeInputWorkflowVerified=False, legalInputDomainQualified=False, **GUARDS)
+    result = model_native_linear_inverse(physical, xa=xa, xb=xb, xc=xc)
+    original = ''.join(f'{v:08b}' for v in data[byte_offset:byte_offset + count])
+    if width + bit_offset <= 8:
+        prefix = 8 - bit_offset - width
+        coded = result['singleByteSignedValue']
+    else:
+        remainder = (8 - bit_offset) % 8
+        prefix = 8 - ((width - remainder) & 7) if remainder or bit_offset or width & 7 else bit_offset
+        coded = result['unsignedCodedValue']
+    digits = f'{coded & ((1 << width) - 1):0{width}b}'
+    bits = original[:prefix] + digits + original[prefix + width:]
+    patched = bytes(int(bits[n:n + 8], 2) for n in range(0, count * 8, 8))
+    after = data[:byte_offset] + patched + data[byte_offset + count:]
+    return {**result, 'afterHex': after.hex().upper(), 'byteCount': count,
+            'sourcePrefixBits': prefix, 'doubleByteReverse': count > 1 and high_low == 0,
+            'sourceLayoutIsProductPolicy': False}
 
 
 def _pic_address(elf, load, add):
@@ -133,6 +241,18 @@ def audit_coding_input_sources(calc_blob, readwrite_blob):
             halfStepConstantVa=0x3208c, halfStepCompareVa=0x32094,
             conditionalValueSelectVa=0x320aa, bitChangeCallVa=0x320bc,
             sourceHasHalfStepAdjustmentBranch=True, fullNativeRoundingEmulated=False,
+            finiteBinary64InverseModel='model_native_linear_inverse',
+            sourceIntegerIntermediateBits=32, sourceIntegerIntermediateSigned=True,
+            sourceMultiBytePackerUnsignedBits=32, sourceBitPackerConvertVa=0x26db8,
+            sourceMultiByteNegativeValuesClampToZero=True,
+            sourceSingleBytePackerSignedBits=32, sourceSingleByteConvertVa=0x26b88,
+            sourceSingleByteCondition='bitLength+bitOffset<=8',
+            finiteIntegerPatchModel='model_native_linear_patch',
+            sourceFloatingEncoding='ISO-8859-1', sourceFloatingByteCount=4,
+            sourceFloatingConvertVa=0x31f86, sourceFloatingIgnoresBitLayout=True,
+            sourceFloatingModelIsTextEncoding=False,
+            sourcePartialBytePrefixMayBeEight=True, sourceHighLowZeroReversesTwice=True,
+            sourceSignedIncrementWraps=True, sourceModelIsLegalEditingPolicy=False,
             desktopTargetPolicy='exact-representable-source-bounded-value'),
         identicalInput=dict(inputTypeField='DataType', inputTypeStringLoadVa=0x3102c,
             codedTypeField='BaseDataType', codedTypeStringLoadVa=0x2f000,

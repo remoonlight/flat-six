@@ -33,6 +33,22 @@ try {
   await page.locator('[data-coding-function="workshop-psm-roller"]').click();
   await page.getByTestId("workshop-detail").waitFor(); await noPreparationControls(page);
   assert.match(await page.locator('.workshop-roller').innerText(), /未读取/);
+  const modeSelect = page.getByLabel("滚筒模式", { exact: true });
+  assert.equal(await modeSelect.inputValue(), "", "roller mode has no implicit axle/persistence choice");
+  const modes = ["single-axle-persistent", "two-axle-persistent", "single-axle-ignition-cycle", "two-axle-ignition-cycle"];
+  assert.deepEqual(await modeSelect.locator("option").evaluateAll(options => options.map(option => option.value)), ["", ...modes]);
+  for (const rollerMode of modes) {
+    await modeSelect.selectOption(rollerMode);
+    await page.getByTestId("workshop-execution-unavailable").filter({ hasText: "缺少已核实的完整原厂作业及车辆客户端绑定" }).waitFor();
+    const capability = await page.evaluate(rollerMode => window.porsche981.workshopExecution({ action: "capability", functionId: "psm-roller", generation: "981", rollerMode }), rollerMode);
+    assert.equal(capability.ok, true); assert.equal(capability.ready, false);
+  }
+  assert.match(await page.getByTestId("workshop-mode-description").innerText(), /停止请求/);
+  assert.doesNotMatch(await page.locator('.workshop-roller').innerText(), /退出客户诊断时结束/);
+  const legacy = await page.evaluate(() => window.porsche981.workshopExecution({ action: "start", functionId: "psm-roller", generation: "981", persistence: "persistent" }));
+  assert.equal(legacy.error, "workshop-request-invalid");
+  await page.screenshot({ path: path.join(output, "workshop-modes.png"), fullPage: true });
+  checks.push("four explicit roller choices reach production IPC; no default axle, legacy persistence rejected, incomplete jobs remain disabled");
   for (const name of ["启用滚筒模式", "读取滚筒状态", "退出滚筒模式"]) assert.equal(await page.getByRole("button", { name: `${name}(未完成)`, exact: true }).isDisabled(), true);
   assert.match(await page.getByTestId("workshop-detail").innerText(), /执行前需要核实/);
   assert.ok(await page.getByTestId("workshop-detail").locator("ol li").count() > 0);

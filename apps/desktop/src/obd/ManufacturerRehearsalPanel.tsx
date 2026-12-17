@@ -5,6 +5,7 @@ import { obdFunctionLabel } from "./function-label";
 import { LiveParameterCharts } from "./LiveParameterCharts";
 import { mainlandValueText } from "./live-unit-logic.mjs";
 import { manufacturerTiming, manufacturerConnectionMessage } from "./manufacturer-timing.mjs";
+import { IDENTITY_ONLY_PROFILES } from "./manufacturer-profiles.mjs";
 
 type Parameter = { id: string; name: string; unit: string | null; decodedSampleCount: number; decoderReady?: boolean };
 type Sample = { parameterId: string; display: string | number; value: string | number; numeric: boolean;
@@ -123,7 +124,8 @@ export function ManufacturerRehearsalPanel({ profileId, generation = "981", para
             if ((detected !== "981" && detected !== "982") || !/^[a-f0-9]{64}$/.test(String(result.vehicleIdentitySha256 || "")))
               throw new Error("vehicle-model-unidentified");
             onVehicleIdentity?.(detected, String(result.vehicleIdentitySha256)); setState(`车型已识别：${detected}`);
-          } else { onIdentityResult?.(id); setState("版本已识别，请选择参数后开始"); }
+          } else { onIdentityResult?.(id); setState(IDENTITY_ONLY_PROFILES.has(id)
+            ? "" : "版本已识别，请选择参数后开始"); }
           break;
         }
         if (["stopping", "closing"].includes(doc.state || "") || !active.current)
@@ -289,9 +291,11 @@ export function ManufacturerRehearsalPanel({ profileId, generation = "981", para
   </section>;
   return <section data-testid="manufacturer-rehearsal">
     {identityRequired && !busy && identifiedProfileId !== profileId && (identityAttempt.current === identityConnectionKey || samples.length > 0) && <button data-testid="manufacturer-identify-retry" disabled={locked || saving || !canIdentify || !x431Inactive || !confirmedReadOnly} onClick={() => void identify()}>重新识别</button>}
+    {!IDENTITY_ONLY_PROFILES.has(identifiedProfileId || "") && <>
     <button data-testid="manufacturer-read" disabled={!liveImplemented || !canReadVehicle || locked || busy || saving || !x431Inactive || !confirmedReadOnly || identityRequired && identifiedProfileId !== profileId || !parameters.length || parameters.some(p => !p.decoderReady)} onClick={() => void start(true)}>{obdFunctionLabel(samples.length ? "重新开始" : "开始", liveImplemented)}</button>
     <button data-testid="manufacturer-stop" disabled={!busy || !active.current} onClick={() => void stop()}>{identifying ? "终止" : "停止"}</button>
     <button data-testid="manufacturer-save" disabled={locked || busy || saving || !samples.length} onClick={() => void save()}>{saving ? "正在保存…" : "保存记录"}</button>
+    </>}
     {state && <p data-testid="manufacturer-state">{state} · {cycles} 轮 · {samples.length} 个数值</p>}
     {retryCheckpoint && <div role="alertdialog" aria-label="实时数据连接中断" data-testid="manufacturer-recovery">
       <p>连接中断，已保留本批数据。重试会核对原控制单元后继续；仍按本批原十分钟截止。中断数据不补值。</p>

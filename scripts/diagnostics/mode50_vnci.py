@@ -15,6 +15,7 @@ class Mode50DpuClient(DpuClient):
         self.receive_address=None
         self._raw_active=set()
         self._raw_tags={}
+        self._raw_last_tag=0
 
     def configure_manufacturer(self,profile,selected,deadline,*,identity_only=False):
         from .manufacturer_transport import prepared_read_contract
@@ -34,13 +35,20 @@ class Mode50DpuClient(DpuClient):
 
     def _start_raw(self,frame=None,*,deadline):
         self._guard(deadline)
-        result=self.native.start_mode50_primitive(frame)
-        if not isinstance(result,tuple) or len(result)!=2:
-            raise ElmError('d-pdu:primitive-handle-missing')
-        cop,tag=result
-        if (type(cop) is not int or not 0<=cop<ID_UNDEF or cop in self._raw_active
-                or type(tag) is not int or not 0<tag<=0xFFFFFFFF):
-            raise ElmError('d-pdu:primitive-handle-missing')
+        try:
+            result=self.native.start_mode50_primitive(frame)
+            if not isinstance(result,tuple) or len(result)!=2:
+                raise ElmError('d-pdu:primitive-handle-missing')
+            cop,tag=result
+            if (type(cop) is not int or not 0<=cop<ID_UNDEF or cop in self._raw_active
+                    or type(tag) is not int or not self._raw_last_tag<tag<=0xFFFFFFFF):
+                raise ElmError('d-pdu:primitive-handle-missing')
+        except Exception:
+            # An API failure or invalid handle can follow an actual native
+            # start. No owned COP/tag exists to prove its terminal state.
+            self._cleanup_errors.append('d-pdu:primitive-start-outcome-unknown')
+            raise
+        self._raw_last_tag=tag
         self._raw_active.add(cop)
         self._raw_tags[cop]=tag
         return cop

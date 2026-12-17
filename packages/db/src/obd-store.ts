@@ -10,6 +10,8 @@ import {
   isValidVin,
   MODULE_COVERAGES,
   parseJsonBounded,
+  type EcuIdentity,
+  type EcuChange,
   type DiagSnapshot,
   type SnapshotModule,
   createObdPlan,
@@ -19,29 +21,6 @@ import {
   type ObdRecording,
   type ObdRun,
 } from "@porsche981/domain";
-
-type EcuRow = {
-  vehicleKey: string;
-  moduleKey: string;
-  name: string;
-  ecuAddress: string | null;
-  hardwareId: string | null;
-  serial: string | null;
-  softwareId: string | null;
-  calibrationId: string | null;
-  cvn: string | null;
-  codingFingerprint: string | null;
-  lastSuccessAt: string | null;
-};
-
-type EcuChange = {
-  vehicleKey: string;
-  moduleKey: string;
-  field: string;
-  previous: string | null;
-  next: string | null;
-  observedAt: string;
-};
 
 /** Initial low-volume offline records are atomic in SQLite, including raw replies. */
 export class ObdStore {
@@ -261,7 +240,7 @@ export class ObdStore {
     const row = this.db.prepare("SELECT * FROM obd_ecu_identity WHERE vehicle_key = ? AND module_key = ?").get(vehicleKey, moduleKey) as Record<string, unknown> | undefined;
     return row ? mapEcu(row) : null;
   }
-  upsertEcu(row: EcuRow, changes: EcuChange[]) {
+  upsertEcu(row: EcuIdentity, changes: EcuChange[]) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare(`INSERT INTO obd_ecu_identity (vehicle_key, module_key, name, ecu_address, hardware_id, serial, software_id, calibration_id, cvn, coding_fingerprint, last_success_at)
@@ -304,7 +283,7 @@ export class ObdStore {
         if (!dest) {
           this.db.prepare(`UPDATE obd_ecu_identity SET vehicle_key = ? WHERE vehicle_key = ? AND module_key = ?`).run(to, from, src.moduleKey);
         } else {
-          const merged: EcuRow = {
+          const merged: EcuIdentity = {
             ...dest,
             name: dest.name || src.name,
             ecuAddress: dest.ecuAddress ?? src.ecuAddress,
@@ -339,7 +318,7 @@ export class ObdStore {
     if (op === "clear:save") return this.saveClear(v);
     if (op === "ecu:knownVins") return this.knownVins();
     if (op === "ecu:get") return this.getEcu(String(v.vehicleKey), String(v.moduleKey));
-    if (op === "ecu:upsert") return this.upsertEcu(v.row as EcuRow, (v.changes as EcuChange[]) ?? []);
+    if (op === "ecu:upsert") return this.upsertEcu(v.row as EcuIdentity, (v.changes as EcuChange[]) ?? []);
     if (op === "ecu:list") return this.listEcus(String(v.vehicleKey));
     if (op === "ecu:changes") return this.listEcuChanges(String(v.vehicleKey));
     if (op === "ecu:rekey") return this.rekeyEcus(String(v.from), String(v.to));
@@ -728,7 +707,7 @@ export class ObdStore {
   }
 }
 
-function mapEcu(row: Record<string, unknown>): EcuRow {
+function mapEcu(row: Record<string, unknown>): EcuIdentity {
   return {
     vehicleKey: String(row.vehicle_key),
     moduleKey: String(row.module_key),

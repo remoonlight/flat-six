@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.diagnostics.piwis_flow import build_index, description, properties, read_snapshots, MODULE_OWNER
+from scripts.diagnostics.piwis_flow import build_index, description, properties, read_snapshots, MODULE_OWNER, _parameter_literals
 from scripts.diagnostics.piwis_research import digest
 from scripts.diagnostics.tests.test_piwis_compilation import stream
 
@@ -97,3 +97,44 @@ class PiwisFlowTests(unittest.TestCase):
         result = description(data)
         self.assertIsNone(result['dependencies'][0]['targetOID'])
         self.assertFalse(result['dependencies'][0]['bindingVerified'])
+
+    def test_parameter_wrappers_keep_chunk_literals_and_their_real_locations(self):
+        owner, name = 'fixture/Root', 'UKN_PARAMETERS'
+        descriptor = '()[Lde/dsa/rcp/plugins/ts/rtengine/nodes/MActualParameterDescription;'
+        def call(target, pc):
+            return {'opcode': 184, 'pc': pc, 'classOffset': pc + 100, 'call': {
+                'owner': owner, 'name': target, 'descriptor': descriptor}}
+        methods = {
+            (name, descriptor): {'instructions': [call(name + '_0', 1), call(name + '_1', 4), call(name + '_0', 7)]},
+            (name + '_0', descriptor): {'instructions': [
+                {'pc': 0, 'classOffset': 200, 'string': 'enableEnterDiagnosticMode'},
+                {'pc': 2, 'classOffset': 202, 'string': 'true'}, call(name + '_0_0', 8)]},
+            (name + '_0_0', descriptor): {'instructions': [{'pc': 0, 'classOffset': 250, 'string': 'serviceShortName'}]},
+            (name + '_1', descriptor): {'instructions': [{'pc': 0, 'classOffset': 300, 'string': 'resultFilter'}]},
+        }
+        literals, inspected = _parameter_literals(methods, owner, name, descriptor, 1000)
+        self.assertEqual([v['literal'] for v in literals], ['enableEnterDiagnosticMode', 'true', 'serviceShortName', 'resultFilter'])
+        self.assertEqual([v['method'] for v in literals], [name + '_0', name + '_0', name + '_0_0', name + '_1'])
+        self.assertEqual([v['objectOffset'] for v in literals], [1200, 1202, 1250, 1300])
+        self.assertEqual([v['method'] for v in inspected], [name, name + '_0', name + '_0_0', name + '_1'])
+
+    def test_parameter_lookup_does_not_follow_foreign_calls_or_unrelated_methods(self):
+        owner, name, descriptor = 'fixture/Root', 'UKN_PARAMETERS', '()[LParameter;'
+        calls = [{'opcode': 184, 'call': {'owner': 'foreign/Root', 'name': name + '_0', 'descriptor': descriptor}},
+                 {'opcode': 184, 'call': {'owner': owner, 'name': name + '_0', 'descriptor': '()Ljava/lang/String;'}},
+                 {'opcode': 184, 'call': {'owner': owner, 'name': name + '_unrelated', 'descriptor': descriptor}}]
+        methods = {(name, descriptor): {'instructions': calls}}
+        literals, inspected = _parameter_literals(methods, owner, name, descriptor, 0)
+        self.assertEqual(literals, [])
+        self.assertEqual(inspected, [{'method': name, 'descriptor': descriptor}])
+
+    def test_missing_or_cyclic_parameter_chunks_are_rejected(self):
+        owner, name, descriptor = 'fixture/Root', 'UKN_PARAMETERS', '()[LParameter;'
+        def invoke(target):
+            return {'opcode': 184, 'call': {'owner': owner, 'name': target, 'descriptor': descriptor}}
+        methods = {(name, descriptor): {'instructions': [invoke(name + '_0')]}}
+        with self.assertRaisesRegex(ValueError, 'parameter-method-missing'):
+            _parameter_literals(methods, owner, name, descriptor, 0)
+        methods[(name + '_0', descriptor)] = {'instructions': [invoke(name)]}
+        with self.assertRaisesRegex(ValueError, 'wrapper-cycle'):
+            _parameter_literals(methods, owner, name, descriptor, 0)

@@ -160,11 +160,19 @@ export function setXrayTransform(assemblyId, transform) {
   return cur;
 }
 
+function assetStatus(abs) {
+  const stat = fs.statSync(abs, { throwIfNoEntry: false });
+  return {
+    present: !!stat,
+    bytes: stat?.size ?? 0,
+    revision: stat ? `${stat.mtimeMs}:${stat.ctimeMs}` : "",
+  };
+}
+
 function sceneFromSeed(seed) {
   const transforms = loadXrayTransforms();
   const assemblies = seed.assemblies.map((a) => {
     const { abs, normalized } = absForRel(a.glbRel);
-    const present = fs.existsSync(abs);
     const loadLayer = !a.aliasOfGlb;
     return {
       id: a.id,
@@ -191,8 +199,7 @@ function sceneFromSeed(seed) {
       garageStructure: a.garageStructure || null,
       interiorZone: a.interiorZone || null,
       loadLayer,
-      present,
-      bytes: present ? fs.statSync(abs).size : 0,
+      ...assetStatus(abs),
       transform: transforms.layers[a.id] || null,
     };
   });
@@ -205,13 +212,11 @@ function sceneFromSeed(seed) {
       ({ abs, normalized } = absForRel(seed.bodyShell.fallbackRel));
       attribution = seed.bodyShell.fallbackAttribution || null;
     }
-    const present = fs.existsSync(abs);
     bodyShell = {
       rel: normalized,
       opacity: Number(seed.bodyShell.opacity ?? 0.16),
       attribution,
-      present,
-      bytes: present ? fs.statSync(abs).size : 0,
+      ...assetStatus(abs),
       transform: transforms.layers.body || null,
     };
   }

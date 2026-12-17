@@ -3,6 +3,7 @@
  * Renderer never supplies a COM path. Live sessions read selected identity from here.
  */
 import { createCanFrameBatch, createCanPcapWriter, loadInternalSignals } from "./internal-can-data.mjs";
+import { gatewayVehicleAnchorMetadata } from "./coding-read-evidence.mjs";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -61,7 +62,9 @@ function vnciAdapterInfo(value, deviceId, observedAt) {
 const MAX_JSON = 16 * 1024;
 const RECORDING_DURATION_MS = 10 * 60 * 1000;
 const LIST_TIMEOUT_MS = 20_000;
-const MONITOR_LINE_CAP = 64 * 1024;
+// A valid 512-frame CAN event exceeds 64 KiB with full payloads and host times.
+// Keep the wire bounded; the frame decoder independently enforces 512 items.
+const MONITOR_LINE_CAP = 128 * 1024;
 const FLAGS = Object.freeze({ executionEnabled: false, liveVerified: false, writePayload: null });
 
 function isPlain(v) {
@@ -247,6 +250,37 @@ export function createObdConnectionManager(opts) {
   const spawnOpts = { ...opts, envIn, spawnFn: opts.spawnFn, children };
 
   let selected = loadState(file);
+  let vehicleEpoch = 0, vehicleIdentity = null;
+  const vehicleTickets = new WeakMap();
+  const headKey = () => JSON.stringify([selected.deviceId, selected.model, selected.serialBaud]);
+  function invalidateVehicleIdentity() { vehicleEpoch++; vehicleIdentity = null; }
+  function currentVehicleIdentity() {
+    return vehicleIdentity?.epoch === vehicleEpoch && vehicleIdentity.head === headKey() ? vehicleIdentity : null;
+  }
+  function beginVehicleIdentity() {
+    if (stopped || nativeReleaseFailure || !dispatchReserved || gate.owner() !== "session" || selected.purpose !== "diagnostic") return null;
+    invalidateVehicleIdentity();
+    const ticket = Object.freeze({});
+    vehicleTickets.set(ticket, { epoch: vehicleEpoch, head: headKey() });
+    return ticket;
+  }
+  function acceptVehicleIdentity(ticket, proofToken) {
+    const ticketState = vehicleTickets.get(ticket), proof = gatewayVehicleAnchorMetadata(proofToken);
+    vehicleTickets.delete(ticket);
+    if (!ticketState || !proof || stopped || nativeReleaseFailure || !wantConnected || sessionBusy() || pendingMutations
+      || selected.purpose !== "diagnostic" || ticketState.epoch !== vehicleEpoch || ticketState.head !== headKey()) return false;
+    if (receiveBatch?.vehicleHash && receiveBatch.vehicleHash !== proof.vehicleIdentitySha256) {
+      frameBatch = createCanFrameBatch({ elapsedNow }); receiveBatch = null;
+    }
+    vehicleIdentity = Object.freeze({ epoch: vehicleEpoch, head: headKey(), generation: proof.vehicleGeneration,
+      vehicleHash: proof.vehicleIdentitySha256, sourceModel: proof.vehicleGeneration === '982' ? proof.sourceModel ?? null : null });
+    return true;
+  }
+  function internalVehicleBinding() {
+    const identity = currentVehicleIdentity();
+    return !identity ? "unidentified" : identity.generation === "981" || identity.generation === "982" && identity.sourceModel
+      ? "ready" : "source-unqualified";
+  }
   let connected = false;
   let wantConnected = false;
   let lastList = { devices: [], errors: [] };
@@ -270,8 +304,12 @@ export function createObdConnectionManager(opts) {
   const monitorEvents = [];
   function makeFrameBatch(startElapsedMs) {
     try {
+      const identity = currentVehicleIdentity();
+      const context = identity && Object.freeze({ generation: identity.generation, sourceModel: identity.sourceModel });
       const signals = selected.purpose === "internal" ? (opts.internalSignals
-        ? opts.internalSignals(selected.canNetwork) : loadInternalSignals(opts.repoRoot, selected.canNetwork)) : [];
+        ? opts.internalSignals(selected.canNetwork, context)
+        : context ? loadInternalSignals(opts.repoRoot, selected.canNetwork, context.generation, context.sourceModel) : []) : [];
+      if (selected.purpose === "internal" && !identity && signals.length) throw new Error("internal_vehicle_identity_required");
       return createCanFrameBatch({ signals, elapsedNow, startElapsedMs });
     } catch { return createCanFrameBatch({ elapsedNow, startElapsedMs, signalDefinitionError: true }); }
   }
@@ -328,6 +366,15 @@ export function createObdConnectionManager(opts) {
     return { voltageVolts: reading.volts, voltageSource: reading.source, voltageAt: reading.at };
   }
 
+  function hasInternalProfile(model = selected.model) {
+    if (selected.canNetwork !== "drive") return false;
+    const id = selected.deviceId;
+    if (/^bt:[0-9A-F]{12}$/.test(id)) return ["OBDLink MX+", "OBDLink", "ELM327", "vLinker"].includes(model);
+    if (/^usb:[0-9a-f]{64}$/.test(id)) return ["OBDLink", "ELM327", "vLinker"].includes(model);
+    return /^vnci:[0-9]{1,16}$/.test(id) && model === "VNCI"
+      && lastList.devices.some(d => d.id === id && d.brand === "VNCI");
+  }
+
   function snapshot(extra = {}) {
     expireReceiveBatch();
     expireRecording();
@@ -349,9 +396,9 @@ export function createObdConnectionManager(opts) {
       purpose: selected.purpose,
       canNetwork: selected.canNetwork,
       internal: selected.purpose === "internal" ? { ...frameBatch.view(), receiveBatchId: receiveBatch?.id,
-        receiveState: receiveBatch?.state || "idle" } : null,
+        receiveState: receiveBatch?.state || "idle", vehicleBinding: internalVehicleBinding() } : null,
       recording: recorder ? { active: true, file: recorder.file, startedAt: recorder.startedAt, frameCount: recorder.count } : recordingResult,
-      internalSupported: selected.model === "OBDLink MX+" && selected.canNetwork === "drive" && selected.deviceId?.startsWith("bt:") === true,
+      internalSupported: hasInternalProfile(),
 
       connected,
       linkState: state,
@@ -443,6 +490,7 @@ export function createObdConnectionManager(opts) {
         connected = false;
         clearReading();
         if (selected.deviceId) {
+          invalidateVehicleIdentity();
           selected = { ...selected, deviceId: null, model: null, serialBaud: null, purpose: "diagnostic", canNetwork: null };
           persist();
         }
@@ -505,6 +553,7 @@ export function createObdConnectionManager(opts) {
     }
     const closeResult = () => {
       if (!monitorReleased(child)) {
+        invalidateVehicleIdentity();
         nativeReleaseFailure = "adapter_release_not_verified";
         linkState = "close_failed";
         lastFatal = nativeReleaseFailure;
@@ -521,6 +570,7 @@ export function createObdConnectionManager(opts) {
     }
     if (await waitUntilClosed(child, killWaitMs)) return closeResult();
     monitorEvent("close-timeout", { generation: child._monitorGeneration });
+    invalidateVehicleIdentity();
     return { ok: false, error: "monitor_close_timeout" };
   }
 
@@ -532,6 +582,7 @@ export function createObdConnectionManager(opts) {
       monitorEvent("watchdog", { generation: monitorChild._monitorGeneration, reason,
         lastAcceptedAt: monitorChild._lastAcceptedAt ?? null });
       lastFatal = reason;
+      if (selected.purpose !== "internal" || !receiveBatch || receiveBatch.state === "standby" || !isTransportFault(reason)) invalidateVehicleIdentity();
       connected = false;
       clearReading();
       monitorChild._reportedFailure = true;
@@ -546,6 +597,7 @@ export function createObdConnectionManager(opts) {
   function scheduleRetry(error) {
     if (stopped || !wantConnected || pausedForSession) return;
     if (selected.purpose === "diagnostic" || !receiveBatch || receiveBatch.state === "standby") {
+      invalidateVehicleIdentity();
       // An idle diagnostic connection waits for an explicit Retry/Terminate
       // choice. Task recovery and active internal reception have separate rules.
       cancelRetry();
@@ -558,6 +610,7 @@ export function createObdConnectionManager(opts) {
       return;
     }
     if (!isTransportFault(error)) {
+      invalidateVehicleIdentity();
       wantConnected = false;
       connected = false;
       linkState = "idle";
@@ -595,10 +648,18 @@ export function createObdConnectionManager(opts) {
   }
 
   function startReceiveBatch(sendControl = false) {
-    if (receiveBatch) clearReceiveTimer(receiveBatch.timer);
     const started = elapsedNow();
-    frameBatch = makeFrameBatch(started);
-    const batch = { id: randomUUID(), deadline: started + RECORDING_DURATION_MS, state: "starting" };
+    const nextFrames = makeFrameBatch(started), view = nextFrames.view();
+    // Explicit zero-definition injection is retained for raw transport tests.
+    // Production never supplies internalSignals and cannot use this route.
+    const rawFixture = typeof opts.internalSignals === "function" && !view.verifiedSignalCount && !view.signalDefinitionError;
+    if (!rawFixture && internalVehicleBinding() !== "ready") throw new Error(internalVehicleBinding() === "unidentified"
+      ? "internal_vehicle_identity_required" : "internal_vehicle_source_unqualified");
+    if (!rawFixture && (!view.verifiedSignalCount || view.signalDefinitionError)) throw new Error("internal_vehicle_source_unqualified");
+    if (receiveBatch) clearReceiveTimer(receiveBatch.timer);
+    frameBatch = nextFrames;
+    const batch = { id: randomUUID(), deadline: started + RECORDING_DURATION_MS, state: "starting",
+      vehicleHash: currentVehicleIdentity()?.vehicleHash };
     receiveBatch = batch;
     const arm = () => {
       batch.timer = setReceiveTimer(() => {
@@ -648,6 +709,7 @@ export function createObdConnectionManager(opts) {
         armWatch(livenessMs, "timeout");
         child._lastAcceptedAt = nowFn();
       } catch (error) {
+        invalidateVehicleIdentity();
         lastFatal = String(error.message || error); wantConnected = false; connected = false;
         finishRecording("recording-or-stream-failed");
         try { terminateMonitor(child); } catch { /* keep ownership */ }
@@ -668,6 +730,7 @@ export function createObdConnectionManager(opts) {
       else child._adapterInfo = info;
     }
     if (acc.fatal) {
+      if (selected.purpose !== "internal" || !receiveBatch || receiveBatch.state === "standby" || !isTransportFault(acc.error)) invalidateVehicleIdentity();
       const firstFailure = !child._reportedFailure;
       child._reportedFailure = true;
       monitorEvent("reported-error", { generation: gen, reason: acc.error.slice(0, 160) });
@@ -759,6 +822,7 @@ export function createObdConnectionManager(opts) {
       clearWatch();
       if (gate.owner() === token) gate.release(token);
       if (!monitorReleased(child)) {
+        invalidateVehicleIdentity();
         nativeReleaseFailure = "adapter_release_not_verified";
         lastFatal = nativeReleaseFailure;
         wantConnected = false;
@@ -870,7 +934,7 @@ export function createObdConnectionManager(opts) {
     if (!lastList.devices.some((d) => d.id === id && d.available)) return fail("device_port_unavailable", snapshot({ ok: false }));
     if (selected.purpose === "internal") {
       if (!selected.canNetwork) return fail("can_network_required", snapshot({ ok: false }));
-      if (!id.startsWith("bt:") || (model || selected.model) !== "OBDLink MX+" || selected.canNetwork !== "drive") return fail("internal_profile_not_qualified", snapshot({ ok: false }));
+      if (!hasInternalProfile(model || selected.model)) return fail("internal_profile_not_qualified", snapshot({ ok: false }));
     }
     const resolvedModel = model || selected.model;
     if (resolvedModel === "CANtieCAR" || selected.model === "CANtieCAR" || lastList.devices.some(d => d.id === id && d.brand === "CANtieCAR"))
@@ -918,6 +982,7 @@ export function createObdConnectionManager(opts) {
     // Process exit alone cannot prove that a native DLL disconnected and
     // destructed its adapter. Reuse the monitor's sticky release failure.
     if (nativeReleaseVerified === false) {
+      invalidateVehicleIdentity();
       nativeReleaseFailure = "adapter_release_not_verified";
       wantConnected = false;
       connected = false;
@@ -960,7 +1025,10 @@ export function createObdConnectionManager(opts) {
     if (action === "new-batch") {
       if (receiveBatch && receiveBatch.state !== "standby") return fail("internal_receive_busy", snapshot({ ok: false }));
       if (!connected || !monitorChild) return fail("not_connected", snapshot({ ok: false }));
-      try { startReceiveBatch(true); } catch { return fail("stdin_closed", snapshot({ ok: false })); }
+      try { startReceiveBatch(true); } catch (error) {
+        return fail(["internal_vehicle_identity_required", "internal_vehicle_source_unqualified"].includes(error.message)
+          ? error.message : "stdin_closed", snapshot({ ok: false }));
+      }
       return snapshot();
     }
     if (action === "save-result") {
@@ -996,6 +1064,7 @@ export function createObdConnectionManager(opts) {
   }
 
   async function userStop(clearSelection) {
+    invalidateVehicleIdentity();
     if (receiveBatch) { clearReceiveTimer(receiveBatch.timer); receiveBatch.state = "standby"; if (frameBatch.view().stopReason !== "time-limit") frameBatch.stop("user-disconnected"); }
     wantConnected = false;
     finishRecording("user-disconnected");
@@ -1036,6 +1105,7 @@ export function createObdConnectionManager(opts) {
     if (request.model && MODELS.has(hit.brand) && request.model !== hit.brand) return fail("adapter_model_mismatch");
     const switchingHead = Boolean(selected.deviceId && request.deviceId !== selected.deviceId);
     if (!hit.available) {
+      invalidateVehicleIdentity();
       cancelRetry();
       wantConnected = false;
       connected = false;
@@ -1068,6 +1138,7 @@ export function createObdConnectionManager(opts) {
     if (request.action === "status") return snapshot();
     if (request.action === "configure-network") return enqueue(async () => {
       if (wantConnected || monitorChild || gate.owner()) return fail("disconnect_before_configure", snapshot({ ok: false }));
+      invalidateVehicleIdentity();
       const id = request.host === null ? null : tcpEndpointId(request.host, request.port);
       if (selected.deviceId?.startsWith("tcp:")) selected = { ...selected, deviceId: null, model: null, serialBaud: null };
       selected = { ...selected, networkDeviceId: id };
@@ -1077,6 +1148,7 @@ export function createObdConnectionManager(opts) {
     if (request.action === "configure-serial") return enqueue(async () => {
       if (wantConnected || monitorChild || gate.owner()) return fail("disconnect_before_configure", snapshot({ ok: false }));
       if (!supportsSerialBaud(selected.deviceId, selected.model)) return fail("serial_baud_transport_mismatch", snapshot({ ok: false }));
+      invalidateVehicleIdentity();
       selected = { ...selected, serialBaud: request.serialBaud };
       persist();
       return snapshot();
@@ -1089,12 +1161,27 @@ export function createObdConnectionManager(opts) {
     if (sessionBusy()) return fail("busy");
     if (["record-start", "record-stop", "new-batch", "receive-stop", "save-result"].includes(request.action)) return enqueue(() => dataAction(request.action, owner), false, true);
     if (request.action === "configure") return enqueue(async () => {
-      if (wantConnected || monitorChild || gate.owner()) return fail("disconnect_before_configure", snapshot({ ok: false }));
-      selected = { ...selected, ...(request.purpose ? { purpose: request.purpose } : {}),
+      const next = { ...selected, ...(request.purpose ? { purpose: request.purpose } : {}),
         ...(request.canNetwork ? { canNetwork: request.canNetwork } : {}) };
+      const changed = next.purpose !== selected.purpose || next.canNetwork !== selected.canNetwork;
+      const reconnect = connected && changed;
+      if ((wantConnected || monitorChild || gate.owner()) && !reconnect) return fail("disconnect_before_configure", snapshot({ ok: false }));
+      const identity = reconnect ? currentVehicleIdentity() : null;
+      if (reconnect) { const ended = await userStop(false); if (!ended.ok) return ended; }
+      else invalidateVehicleIdentity();
+      selected = next;
+      if (identity && identity.head === headKey()) vehicleIdentity = Object.freeze({ ...identity, epoch: vehicleEpoch });
       frameBatch = makeFrameBatch(); receiveBatch = null;
-      persist();
-      return snapshot();
+      try {
+        persist();
+        if (!reconnect) return snapshot();
+        const result = await beginConnect();
+        if (!result.ok) invalidateVehicleIdentity();
+        return result.ok ? result : snapshot({ ok: false, error: result.error });
+      } catch {
+        invalidateVehicleIdentity();
+        return fail("connection_settings_save_failed", snapshot({ ok: false }));
+      }
     });
     if (request.action === "select") return enqueue(() => doSelect(request));
     if (request.action === "clear") return enqueue(() => userStop(true));
@@ -1109,6 +1196,7 @@ export function createObdConnectionManager(opts) {
   }
 
   async function shutdown() {
+    invalidateVehicleIdentity();
     if (receiveBatch) { clearReceiveTimer(receiveBatch.timer); receiveBatch.state = "standby"; if (frameBatch.view().stopReason !== "time-limit") frameBatch.stop("application-closed"); }
     stopped = true;
     finishRecording("application-closed");
@@ -1134,6 +1222,26 @@ export function createObdConnectionManager(opts) {
     releaseDispatch,
     suspendForSession,
     resumeAfterSession,
+    beginVehicleIdentity,
+    acceptVehicleIdentity,
+    // Private main-process capability; never part of snapshot/renderer IPC.
+    swsgCodingBinding() {
+      const identity = currentVehicleIdentity();
+      if (!connected || !identity || selected.purpose !== 'diagnostic'
+        || !['OBDLink', 'OBDLink MX+'].includes(selected.model)
+        || !selected.deviceId?.startsWith('bt:') && !selected.deviceId?.startsWith('usb:')) return null;
+      return Object.freeze({ deviceId:selected.deviceId, adapterModel:selected.model,
+        serialBaud:selected.serialBaud ?? null, generation:identity.generation,
+        vehicleHash:identity.vehicleHash, epoch:identity.epoch });
+    },
+    matchesSwsgCodingBinding(binding) {
+      const identity = currentVehicleIdentity();
+      return !!identity && wantConnected && !stopped && !nativeReleaseFailure
+        && selected.purpose === 'diagnostic' && selected.deviceId === binding.deviceId
+        && selected.model === binding.adapterModel && (selected.serialBaud ?? null) === binding.serialBaud
+        && identity.epoch === binding.epoch && identity.generation === binding.generation
+        && identity.vehicleHash === binding.vehicleHash;
+    },
     setSessionStop: (fn) => { stopSession = fn; },
     _state: () => ({ selected, connected, reading, wantConnected, linkState, pausedForSession, dispatchReserved, monitorToken }),
   };

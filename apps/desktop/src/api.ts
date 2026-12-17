@@ -1,6 +1,16 @@
 import type { CodingSnapshot as CodingWorkspaceSnapshot, CodingReviewInput, CodingResultInput } from "./obd/coding-workspace-state.mjs";
 import type {
+  Vehicle, VehicleSettings, ServiceRecord, FaultEntry, FaultLog,
+  DtcEntry, ObdSession, ObdDtc, CodingSnapshot,
+  ServiceRecordInput, FaultLogInput, ObdSessionInput, ObdDtcInput, CodingSnapshotInput, PartNamePatch,
   AdapterIdentity,
+  AftermarketQuote,
+  BundledPart,
+  FxTable,
+  IntervalResult,
+  MaintenanceSnapshot,
+  ModelOemKind,
+  ModelOemLinkFile,
   AnalysisBatch,
   AnalysisSelection,
   ClearReport,
@@ -14,131 +24,17 @@ import type {
   ScanSnapshot,
   WorkshopFlashResult,
   WorkshopPreviewInput,
+  PsmRollerMode,
 } from "@porsche981/domain";
-export type Vehicle = {
-  id: number;
-  year: number;
-  model: string;
-  trim: string;
-  chassis: string;
-  vin: string | null;
-  current_km: number;
-  avg_km_per_day: number | null;
-  paint_name: string | null;
-  paint_code: string | null;
-  interior: string | null;
-  top: string | null;
-  updated_at: string;
-};
+export type {
+  Vehicle, VehicleSettings, ServiceRecord, FaultEntry, FaultLog,
+  DtcEntry, ObdSession, ObdDtc, CodingSnapshot,
+  AftermarketQuote, FxTable, MaintenanceSnapshot, IntervalResult, ModelOemKind, ModelOemLink, ModelOemLinkFile,
+} from "@porsche981/domain";
 
-export type VehicleSettings = {
-  paint_name: string | null;
-  paint_code: string | null;
-  interior: string | null;
-  top: string | null;
-};
-
-export type AftermarketQuote = {
-  brand: string;
-  price: number;
-};
-
-export type Part = {
-  id: number;
-  sku: string;
-  name_zh: string;
-  name_en?: string | null;
-  oem_number: string | null;
-  system: string;
-  generation: string | null;
-  interval_km: number | null;
-  interval_months: number | null;
-  oem_price: number | null;
-  aftermarket_price: number | null;
-  aftermarket_quotes: AftermarketQuote[] | null;
-  price_note: string | null;
-  price_as_of: string | null;
-  locator_hotspot: string | null;
-  notes: string | null;
-  petka_note?: string | null;
-  pr_label?: string | null;
-};
-
-export type ServiceRecord = {
-  id: number;
-  part_id: number | null;
-  title: string;
-  replaced_at: string;
-  odometer_km: number;
-  brand: string | null;
-  cost: number | null;
-  notes: string | null;
-};
-
-export type IntervalResult = {
-  nextDueKm: number | null;
-  nextDueDate: string | null;
-  remainingKm: number | null;
-  remainingDays: number | null;
-  status: "ok" | "dueSoon" | "overdue" | "no_baseline";
-};
-
-export type FaultEntry = {
-  id: number;
-  symptom: string;
-  likely_causes: string;
-  checks: string;
-  related_part_sku: string | null;
-};
-
-export type FaultLog = {
-  id: number;
-  logged_at: string;
-  odometer_km: number;
-  symptom: string;
-  area_hypothesis: string | null;
-  action: string | null;
-  result: string | null;
-  closed: number;
-  related_part_sku: string | null;
-  coding_snapshot_id: number | null;
-};
-
-export type DtcEntry = {
-  code: string;
-  title_zh: string;
-  likely_causes: string;
-  checks: string;
-  related_part_sku: string | null;
-};
-
-export type ObdSession = {
-  id: number;
-  started_at: string;
-  odometer_km: number | null;
-  adapter: string | null;
-  note: string | null;
-};
-
-export type ObdDtc = {
-  id: number;
-  session_id: number;
-  code: string;
-  status: string;
-  raw_json: string | null;
-};
-
-export type CodingSnapshot = {
-  id: number;
-  system: string;
-  function_name: string;
-  sub_function: string | null;
-  before_value: string;
-  after_value: string;
-  note: string | null;
-  odometer_km: number;
-  recorded_at: string;
-};
+type OptionalPartFields = "name_en" | "petka_note" | "pr_label";
+export type Part = { id: number } & Omit<BundledPart, "seedNameZh" | OptionalPartFields>
+  & Partial<Pick<BundledPart, OptionalPartFields>>;
 
 export type CodingMenu = {
   year?: string;
@@ -196,24 +92,6 @@ export type CmsMeshMap = {
   links: CmsMeshLink[];
 };
 
-export type ModelOemKind = "assembly" | "mesh" | "flow";
-
-export type ModelOemLink = {
-  id: string;
-  kind: ModelOemKind;
-  ref: string;
-  assemblyId?: string | null;
-  skus: string[];
-  note?: string | null;
-};
-
-export type ModelOemLinkFile = {
-  version: number;
-  note: string;
-  updated_at: string | null;
-  links: ModelOemLink[];
-};
-
 export type ModelOemCatalogItem = {
   kind: ModelOemKind;
   ref: string;
@@ -254,7 +132,14 @@ export type XrayMeshState = {
   layers: Record<string, XrayLayerMeshState>;
 };
 
-export type XrayAssembly = {
+type XrayAsset = {
+  present: boolean;
+  bytes: number;
+  revision?: string;
+  transform: XrayTransform | null;
+};
+
+export type XrayAssembly = XrayAsset & {
   id: string;
   label: string;
   label_zh: string;
@@ -285,18 +170,12 @@ export type XrayAssembly = {
   /** 顶栏内饰子类（仅 garage-assemblies + 807 等 PETKA 内饰件） */
   interiorZone?: string | null;
   loadLayer: boolean;
-  present: boolean;
-  bytes: number;
-  transform: XrayTransform | null;
 };
 
-export type XrayBodyShell = {
+export type XrayBodyShell = XrayAsset & {
   rel: string;
   opacity: number;
   attribution: string | null;
-  present: boolean;
-  bytes: number;
-  transform: XrayTransform | null;
 };
 
 export type XrayScene = {
@@ -384,14 +263,6 @@ export type BridgeStatus = {
   detail: string | null;
   failures: number;
   at: number;
-};
-
-/** Manual FX seed (`data/seed/fx.json`); amounts in DB stay source currency. */
-export type FxTable = {
-  display_currency: "CNY";
-  as_of: string;
-  note?: string;
-  rates_to_cny: Record<string, number>;
 };
 
 export type ObdLiveSnapshot = {
@@ -497,6 +368,7 @@ export type PorscheApi = {
   setAvgKmPerDay: (avg: number | null) => Promise<Vehicle>;
   setVin: (vin: string | null) => Promise<Vehicle>;
   setVehicleSettings: (settings: VehicleSettings) => Promise<Vehicle>;
+  catalogSnapshot: (version?: string) => Promise<{ version: string; parts: Part[] } | null>;
   listParts: () => Promise<Part[]>;
   updatePartPrices: (payload: {
     id: number;
@@ -506,69 +378,26 @@ export type PorscheApi = {
     price_note: string | null;
     price_as_of: string | null;
   }) => Promise<Part>;
-  updatePartNames: (payload: {
-    sku: string;
-    oem_number?: string | null;
-    name_zh?: string | null;
-    name_en?: string | null;
-    petka_note?: string | null;
-    pr_label?: string | null;
-  }) => Promise<Part | null | undefined>;
+  updatePartNames: (payload: { sku: string } & PartNamePatch) => Promise<Part | null | undefined>;
+  getMaintenance: () => Promise<MaintenanceSnapshot>;
   partInterval: (partId: number) => Promise<IntervalResult | null>;
   listService: () => Promise<ServiceRecord[]>;
-  addService: (input: {
-    part_id?: number | null;
-    title: string;
-    replaced_at: string;
-    odometer_km: number;
-    brand?: string | null;
-    cost?: number | null;
-    notes?: string | null;
-  }) => Promise<ServiceRecord>;
+  addService: (input: ServiceRecordInput) => Promise<ServiceRecord>;
   removeService: (id: number) => Promise<{ ok: true }>;
   listFaults: () => Promise<FaultEntry[]>;
   listFaultLogs: () => Promise<FaultLog[]>;
-  addFaultLog: (input: {
-    logged_at: string;
-    odometer_km: number;
-    symptom: string;
-    area_hypothesis?: string | null;
-    action?: string | null;
-    result?: string | null;
-    closed?: boolean | number;
-    related_part_sku?: string | null;
-    coding_snapshot_id?: number | null;
-  }) => Promise<FaultLog>;
+  addFaultLog: (input: FaultLogInput) => Promise<FaultLog>;
   closeFaultLog: (id: number) => Promise<FaultLog>;
   searchDtc: (prefix: string) => Promise<DtcEntry[]>;
   getDtc: (code: string) => Promise<DtcEntry | undefined>;
   listObdSessions: () => Promise<ObdSession[]>;
-  createObdSession: (input: {
-    started_at?: string;
-    odometer_km?: number | null;
-    adapter?: string | null;
-    note?: string | null;
-  }) => Promise<ObdSession>;
-  addObdDtc: (input: {
-    session_id: number;
-    code: string;
-    status?: string;
-    raw_json?: string | null;
-  }) => Promise<ObdDtc>;
+  createObdSession: (input: ObdSessionInput) => Promise<ObdSession>;
+  addObdDtc: (input: ObdDtcInput) => Promise<ObdDtc>;
   listObdDtcs: (sessionId: number) => Promise<ObdDtc[]>;
   obdDiag?: (request: { op: string; value?: Record<string, unknown> | null }) => Promise<unknown>;
   codingMenu: () => Promise<CodingMenu>;
   listCoding: () => Promise<CodingSnapshot[]>;
-  addCoding: (input: {
-    system: string;
-    function_name: string;
-    sub_function?: string | null;
-    before_value: string;
-    after_value: string;
-    note?: string | null;
-    odometer_km: number;
-    recorded_at: string;
-  }) => Promise<CodingSnapshot>;
+  addCoding: (input: CodingSnapshotInput) => Promise<CodingSnapshot>;
   locatorHotspots: () => Promise<Hotspot[]>;
   locatorMap: () => Promise<LocatorMap>;
   locatorSystemsDraft?: () => Promise<LocatorSystemsDraft>;
@@ -850,10 +679,11 @@ export type FirmwareExecutionResult = { ok: boolean; error?: string; busy?: bool
 export type WorkshopExecutionRequest = {
   action: "capability" | "start" | "status" | "cancel" | "continue" | "check-resume" | "resume" | "dismiss";
   functionId?: string; generation?: "981" | "982"; jobId?: string; stepId?: string;
-  persistence?: "ignition-cycle" | "persistent";
+  rollerMode?: PsmRollerMode;
 };
 export type WorkshopExecutionJob = {
   id: string; functionId: string; generation: "981" | "982"; title: string;
+  rollerMode?: PsmRollerMode;
   phase: "preparing" | "running" | "waiting-manual" | "stopping" | "releasing" | "release-pending" | "checking-resume" | "resume-ready" | "completed" | "cancelled" | "failed";
   currentIndex: number; cancelRequested: boolean; cancelNotApplied: boolean; released: boolean;
   failure: { cause: string; remedy: string } | null;
@@ -912,6 +742,7 @@ export type ObdConnectionResult = {
     retainedBytes?: number; allocatedBytes?: number; retentionComplete?: boolean;
     batchClosed: boolean; stopReason?: string | null; receiveBatchId?: string; receiveState?: "idle" | "starting" | "receiving" | "stopping" | "standby"; interruptions: { at: string; reason: string }[]; verifiedSignalCount: number;
     parameterSampleCount?: number; plotElapsedMs?: number; signalDefinitionError?: boolean;
+    vehicleBinding?: "unidentified" | "source-unqualified" | "ready";
     parameters?: { id: string; name: string; nameEn?: string; unit: string; value: number | null; lastElapsedMs: number | null;
       invalid: boolean; segments: { elapsedMs: number; value: number }[][] }[];
     latest: { canId: number; extended: boolean; dataHex: string; timestampUs: number; timestampSource: string }[] } | null;

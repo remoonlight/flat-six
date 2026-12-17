@@ -252,6 +252,8 @@ export function normalizeStoredCodingBackup(input) {
 export function codingRestorePlan(original, current) {
   const before = normalizeStoredCodingBackup(current), baseline = normalizeStoredCodingBackup(original);
   if ((before.schemaVersion === 3) !== (baseline.schemaVersion === 3)) throw new Error("restore-provenance-mismatch");
+  if (before.schemaVersion === 3 && (!before.identity.unitIdentifiers || !baseline.identity.unitIdentifiers))
+    throw new Error("restore-unit-identity-unproven");
   if (!same(before.identity, baseline.identity) || before.profileId !== baseline.profileId) throw new Error("restore-identity-version-mismatch");
   if (before.schemaVersion === 3 && (before.sourceHash !== baseline.sourceHash || before.scopeHash !== baseline.scopeHash
     || before.targetEcuId !== baseline.targetEcuId)) throw new Error("restore-source-scope-mismatch");
@@ -416,8 +418,11 @@ export async function reconcileCodingReadback(journal, operationId, input, loadB
     || Date.parse(checkpoint.readStartedUtc) < Date.parse(state.updatedUtc)
     || Date.parse(current.capturedUtc) < Date.parse(checkpoint.readStartedUtc))
     throw new Error("operation-reconciliation-read-stale");
-  if (state.metadata.mode !== "vehicle" || !state.intended.length
-    || !["write-intent", "write-returned", "block-verified", "outcome-unknown", "readback-reconciled"].includes(state.phase))
+  // Tester/date steps can mutate the ECU before any coding-record intent.
+  // The journal separately refuses reconciliation of unacknowledged metadata;
+  // a complete original-code read does not contain those system values.
+  if (state.metadata.mode !== "vehicle" || !(state.intended.length || state.prewriteIntended.length)
+    || !["prewrite-returned", "write-intent", "write-returned", "block-verified", "outcome-unknown", "readback-reconciled"].includes(state.phase))
     throw new Error("operation-reconciliation-unavailable");
   const scopeKey = hash(JSON.stringify({ identity: current.identity, profileId: current.profileId }));
   if (state.metadata.scopeKey !== scopeKey || state.metadata.ecu !== current.identity.ecu

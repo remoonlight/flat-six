@@ -6,6 +6,7 @@ import { DME_CODING_SOURCES } from './dme-coding-sources.mjs';
 import { PDK_CODING_SOURCES } from './pdk-coding-sources.mjs';
 import { udsCodingSourceForUnit, matchesUdsCodingVersion } from './uds-coding-sources.mjs';
 import { validManufacturerIdentityInfo } from './manufacturer-evidence.mjs';
+import { codingUnitIdentifierRequests, normalizeCodingUnitIdentifiers } from './coding-unit-identity.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const catalog = '31bf93245fffc375b757fc19ba03491e101ccabc838c9ee742d70a88cb7805ba';
@@ -19,6 +20,45 @@ if (gatewayIdentities.schemaVersion !== 1 || gatewayIdentities.kind !== 'reviewe
   throw new Error('coding-gateway-identity-manifest-invalid');
 const gatewayIdentitySources = new Map(gatewayIdentities.profiles.map(row => [row.profileId, row]));
 const codingAnchors = new WeakMap();
+
+// Porsche US Part 565 annual WMI/VDS/year-code/Line fields, at
+// https://vpic.nhtsa.dot.gov/mid/home/displayfile/<submission ID>:
+// MY2018: 66a96c49-2db6-41d9-82f4-e24fec0f4eef pp.2-3,
+//         13b1f01c-13ae-45eb-809f-af45b6939b37 pp.2-3;
+// MY2019: 48e090d6-6d23-4d40-901e-fbde9e40270a pp.7-9,
+//         6fb8e274-a30b-46fa-8ee9-83336c58a5fd pp.2-4;
+// MY2020: ba544b27-f3d0-4613-97d0-74c68f5c3c2a pp.4-9;
+// MY2021: f6186605-0fe1-4b50-9593-865fb4c79f8b pp.38-39,41-46;
+// MY2022: 94edc4c2-0715-42d7-a34a-b63acd5792b9 pp.13-20;
+// MY2023: b7fa1d85-e6fe-4f93-b452-6594bd17d19d pp.12-19;
+// MY2024: 6fab3fce-5754-4817-b5c6-4ef3d435f6af pp.11-13,15-17;
+// MY2025: 2d7316a9-05e6-451d-b833-80efa0555252 p.1.
+// Generation A82 and year codes independently follow Porsche PPK16 D8:
+// https://static.nhtsa.gov/odi/tsbs/2024/MC-11006858-0001.pdf pp.1-2.
+// Annual Series labels (some say 992) and numeric year labels (K/2018)
+// are not used. Engine/weight TBD fields provide no channel qualification.
+// Match source model families, not shared-VDS T/S/GTS trims. No year carry,
+// ZZZ-market inference or GT4 RS/Spyder RS fallback to a non-RS model.
+const sourceModels982 = Object.freeze({
+  AA2A8: '718 Cayman (982)', AB2A8: '718 Cayman (982)', AC2A8: '718 Cayman GT4 (982)',
+  AD2A8: '718 Cayman (982)', CD2A8: '718 Boxster (982)',
+  CA2A8: '718 Boxster (982)', CB2A8: '718 Boxster (982)', CC2A8: '718 Spyder (982)',
+});
+const sourceVds982ByYear = Object.freeze({
+  J: Object.freeze(['AA2A8', 'AB2A8', 'CA2A8', 'CB2A8']),
+  K: Object.freeze(['AA2A8', 'AB2A8', 'AC2A8', 'CA2A8', 'CB2A8', 'CC2A8']),
+  L: Object.freeze(['AA2A8', 'AB2A8', 'AC2A8', 'CA2A8', 'CB2A8', 'CC2A8']),
+  M: Object.freeze(['AA2A8', 'AB2A8', 'AC2A8', 'AD2A8', 'CA2A8', 'CB2A8', 'CC2A8', 'CD2A8']),
+  N: Object.freeze(['AA2A8', 'AB2A8', 'AC2A8', 'AD2A8', 'CA2A8', 'CB2A8', 'CC2A8', 'CD2A8']),
+  P: Object.freeze(['AA2A8', 'AB2A8', 'AC2A8', 'AD2A8', 'CA2A8', 'CB2A8', 'CC2A8', 'CD2A8']),
+  R: Object.freeze(['AA2A8', 'AB2A8', 'AD2A8', 'CA2A8', 'CB2A8', 'CD2A8']),
+  S: Object.freeze(['AA2A8', 'AB2A8', 'AD2A8', 'CA2A8', 'CB2A8', 'CD2A8']),
+});
+
+/** Main-only receipt lookup. A copied JSON object cannot recreate a proof. */
+export function gatewayVehicleAnchorMetadata(token) {
+  return codingAnchors.get(token) || null;
+}
 
 /** Private worker boundary: qualify gateway bytes before starting the target.
  * This does not need a complete gateway coding scope (including A7_1).
@@ -55,9 +95,12 @@ export function validateCodingVehicleAnchor(doc, observed, generation, expectedV
     ? ['981','A81'].includes(model) && 'DEFG'.includes(vin[9]) ? '981'
       : ['982','A82'].includes(model) && 'HJKLMNPRSTVW'.includes(vin[9]) ? '982' : null : null;
   if (observedGeneration !== generation || sha(vin) !== expectedVehicleHash) throw new Error('coding-read-anchor-invalid');
+  const sourceModel = generation === '982' && /^WP0[AC][ABCD]2A8[0-9X][JKLMNPRS][A-HJ-NPR-Z0-9]2[0-9]{5}$/.test(vin)
+    && sourceVds982ByYear[vin[9]]?.includes(vin.slice(3, 8)) ? sourceModels982[vin.slice(3, 8)] : null;
   const token = Object.freeze({ generation, vin });
   codingAnchors.set(token, Object.freeze({ecuId:9,profileId:doc.identifiedProfileId,sourceCatalogId:catalog,
-    vehicleGeneration:generation,vehicleIdentitySha256:expectedVehicleHash,freshRead:true,observedProfileMatch:true,closed:true}));
+    vehicleGeneration:generation,vehicleIdentitySha256:expectedVehicleHash,freshRead:true,observedProfileMatch:true,closed:true,
+    ...(sourceModel ? { sourceModel } : {})}));
   return token;
 }
 
@@ -94,6 +137,8 @@ export function validateCompleteCodingRead(doc, observed, anchorToken) {
     || contract.txId !== (uds ? (sourceLink || uds).txId : dme ? 0x7E0 : pdk ? 0x71E : gateway ? 0x710 : c.ecuId === 47 ? 0x725 : 0x754)
     || contract.rxId !== (uds ? (sourceLink || uds).rxId : dme ? 0x7E8 : pdk ? 0x788 : gateway ? 0x77A : c.ecuId === 47 ? 0x78F : 0x7BE)
     || uds?.transportAddressing && canonical(contract.transportAddressing) !== canonical(uds.transportAddressing)
+    || uds && ['sourceBridge','identityOnlyProfile','versionIdentityRequests','identityResponseLengths'].some(key =>
+      uds[key] !== undefined && canonical(contract[key]) !== canonical(uds[key]))
     || c.definitionSha256 !== source.definitionSha256 || c.definitionFieldCount !== source.definitionFieldCount
     || !Array.isArray(contract.groups) || contract.groups.length || doc.completedCycles !== 0 || doc.requestCount !== 0)
     throw new Error('coding-read-evidence-invalid');
@@ -140,15 +185,49 @@ export function validateCompleteCodingRead(doc, observed, anchorToken) {
         || (probe.ok ? probe.error !== null : !rejected.includes(probe.error))))
       throw new Error('coding-read-identity-invalid');
   }
-  const identityCopies = dme || media || udsEngine || sourceLink ? 2 : 1;
-  const identityFields = uds?.identityLayout
+  const headlampDiscovery = doc.sourceRouteDiscovery;
+  const headlampProbe = ['piwis-swsg-normal','piwis-led-identity','piwis-swsg-unprogrammed'].includes(headlampDiscovery?.sourceBridge);
+  const ledProbe = headlampProbe && headlampDiscovery.sourceBridge === 'piwis-led-identity';
+  const unprogrammedProbe = headlampProbe && headlampDiscovery.sourceBridge === 'piwis-swsg-unprogrammed';
+  if (headlampProbe) {
+    const expected = ledProbe
+      ? [{sourceBridge:'piwis-swsg-normal',ok:false,error:'identity-mismatch'},
+         {sourceBridge:'piwis-led-identity',ok:true,error:null}]
+      : [{sourceBridge:'piwis-swsg-normal',ok:true,error:null}];
+    const probes = headlampDiscovery.probes;
+    const unprogrammedExpected = Array.isArray(probes) && probes.length === (c.ecuId === 47 ? 3 : 2)
+      && probes[0].sourceBridge === 'piwis-swsg-normal' && probes[0].ok === false && probes[0].error === 'identity-mismatch'
+      && (c.ecuId === 48 || probes[1].sourceBridge === 'piwis-led-identity' && probes[1].ok === false
+        && ['NO DATA','no-data','negative-response','identity-mismatch','identity-decode-failed','wrong-sid-or-did-echo'].includes(probes[1].error))
+      && probes.at(-1).sourceBridge === 'piwis-swsg-unprogrammed' && probes.at(-1).ok === true && probes.at(-1).error === null;
+    if (![47,48].includes(c.ecuId) || headlampDiscovery.uniqueMatch !== true
+      || (unprogrammedProbe ? !unprogrammedExpected : canonical(probes) !== canonical(expected))
+      || ledProbe !== (uds?.sourceIdentityKind === 'piwis-led-identity'))
+      throw new Error('coding-read-identity-invalid');
+  }
+  const identityCopies = headlampProbe ? 2 : dme || media || udsEngine || sourceLink ? 2 : 1;
+  const copiesFor = request => {
+    if (unprogrammedProbe && request === '22F1A2') {
+      // The failed LED probe can stop at F19E or continue to F1A2. Both
+      // successful unprogrammed identities and the failed normal DSN remain.
+      const count = observed.get(request)?.length;
+      if (!(c.ecuId === 47 ? [3,4] : [3]).includes(count)) throw new Error('coding-read-identity-invalid');
+      return count;
+    }
+    if (unprogrammedProbe && request === '22F1DF' && c.ecuId === 47)
+      return observed.get('22F1A2')?.length === 4 ? 3 : 2;
+    return ledProbe && request === '22F1A2' ? 3 : identityCopies;
+  };
+  const identityFields = uds?.sourceIdentityKind === 'piwis-led-identity'
+    ? uds.identityInfoLayout : uds?.identityLayout
     ? uds.identityLayout.flatMap(group => (group.records || [group.record]).map((record, recordIndex) => ({ requestHex:group.requestHex, recordIndex })))
     : identityRequests.map(requestHex => ({ requestHex, recordIndex:0 }));
-  if (!validManufacturerIdentityInfo(doc, hashes) || doc.identityInfo.length !== identityFields.length
+  if (uds?.sourceIdentityKind && contract.sourceIdentityKind !== uds.sourceIdentityKind
+    || !validManufacturerIdentityInfo(doc, hashes) || doc.identityInfo.length !== identityFields.length
     || JSON.stringify(contract.identityRequests.map(r => r.requestHex)) !== JSON.stringify(identityRequests)
     || uds?.identityLayout && canonical(contract.identityRequests) !== canonical(uds.identityLayout)
     || identityFields.some(field => doc.identityInfo.filter(r => r.requestHex === field.requestHex && r.recordIndex === field.recordIndex).length !== 1)
-    || identityRequests.some(h => observed.get(h)?.length !== identityCopies
+    || identityRequests.some(h => observed.get(h)?.length !== copiesFor(h)
       || observed.get(h).some(pdu=>pdu !== observed.get(h)[0])
       || !observed.get(h)[0].startsWith((kwp ? '5A' : '62') + h.slice(2)))) throw new Error('coding-read-identity-invalid');
   const unitVin = identityRequests.includes(kwp ? '1A90' : '22F190');
@@ -159,7 +238,7 @@ export function validateCompleteCodingRead(doc, observed, anchorToken) {
       throw new Error('coding-read-vin-invalid');
   }
   const vinPdus = observed.get(kwp ? '1A90' : '22F190');
-  if (unitVin ? !vinPdus || vinPdus.length !== identityCopies
+  if (unitVin ? !vinPdus || vinPdus.length !== copiesFor(kwp ? '1A90' : '22F190')
       || !(kwp ? /^5A90(?:[0-9A-F]{2}){17}$/ : /^62F190(?:[0-9A-F]{2}){17}$/).test(vinPdus[0])
     : observed.has('1A90') || observed.has('22F190')) throw new Error('coding-read-vin-invalid');
   const vin = unitVin ? Buffer.from(vinPdus[0].slice(kwp ? 4 : 6), 'hex').toString('latin1') : anchorToken.vin;
@@ -185,10 +264,10 @@ export function validateCompleteCodingRead(doc, observed, anchorToken) {
         throw new Error('coding-read-identity-invalid');
     } else if (uds.versionSelectors) {
       let selectors = observed;
-      if (media || udsEngine || sourceLink) {
+      if (media || udsEngine || sourceLink || headlampProbe) {
         selectors = new Map(observed);
         for (const field of uds.versionSelectors) {
-          const rows = observed.get(field.requestHex), copies = uds.ecuId === 65 ? 3 : 2;
+          const rows = observed.get(field.requestHex), copies = headlampProbe ? copiesFor(field.requestHex) : uds.ecuId === 65 ? 3 : 2;
           if (rows?.length !== copies || rows.some(pdu => pdu !== rows[0]))
             throw new Error('coding-read-identity-invalid');
           selectors.set(field.requestHex,[rows[0]]);
@@ -262,5 +341,7 @@ export function validateCompleteCodingRead(doc, observed, anchorToken) {
     || !text(f.name) || !text(f.group) || typeof f.currentDisplay !== 'string' || f.currentDisplay.length > 4096 || f.editable !== false || f.currentOptionId !== null
     || !Array.isArray(f.options) || f.options.length || !text(f.description)
     || Object.keys(f).some(k => !['id', 'name', 'group', 'description', 'editable', 'currentOptionId', 'currentDisplay', 'options'].includes(k)))) throw new Error('coding-read-fields-invalid');
-  return { generation: c.generation, vin, hardware: (uds?.hardwareIdentity?.prefix || '') + hw[0].value, software };
+  const unitIdentifiers = normalizeCodingUnitIdentifiers(codingUnitIdentifierRequests(identityRequests)
+    .map(requestHex => ({requestHex,pduHex:observed.get(requestHex)?.[0]})), identityRequests);
+  return { generation: c.generation, vin, hardware: (uds?.hardwareIdentity?.prefix || '') + hw[0].value, software, unitIdentifiers };
 }

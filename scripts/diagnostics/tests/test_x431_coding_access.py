@@ -21,6 +21,21 @@ def fixture(rows, *, declared=100, sentinel=True):
 
 
 class CodingAccessTests(unittest.TestCase):
+    def test_new_algorithms_require_exact_source_alias_and_four_bytes(self):
+        source = CodingAccessSource.__new__(CodingAccessSource)
+        rows = [('S', 'SWSG_Single_Seedkey', 'c0ee2d8d'),
+            ('P', 'ASAM_seedkey_PDC', '12356cef'), ('B', 'ASAM_seedkey_BKE_9x1', 'bc8243db')]
+        source._rows = _family_records(fixture([(0,4,0x03040100,module,name) for module,name,_ in rows]
+            + [(0,4,0x03040100,'OldBKE','ASAM_seedkey_BKE'), (0,2,0x03040100,'WrongWidth','SWSG_Single_Seedkey')]),13)
+        for module, _, expected in rows:
+            pid='9x1:'+module+':V'
+            self.assertEqual(source.key_for_seed(pid,bytes.fromhex('12345678')).hex(),expected)
+            self.assertFalse(source.resolve(pid)['securityAccessEnabled'])
+            for seed in (b'',b'\0',bytes(3),bytes(5),bytearray(4),None):
+                with self.assertRaisesRegex(ValueError,'seed-width-invalid'):source.key_for_seed(pid,seed)
+        for module in ('OldBKE','WrongWidth'):
+            with self.assertRaisesRegex(ValueError,'algorithm-unqualified'):source.key_for_seed('9x1:'+module+':V',bytes(4))
+
     def test_key_selection_requires_exact_source_parameter_and_width(self):
         # Synthetic selector rows exercise API boundaries; actual immutable
         # source and complete native dispatch are covered by the local audit.

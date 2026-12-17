@@ -25,6 +25,9 @@ def model(row, ecu_id=None, source_link=0):
         contract['identityLayoutResolvedByDsn'] = row['identityLayoutResolvedByDsn']
     if 'transportAddressing' in row:
         contract['transportAddressing'] = deepcopy(row['transportAddressing'])
+    for key in ('sourceBridge','identityOnlyProfile','versionIdentityRequests','identityResponseLengths'):
+        if key in row:
+            contract[key] = deepcopy(row[key])
     groups = [dict(requestHex=g['requestHex'],identifierKind='LID' if g['requestHex'].startswith('21') else 'DID',identifierHex=g['requestHex'][2:],
                    minimumKnownBytes=g['bytes']-1,expectedTotalBytes=None)
               for g in row['completeScopeSource']['requestLengths']
@@ -43,8 +46,8 @@ class BodyCodingScopes(unittest.TestCase):
     def setUp(self):
         self.rows = [r for r in json.loads(SCOPES.read_text())['profiles'] if r['module'] in ('BCM_vorne','BCM_hinten')]
 
-    def test_twelve_body_scopes_keep_bytes_beyond_named_fields(self):
-        self.assertEqual(len(self.rows),12)
+    def test_reviewed_body_scopes_keep_bytes_beyond_named_fields(self):
+        self.assertEqual(len(self.rows),17)
         for row in self.rows:
             p,s,c,g = model(row)
             scope,groups = complete_uds_scope(p,s,c,g)
@@ -52,6 +55,20 @@ class BodyCodingScopes(unittest.TestCase):
             self.assertEqual(len(groups),len(row['completeScopeSource']['requestLengths']))
             self.assertEqual([v['expectedTotalBytes'] for v in groups],
                              [v['bytes'] for v in scope['requestLengths']])
+
+    def test_special_states_bind_their_own_dataset_version_and_identity(self):
+        rows=[r for r in self.rows if r['profileId'].endswith((':BCM_hinten_uncodiertes_SG',':BCM_vorne_unprogrammiertes_SG'))]
+        self.assertEqual(len(rows),2)
+        for row in rows:
+            variant=row['profileId'].rsplit(':',1)[1]
+            self.assertTrue(row['completeScopeSource']['datasetId'].endswith(variant))
+            expected='000000' if row['ecuId']==35 else '900000'
+            self.assertEqual(row['identityConstraints'],{'versionRules':[expected]})
+            p,s,c,g=model(row)
+            for change in (dict(identityConstraints={'versionRules':['050018']}),
+                           dict(identityRequests=c['identityRequests'][:-1])):
+                with self.assertRaisesRegex(ValueError,'coding-complete-scope-unqualified'):
+                    complete_uds_scope(p,s,{**c,**change},g)
 
     def test_wrong_vehicle_route_session_version_or_identity_layout_is_rejected(self):
         p,s,c,g = model(self.rows[0])
@@ -73,8 +90,12 @@ class BodyCodingScopes(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'coding-complete-scope-conflict'):
                 complete_uds_scope(p,s,c,bad)
 
-    def test_other_models_and_factory_or_unprogrammed_states_are_not_approved(self):
+    def test_remaining_generic_and_unprogrammed_states_are_not_approved(self):
         p,s,c,g = model(self.rows[0])
         for module in ('BCM_vorne','BCM_hinten'):
             for suffix in ('BaseSys','uncodiertes_Basis_SG','uncodiertes_Max_SG','uncodiertes_SG','unprogrammiertes_SG'):
-                self.assertIsNone(complete_uds_scope({'profileId':'9x1:'+module+':'+module+'_'+suffix},s,c,g))
+                pid='9x1:'+module+':'+module+'_'+suffix
+                if (module,suffix) in {('BCM_hinten','uncodiertes_SG'),('BCM_hinten','unprogrammiertes_SG'),
+                                        ('BCM_vorne','unprogrammiertes_SG'),('BCM_vorne','uncodiertes_Basis_SG'),('BCM_vorne','uncodiertes_Max_SG')}:
+                    continue
+                self.assertIsNone(complete_uds_scope({'profileId':pid},s,c,g))

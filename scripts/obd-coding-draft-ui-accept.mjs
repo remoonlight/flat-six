@@ -79,12 +79,12 @@ try{
   await page.locator(`[data-coding-choice="${field.id}"]`).selectOption(field.currentOptionId);
   assert.equal(await page.getByTestId('coding-review-changes').isDisabled(),false);
   await page.getByTestId('coding-restore-original').click();
-  await page.waitForFunction(()=>document.querySelectorAll('[data-testid="coding-write-review"] li').length===3);
+  await page.waitForFunction(()=>document.querySelectorAll('[data-testid="coding-write-review"] li').length===2);
   const review=await page.getByTestId('coding-write-review').innerText();assert(review.includes('本次恢复'));assert(review.includes(field.name));assert(review.includes('恢复执行(未完成)'));
   assert.equal(await page.getByTestId('coding-confirm-write').isDisabled(),true);
   assert.equal(await page.getByTestId('coding-discard-all').isDisabled(),false);
   assert.equal(await app.evaluate(()=>globalThis.__ownedDraftUi.reads),2);
-  checks.push('a second modeled vehicle read uses the real worker; clicking restore discards pending edits and lists only the three changed choice/numeric/text fields with raw-code differences');
+  checks.push('a second modeled vehicle read uses the real worker; clicking restore discards pending edits and lists only the two qualified choice/numeric fields with raw-code differences');
   for(const action of ['write','restore'])assert.equal((await page.evaluate(({action,ecu})=>window.porsche981.codingWorkspace({action,ecu,reviewId:'not-executable'}),{action,ecu})).error,'coding-client-unavailable');
   assert.equal((await fs.readdir(desktop)).length,1);assert.deepEqual(await fs.readFile(path.join(desktop,files[0])),original);
   checks.push('restoration comparison preserves the first Desktop file and performs no additional read or vehicle execution');
@@ -182,29 +182,19 @@ try{
   assert.deepEqual(await fs.readFile(path.join(desktop,files[0])),original);assert.equal((await fs.readdir(desktop)).length,1);
   checks.push('a forged out-of-range or nonrepresentable value fails; preview neither reads the vehicle again nor changes or adds backup files');
  }else if(variable){
-  const field=snapshot.fields.find(f=>f.text?.minimumLength!==undefined);assert(field);
-  assert.equal(field.text.minimumLength,0);assert.equal(field.text.length,255);assert.equal(field.text.currentValue,null);
+  const field=snapshot.fields.find(f=>f.id==='6943369');assert(field);
+  assert.equal(field.editable,false);assert.equal(field.text,undefined);
   await page.getByTestId('coding-live-search').fill(field.name);
-  const input=page.locator(`[data-coding-text="${field.id}"]`);await input.waitFor();
-  assert((await page.locator(`[data-coding-live-field="${field.id}"]`).innerText()).includes('0 ～ 255'));
-  checks.push('actual source PCM snapshot exposes the bounded variable text only after the real first backup');
+  await page.locator(`[data-coding-live-field="${field.id}"]`).waitFor();
+  assert.equal(await page.locator('[data-coding-text]').count(),0);
+  checks.push('PCM text with only source format metadata remains visible and readonly after the real first backup');
   const files=await fs.readdir(desktop);assert.equal(files.length,1);const original=await fs.readFile(path.join(desktop,files[0]));
-  for(const value of ['A'.repeat(256),'汉']){await input.fill(value);assert.equal(await page.getByTestId('coding-review-changes').isDisabled(),true);}
-  await input.fill('A');await page.getByTestId('coding-review-changes').click();await page.getByTestId('coding-write-review').waitFor();
-  assert((await page.getByTestId('coding-write-review').innerText()).includes('4100A5'));
-  assert.equal(await page.getByTestId('coding-confirm-write').isDisabled(),true);
-  checks.push('variable text rejects overlong/unencodable input and an actual worker review includes a literal zero terminator');
-  await page.getByTestId('coding-discard-all').click();await input.fill('A');await input.fill('');
-  assert.equal(await page.getByTestId('coding-review-changes').isDisabled(),false);
-  await page.getByTestId('coding-review-changes').click();await page.getByTestId('coding-write-review').waitFor();
-  assert((await page.getByTestId('coding-write-review').innerText()).includes('00A5'));
-  assert((await page.getByTestId('coding-write-review').innerText()).includes('空文本'));
-  assert.equal(await page.getByTestId('coding-confirm-write').isDisabled(),true);
-  checks.push('clearing unknown source text is an explicit empty target and preserves the complete original behind the terminator');
-  for(const textValue of ['A'.repeat(256),'汉'])assert.equal((await page.evaluate(({readId,fieldId,textValue})=>window.porsche981.codingWorkspace({action:'preview',ecu:'pcm',readId,edits:[{fieldId,textValue}]}),{readId:snapshot.readId,fieldId:field.id,textValue})).error,'coding-draft-failed');
+  for(const textValue of ['A','','A'.repeat(256),'汉'])assert.equal((await page.evaluate(({readId,fieldId,textValue})=>window.porsche981.codingWorkspace({action:'preview',ecu:'pcm',readId,edits:[{fieldId,textValue}]}),{readId:snapshot.readId,fieldId:field.id,textValue})).error,'coding-workspace-invalid');
+  assert.equal(await page.getByTestId('coding-pending-edits').count(),0);
+  assert.equal(await page.getByTestId('coding-write-review').count(),0);
   assert.equal(await app.evaluate(()=>globalThis.__ownedDraftUi.reads),1);
   assert.deepEqual(await fs.readFile(path.join(desktop,files[0])),original);assert.equal((await fs.readdir(desktop)).length,1);
-  checks.push('renderer checks cannot bypass the private worker; preview creates no extra vehicle reads, saved files or write permission');
+  checks.push('forged PCM text targets including empty text fail before drafting, with no extra reads, saved files or write permission');
  }else{
  const selector=page.locator(`[data-coding-choice="${reference.fieldId}"]`);await selector.waitFor();
  assert.equal(snapshot.canWrite,false);assert.equal(snapshot.canRestore,false);
@@ -256,25 +246,22 @@ try{
  checks.push('source numeric input shows factory bounds, blocks malformed values and combines with a named option in an actual worker review without vehicle writes');
  assert.equal((await page.evaluate(({readId,edits})=>window.porsche981.codingWorkspace({action:'preview',ecu:'headlamp-left',readId,edits,blocks:[]}),{readId:snapshot.readId,edits:[reference]})).error,'coding-workspace-invalid');
  await page.getByTestId('coding-discard-all').click();await page.getByTestId('coding-live-search').fill('');
- const textField=snapshot.fields.find(f=>f.text);assert(textField);
- const textInput=page.locator(`[data-coding-text="${textField.id}"]`);await textInput.waitFor();
- const target='A'.repeat(textField.text.length);assert.notEqual(target,textField.text.currentValue);
- await textInput.fill('A'.repeat(textField.text.length-1));
- assert.equal(await page.getByTestId('coding-review-changes').isDisabled(),true);
- await textInput.fill('汉'.repeat(textField.text.length));
- assert.equal(await page.getByTestId('coding-review-changes').isDisabled(),true);
- await textInput.fill(target);await numberInput.fill(numericReference.physicalValue);await selector.selectOption(reference.optionId);
+ const textField=snapshot.fields.find(f=>f.id==='7992950');assert(textField);
+ assert.equal(textField.editable,false);assert.equal(textField.text,undefined);
+ assert.equal(await page.locator('[data-coding-text]').count(),0);
+ await page.locator(`[data-coding-live-field="${textField.id}"]`).waitFor();
+ for(const textValue of ['AAAA','','汉'])assert.equal((await page.evaluate(({readId,fieldId,textValue})=>window.porsche981.codingWorkspace({action:'preview',ecu:'headlamp-left',readId,
+  edits:[{fieldId,textValue}]}),{readId:snapshot.readId,fieldId:textField.id,textValue})).error,'coding-workspace-invalid');
+ await numberInput.fill(numericReference.physicalValue);await selector.selectOption(reference.optionId);
  await page.getByTestId('coding-review-changes').click();await page.getByTestId('coding-write-review').waitFor();
- const mixedText=await page.getByTestId('coding-write-review').innerText();assert(mixedText.includes(target));assert(mixedText.includes(textField.name));
+ const qualifiedReview=await page.getByTestId('coding-write-review').innerText();assert(qualifiedReview.includes(numberField.name));assert(qualifiedReview.includes(field.name));
  assert.equal(await page.getByTestId('coding-confirm-write').isDisabled(),true);
- assert.equal((await page.evaluate(({readId,fieldId})=>window.porsche981.codingWorkspace({action:'preview',ecu:'headlamp-left',readId,
-  edits:[{fieldId,textValue:'汉'}]}),{readId:snapshot.readId,fieldId:textField.id})).error,'coding-draft-failed');
  assert.deepEqual(await fs.readFile(path.join(desktop,files[0])),original);assert.equal((await fs.readdir(desktop)).length,1);
  assert.equal(await app.evaluate(()=>globalThis.__ownedDraftUi.reads),1);
- checks.push('actual source text, numeric and named edits share one worker review; invalid length/encoding is blocked, originals stay intact and no vehicle write is enabled');
+ checks.push('text without a qualified legal domain has no editor and forged IPC edits fail; qualified numeric and choice drafts still work with the same immutable original');
  }
- await page.getByTestId('coding-write-review').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'review.png')});
- await fs.writeFile(path.join(out,'result.json'),JSON.stringify({passed:true,checks,unknownCurrentChoiceChecked,variableTextChecked:variable,singleSegmentNumericChecked:scale,namedRangeChoicesChecked:rangeChoices,restorePreviewChecked:restorePreview,factoryDoorChoicesChecked:doorChoices,ecu,sourceProfileId:model.result.codingRead.profileId,applicationRoot:root,definitionRoot,
+ await page.getByTestId(variable?'coding-live-fields':'coding-write-review').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'review.png')});
+ await fs.writeFile(path.join(out,'result.json'),JSON.stringify({passed:true,checks,unknownCurrentChoiceChecked,unqualifiedPcmTextReadonlyChecked:variable,unqualifiedFixedTextReadonlyChecked:!variable&&!scale&&!rangeChoices&&!restorePreview&&!doorChoices,singleSegmentNumericChecked:scale,namedRangeChoicesChecked:rangeChoices,restorePreviewChecked:restorePreview,factoryDoorChoicesChecked:doorChoices,ecu,sourceProfileId:model.result.codingRead.profileId,applicationRoot:root,definitionRoot,
   syntheticVehicleRead:true,actualPrivateWorker:true,deviceIO:false,vehicleIO:false,writeEnabled:false},null,2)+'\n');
  console.log(JSON.stringify({passed:true,checks}));
 }catch(error){const page=await app.firstWindow().catch(()=>null);await page?.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});throw error;}

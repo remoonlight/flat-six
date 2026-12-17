@@ -4,6 +4,7 @@ import { callOfflineDiagnostics } from "../api";
 import { ManufacturerRehearsalPanel } from "../obd/ManufacturerRehearsalPanel";
 import { obdFunctionLabel } from "../obd/function-label";
 import { diagnosticSourceFailure } from "../obd/diagnostic-messages";
+import { IDENTITY_ONLY_PROFILES } from "../obd/manufacturer-profiles.mjs";
 
 type Variant = { profileId: string; name: string; status: string; parameterCount: number; replayParameterCount: number; identityCount: number; identityDecoderCount: number };
 type Unit = { systemId: string; ecuId: number; label: string; variants: Variant[] };
@@ -53,7 +54,7 @@ export function OfflineRealtimePanel({ systemId, generation = "981", locked, onB
   useEffect(() => {
     const id = ++sequence.current;
     setParameters([]); setTotal(0);
-    if (!unit || !versionIdentified) { setLoading(false); return; }
+    if (!unit || !versionIdentified || IDENTITY_ONLY_PROFILES.has(profileId)) { setLoading(false); return; }
     setLoading(true); setError("");
     const timer = setTimeout(() => {
       void callOfflineDiagnostics({ action: "ready-parameters", generation, ecuId: unit.ecuId,
@@ -83,7 +84,9 @@ export function OfflineRealtimePanel({ systemId, generation = "981", locked, onB
   const liveImplemented = profileImplemented && (adapterModel === null || ["vLinker", "OBDLink MX+", "ELM327", "OBDKey", "OBDLink", "VNCI"].includes(adapterModel));
   return <div className="offline-realtime" data-testid="offline-realtime" data-profile-id={versionIdentified ? profileId : undefined}>
     {present === null ? <p className="muted">正在读取本地清单…</p> : !present ? <p className="muted">本机尚未准备参数目录。</p> : !unit ? <p className="muted">此控制单元尚无可用参数目录。</p> : <>
-      {versionIdentified && variant ? <>
+      {versionIdentified && IDENTITY_ONLY_PROFILES.has(profileId)
+        ? <p className="muted" data-testid="offline-no-measurements">此单元当前状态没有测量参数。</p> : null}
+      {versionIdentified && variant && !IDENTITY_ONLY_PROFILES.has(profileId) ? <>
         {!profileImplemented ? <p className="muted" data-testid="offline-version-unmatched">厂商实时读取(未完成)：当前版本的车辆读取尚未接通。</p> : null}
         <div data-testid="offline-selection">
         <div className="eng-section-head offline-filter-row">

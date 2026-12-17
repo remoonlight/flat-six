@@ -129,7 +129,78 @@ print(json.dumps(cases))
   const batch = createCanFrameBatch({ signals: sourceSignals });
   batch.ingest([{ ...frame(159, "FFFFCC8BFFFFFFFF"), timestampUs: 1792022400123456 }]);
   assert.equal(batch.view().parameters[2].value, -100);
-  assert.deepEqual(loadInternalSignals(process.cwd(), "drive", "982"), [], "981 source definitions do not qualify 982");
+  const source982 = loadInternalSignals(process.cwd(), "drive", "982", "718 Cayman (982)");
+  assert.deepEqual(source982.map(d => [d.nameEn, d.unit]), [["Engine_Speed", "rpm"], ["Accelerator_Pedal_Position", "%"],
+    ["Brake_Pressure", "bar"], ["Indicated_Lateral_Acceleration", "g"], ["Oil_Pressure", "bar"], ["Boost_Pressure", "bar"],
+    ["Intake_Air_Temperature", "°C"], ["Oil_Temperature", "°C"], ["Air_Temperature", "°C"],
+    ["Indicated_Longitudinal_Acceleration", "m/s²"], ["Yaw_Rate", "°/s"], ["Indicated_Vehicle_Speed_kph", "km/h"]]);
+  assert.ok(source982.every(d => d.id.startsWith("broadcast-vbox-982-") && !sourceSignals.some(p => p.id === d.id)));
+  assert.deepEqual(source982.slice(0, 2).map(d => decodeInternalInteger("A5FF803E55AA7DCC", d).value), [4000, 50]);
+  assert.deepEqual(loadInternalSignals(process.cwd(), "comfort", "982"), []);
+  assert.deepEqual(loadInternalSignals(process.cwd(), "drive", "982"), [], "generation alone cannot bind an exact source model");
+  assert.deepEqual(loadInternalSignals(process.cwd(), "drive", "982", "718 Cayman GT4 Clubsport (982)"), []);
+  assert.deepEqual(loadInternalSignals(process.cwd(), "drive", "983"), []);
+  for (const model of ["718 Boxster (982)", "718 Cayman (982)", "718 Cayman GT4 (982)", "718 Spyder (982)"])
+    assert.deepEqual(loadInternalSignals(process.cwd(), "drive", "982", model), source982);
+  const batch982 = createCanFrameBatch({ signals: source982 });
+  batch982.ingest([frame(768, "FFFFFFFFFFFFFFFF"), frame(261, "A5FF803E55AA7DCC"),
+    frame(262, "0000C80000000000"), frame(257, "00007F0000000000"), frame(263, "00007D0000960000"),
+    frame(1600, "00805A7F00000000"), frame(1719, "0000000000000096"), frame(256, "00000000D2040000")]);
+  batch982.stop("user-stopped");
+  assert.deepEqual([...batch982.exportParameters("drive").samples].map(p => [p.name, p.value, p.unit]),
+    [["发动机转速", 4000, "rpm"], ["加速踏板位置", 50, "%"], ["制动压力", 30, "bar"],
+      ["指示横向加速度", 0, "g"], ["指示纵向加速度", -16, "m/s²"], ["横摆角速度", 0, "°/s"],
+      ["机油压力", 5, "bar"], ["增压压力", 3, "bar"],
+      ["进气温度", 48, "°C"], ["机油温度", 30, "°C"], ["外界温度", 25, "°C"], ["指示车速", 12.34, "km/h"]]);
+  const speed = source982.at(-1);
+  let speedTime = 0;
+  const speedBatch = createCanFrameBatch({ signals: [speed], elapsedNow: () => speedTime });
+  function observeSpeed(raw) {
+    const bytes = Buffer.alloc(8, 0xA5); bytes.writeUInt16LE(raw, 4); speedTime += 1000;
+    speedBatch.ingest([frame(256, bytes.toString("hex").toUpperCase())]);
+  }
+  observeSpeed(65532);
+  assert.equal(speedBatch.view().parameters[0].value, 655.32);
+  for (const code of [65533, 65534, 65535]) {
+    observeSpeed(code);
+    assert.equal(speedBatch.view().parameters[0].invalid, true);
+    assert.equal(speedBatch.view().parameterSampleCount, 1);
+  }
+  observeSpeed(0);
+  assert.equal(speedBatch.view().parameters[0].invalid, false);
+  assert.equal(speedBatch.view().parameters[0].segments.length, 2);
+  speedBatch.stop("user-stopped");
+  assert.deepEqual([...speedBatch.exportParameters("drive").samples].map(p => p.value), [655.32, 0]);
+  assert.equal(speedBatch.view().frameCount, 5, "status frames remain in volatile receive evidence");
+  for (const invalidRawValues of [null, "65535", [65535, 65535], [65536], [-1], [0.5], [true]])
+    assert.throws(() => createCanFrameBatch({ signals: [{ ...speed, invalidRawValues }] }), /source-invalid/);
+  for (const d of source982.slice(2)) {
+    assert.equal(decodeInternalInteger("0000000000000000", d).value, d.offset);
+    assert.throws(() => decodeInternalInteger("0000", d), /internal-signal-data-invalid/);
+  }
+  const catalog982 = "data/seed/obd/internal-signals-982.v1.json";
+  const fixture982 = fs.mkdtempSync(path.join(scratch, "982-source-binding-"));
+  const file982 = path.join(fixture982, catalog982);
+  fs.mkdirSync(path.dirname(file982), { recursive: true });
+  const original982 = JSON.parse(fs.readFileSync(path.join(process.cwd(), catalog982), "utf8"));
+  const invalid982 = [d => { d.generation = "981"; }, d => { d.vehicleVerified = true; },
+    d => { d.sources.racelogic.sha256 = "0".repeat(64); },
+    d => { d.sources.racelogic.models.push("718 Cayman GT4 Clubsport (982)"); },
+    d => { d.sources.layoutReference.consumerSha256 = "0".repeat(64); },
+    d => { d.entries[0].refRow = d.entries[0].refRow.replace(",261,", ",768,"); },
+    d => { d.entries[1].name = "节气门开度"; }, d => { d.entries[1] = d.entries[0]; },
+    d => { d.sources.primaryObservation.sha256 = "0".repeat(64); },
+    d => { d.sources.additionalObservation.sha256 = "0".repeat(64); },
+    d => { d.sources.additionalObservation.dbcSha256 = "0".repeat(64); },
+    d => { d.entries[11].invalidRawValues = []; }, d => { d.entries[0].invalidRawValues = [65535]; },
+    ...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(index => d => { d.entries[index].refRow = d.entries[index].refRow.replace(",Intel,", ",Motorola,"); })];
+  try {
+    for (const change of invalid982) {
+      const mutated = structuredClone(original982); change(mutated); fs.writeFileSync(file982, JSON.stringify(mutated));
+      assert.throws(() => loadInternalSignals(fixture982, "drive", "982", "718 Cayman (982)"), /internal-signal-source-invalid/);
+    }
+  } finally { fs.rmSync(fixture982, { recursive: true }); }
+  console.log("982 source checks PASS: four exact street models, Clubsport/generation-only rejected, distinct pedal naming and saved samples; no desktop vehicle identity inferred");
   assert.deepEqual(loadInternalSignals(process.cwd(), "comfort"), [], "drive source definitions do not qualify other wiring");
   const fixture = fs.mkdtempSync(path.join(scratch, "source-binding-"));
   const seed = "data/seed/obd/internal-signals.v1.json", seedFile = path.join(fixture, seed);
@@ -379,6 +450,8 @@ await manager.shutdown();
   let clock=Date.now(), elapsed=0, worker, index=0;
   const expiries=[],receiveExpiries=[];
   const timed=createObdConnectionManager({repoRoot:process.cwd(),now:()=>clock,elapsedNow:()=>elapsed,
+    // This fixture verifies raw recording clocks/deadlines, not vehicle parameters.
+    internalSignals:()=>[],
     env:{PORSCHE981_CONNECTION_STATE:path.join(scratch,`timed-${Date.now()}.json`)},
     listFn:async()=>({devices:[device]}), retryDelayMs:()=>1,
     chooseRecordingFile:async()=>path.join(scratch,`timed-record-${Date.now()}-${++index}.pcapng`),

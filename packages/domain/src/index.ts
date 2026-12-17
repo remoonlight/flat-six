@@ -1,3 +1,5 @@
+import type { Vehicle, ServiceRecord } from "./garage-records.js";
+export type * from "./garage-records.js";
 export * from "./obd.js";
 export * from "./obd-production.js";
 export * from "./obd-analysis.js";
@@ -27,6 +29,12 @@ export type IntervalResult = {
   remainingKm: number | null;
   remainingDays: number | null;
   status: IntervalStatus;
+};
+
+export type MaintenanceSnapshot = {
+  vehicle: Vehicle;
+  parts: { id: number; name_zh: string; soft: boolean; interval: IntervalResult }[];
+  records: (ServiceRecord & { part_name: string | null })[];
 };
 
 /** True when both last-service km and date are present. */
@@ -218,6 +226,9 @@ export {
 export {
   collectSkusForModelSelection,
   emptyModelOemLinkFile,
+  createOemPartIndex,
+  createOemSearch,
+  type OemPartIndex,
   findModelsForSku,
   findModelOemLink,
   findSkuByOemNumber,

@@ -26,36 +26,16 @@ function readTracked(repoRoot: string, rel: string): string {
   return fs.readFileSync(abs, "utf8");
 }
 
-export function loadBundledCatalog(repoRoot: string): LoadedBundledCatalog {
-  const bootstrapRel = path.join("data", "seed", "parts", "bootstrap.json");
-  const fxRel = path.join("data", "seed", "fx.json");
-  const epcRel = path.join(
-    "data",
-    "seed",
-    "petka",
-    "plaintext-archive",
-    "PETKA_Porsche_981_EPC.csv",
-  );
-  const zoneRels = ZONES.map((z) =>
-    path.join("data", "petka", z, "parts.csv"),
-  );
-  const bulkRels = GENS.map((g) =>
-    path.join("data", "seed", "parts", "catalog", `${g}.csv`),
-  );
-  const exactRel = path.join(
-    "data",
-    "seed",
-    "parts",
-    "catalog",
-    "teile-oem-exact.json",
-  );
-
-  const bootstrapJson = readTracked(repoRoot, bootstrapRel);
-  const fxJson = readTracked(repoRoot, fxRel);
-  const epcCsv = readTracked(repoRoot, epcRel);
-  const zoneCsvs = zoneRels.map((rel) => readTracked(repoRoot, rel));
-  const bulkCsvs = bulkRels.map((rel) => readTracked(repoRoot, rel));
-  const exactOemJson = readTracked(repoRoot, exactRel);
+export function loadBundledCatalog(repoRoot: string): LoadedBundledCatalog;
+export function loadBundledCatalog(repoRoot: string, currentHash: string | null): LoadedBundledCatalog | null;
+export function loadBundledCatalog(repoRoot: string, currentHash: string | null = null) {
+  const read = (...segments: string[]) => readTracked(repoRoot, path.join("data", ...segments));
+  const bootstrapJson = read("seed", "parts", "bootstrap.json");
+  const fxJson = read("seed", "fx.json");
+  const epcCsv = read("seed", "petka", "plaintext-archive", "PETKA_Porsche_981_EPC.csv");
+  const zoneCsvs = ZONES.map(z => read("petka", z, "parts.csv"));
+  const bulkCsvs = GENS.map(g => read("seed", "parts", "catalog", `${g}.csv`));
+  const exactOemJson = read("seed", "parts", "catalog", "teile-oem-exact.json");
 
   const hash = createHash("sha256");
   hash.update(BUNDLED_CATALOG_ALGO);
@@ -71,6 +51,8 @@ export function loadBundledCatalog(repoRoot: string): LoadedBundledCatalog {
     hash.update(chunk);
   }
 
+  const sourceHash = hash.digest("hex");
+  if (sourceHash === currentHash) return null;
   const assembled = assembleBundledCatalog({
     bootstrapJson,
     zoneCsvs,
@@ -82,7 +64,7 @@ export function loadBundledCatalog(repoRoot: string): LoadedBundledCatalog {
 
   return {
     rows: assembled.rows,
-    sourceHash: hash.digest("hex"),
+    sourceHash,
     zoneDrafts: assembled.zoneDrafts,
     bulkDrafts: assembled.bulkDrafts,
     epcUnique: assembled.epcUnique,

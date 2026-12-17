@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
+import {spawnSync} from 'node:child_process';
 const repo=path.resolve(import.meta.dirname,'..'),root=path.resolve(process.env.PORSCHE981_ACCEPT_APP_ROOT||repo);
 const moduleAt=name=>import(pathToFileURL(path.join(root,'apps/desktop/electron',name)));
 const {createCodingOperationJournal,codingJournalHash:hash}=await moduleAt('coding-operation-journal.mjs');
@@ -18,7 +19,9 @@ const pid='9x1:SWSG:SWSG_Master_mit_AFS_ab_1310',source=SWSG_CODING_SOURCES[pid]
 const sizes={ '04A1':137,'04A2':27,'04A3':57,'04A4':29,'04A5':17,'04A6':42,'04A7':11,'04A8':54,'04A9':33,'04AA':26,'04AB':61,'04B0':30,'04FE':3,'0600':3 };
 const dataHash=hx=>hash(Buffer.from(hx,'hex'));
 function original(change={},capturedUtc=new Date().toISOString()){
- return normalizeSourceCodingBackup({schemaVersion:3,kind:'ecu-coding-backup',identity:{generation:'981',vin:'WP0ZZZ98ZES123456',ecu:'headlamp-left',hardware:'MODEL-HW',software:'MODEL-SW'},
+ return normalizeSourceCodingBackup({schemaVersion:3,kind:'ecu-coding-backup',identity:{generation:'981',vin:'WP0ZZZ98ZES123456',ecu:'headlamp-left',hardware:'MODEL-HW',software:'MODEL-SW',
+  unitIdentifiers:[{requestHex:'220906',pduHex:'620906'+Buffer.from('MODEL-SERIAL').toString('hex').toUpperCase()},
+   {requestHex:'22F187',pduHex:'62F187'+Buffer.from('MODEL-PART1').toString('hex').toUpperCase()}]},
   profileId:pid,sourceHash:source.definitionSha256,scopeHash:source.scopeSha256,
   blocks:Object.entries(sizes).map(([identifierHex,n])=>{const dataHex=change[identifierHex]||'00'.repeat(n);return{identifierKind:'DID',identifierHex,dataHex,pduHex:'62'+identifierHex+dataHex,sha256:dataHash(dataHex)};}),
   capturedUtc,provenance:'source-vehicle-read',freshReadProven:true,completeness:'source-qualified-complete-record-set',liveVerified:false});
@@ -26,15 +29,24 @@ function original(change={},capturedUtc=new Date().toISOString()){
 const first=original({},'2000-01-01T00:00:00Z');
 const targets={'04A1':'01'+'00'.repeat(136),'04A2':'02'+'00'.repeat(26)};
 const temp=await fs.mkdtemp(path.join(os.tmpdir(),'flat-six-coding-reconcile-')),checks=[];let contexts=0;
-async function fixture(name,{metadataChange,phase='outcome-unknown',filesystem,beforeBackup=first}={}){
+const prewrite=[['testerIdentity','2EF198112233445566','6EF198'],['repairDate','2EF199261030','6EF199']]
+ .map(([key,request,response])=>({key,requestSha256:dataHash(request),positiveResponseSha256:dataHash(response)}));
+async function fixture(name,{metadataChange,phase='outcome-unknown',filesystem,beforeBackup=first,
+ metadataOnly=false,prewriteCompleted=0,pendingMetadata=false}={}){
  const directory=path.join(temp,name),desktop=path.join(directory,'desktop');await fs.mkdir(desktop,{recursive:true});
  const store=createCodingBackupStore({directory,normalizeBackup:normalizeSourceCodingBackup,normalizeStoredBackup:normalizeStoredCodingBackup});
  const saved=await store.persist(beforeBackup),metadata={mode:'vehicle',ecu:first.identity.ecu,scopeKey:hash(JSON.stringify({identity:first.identity,profileId:pid})),backupId:saved.id,
   targets:first.blocks.map(b=>({key:codingBlockKey(b),sha256:dataHash(targets[b.identifierHex]||b.dataHex),changed:Object.hasOwn(targets,b.identifierHex)}))};
+ if(metadataOnly)metadata.prewrite=structuredClone(prewrite);
  metadataChange?.(metadata);
  const journal=createCodingOperationJournal({directory:path.join(directory,'operations'),...(filesystem?{filesystem}:{})});
  const state=await journal.begin(metadata),item=metadata.targets.find(t=>t.changed);
- await journal.append(state.operationId,'write-intent',{key:item.key,targetSha256:item.sha256});
+ for(const p of prewrite.slice(0,prewriteCompleted)){
+  await journal.append(state.operationId,'prewrite-intent',{key:p.key,requestSha256:p.requestSha256});
+  await journal.append(state.operationId,'prewrite-returned',{key:p.key,positiveResponseSha256:p.positiveResponseSha256});
+ }
+ if(pendingMetadata){const p=prewrite[prewriteCompleted];await journal.append(state.operationId,'prewrite-intent',{key:p.key,requestSha256:p.requestSha256});}
+ if(!metadataOnly)await journal.append(state.operationId,'write-intent',{key:item.key,targetSha256:item.sha256});
  if(phase==='outcome-unknown')await journal.append(state.operationId,phase,{error:'synthetic lost reply; no transport'});
  return {directory,desktop,store,journal,id:state.operationId,metadata,lock:path.join(directory,'operations','scope-'+metadata.scopeKey+'.lock')};
 }
@@ -63,6 +75,9 @@ try{
   ['read-start-before-operation',x=>{x.checkpoint.readStartedUtc='2000-01-01T00:00:00Z';}],
   ['wrong-car',x=>{x.read.identity.vin='WP0ZZZ98ZES654321';}],
   ['wrong-version',x=>{x.read.identity.software='OTHER';}],
+  ['changed-part',x=>{x.read.identity.unitIdentifiers[1].pduHex+='00';}],
+  ['changed-serial',x=>{x.read.identity.unitIdentifiers[0].pduHex+='00';}],
+  ['missing-identifiers',x=>{delete x.read.identity.unitIdentifiers;}],
   ['wrong-unit',x=>{x.read.identity.ecu='headlamp-right';}],
   ['source-changed',x=>{x.read.sourceHash='a'.repeat(64);}],
   ['scope-changed',x=>{x.read.scopeHash='b'.repeat(64);}],
@@ -157,6 +172,74 @@ try{
   const result=await workspace.handle({action:'read',ecu:'headlamp-left'},1);assert.equal(result.error,'coding-reconciliation-failed');assert.equal((await f.journal.inspect(f.id)).requiresReconciliation,true);assert.deepEqual(await fs.readdir(f.desktop),[]);assert.equal(await lockOwner(f),f.id);contexts++;
  }
  checks.push('a workspace read whose operation checkpoint changed reports unresolved reconciliation, preserves ownership and publishes no desktop backup');
+ // Metadata can change the ECU before a coding-record intent exists. All
+ // dispatched metadata must have its own durable exact positive acknowledgement;
+ // an original-code read cannot recover a missing tester/date acknowledgement.
+ for(const [name,phase,count] of [['metadata-returned','prewrite-returned',2],['metadata-known-exit','outcome-unknown',2],['metadata-first-only','outcome-unknown',1]]){
+  const f=await fixture(name,{metadataOnly:true,prewriteCompleted:count,phase}),before=await f.journal.inspect(f.id);
+  const result=await reconcile(f);assert.equal(result.phase,'readback-reconciled');assert.equal(result.requiresReconciliation,false);
+  assert.deepEqual(result.intended,[]);assert.deepEqual(result.verified,[]);assert.deepEqual(result.prewriteReturned,prewrite.slice(0,count).map(p=>p.key));
+  assert.equal(result.executionEnabled,false);assert.equal(result.automaticWriteRetry,false);assert.deepEqual(result.metadata,before.metadata);
+  await assert.rejects(fs.access(f.lock));
+  await assert.rejects(f.journal.append(f.id,'prewrite-intent',{key:prewrite[0].key,requestSha256:prewrite[0].requestSha256}),/prewrite-replay-or-order/);
+  await assert.rejects(f.journal.append(f.id,'write-intent',{key:f.metadata.targets[0].key,targetSha256:f.metadata.targets[0].sha256}),/replay-or-order/);contexts++;
+ }
+ checks.push('owned complete reads can close acknowledged metadata-only operations, including a planned second metadata step never dispatched; no coding verification or replay is created');
+ for(const count of [0,1]){
+  const f=await fixture('metadata-unknown-'+count,{metadataOnly:true,prewriteCompleted:count,pendingMetadata:true}),before=await f.journal.inspect(f.id);
+  await assert.rejects(reconcile(f),/prewrite-reconciliation-unqualified/);await unchanged(f,before.sequence);contexts++;
+ }
+ {
+  const f=await fixture('metadata-no-dispatch',{metadataOnly:true,phase:'backed-up'}),before=await f.journal.inspect(f.id);
+  await assert.rejects(reconcile(f),/reconciliation-unavailable/);assert.equal((await f.journal.inspect(f.id)).lastSha256,before.lastSha256);assert.equal(await lockOwner(f),f.id);contexts++;
+ }
+ checks.push('missing metadata acknowledgements retain their exact unresolved operation and lock; a no-dispatch record is not reconciled as a vehicle mutation');
+ for(const [name,edit] of edits){
+  const f=await fixture('metadata-'+name,{metadataOnly:true,prewriteCompleted:2}),before=await f.journal.inspect(f.id),x=await observed(f);edit(x);
+  await assert.rejects(reconcileCodingReadback(f.journal,f.id,x.read,id=>f.store.load(id),x.checkpoint));await unchanged(f,before.sequence);contexts++;
+ }
+ {
+  const f=await fixture('metadata-backup-race',{metadataOnly:true,phase:'prewrite-returned',prewriteCompleted:2}),x=await observed(f);
+  await assert.rejects(reconcileCodingReadback(f.journal,f.id,x.read,async id=>{await f.journal.append(f.id,'outcome-unknown',{error:'synthetic metadata checkpoint race'});return f.store.load(id);},x.checkpoint),/raced/);
+  const state=await f.journal.inspect(f.id);assert.equal(state.phase,'outcome-unknown');assert.equal(await lockOwner(f),f.id);contexts++;
+ }
+ checks.push('metadata-only reconciliation retains the existing identity, version, complete-source, freshness and concurrent-journal gates');
+ for(const pending of [false,true]){
+  const f=await fixture('metadata-workspace-'+pending,{metadataOnly:true,prewriteCompleted:pending?1:2,pendingMetadata:pending});
+  let reads=0;
+  const workspace=createCodingWorkspace({directory:f.directory,desktopDirectory:async()=>f.desktop,readClient:async()=>{
+   reads++;const current=original();return {ok:true,releaseVerified:true,identity:current.identity,result:{vehicleGeneration:'981',readContract:{},codingRead:{
+    completeOriginalRead:true,completeVehicleCodingScopeQualified:true,ecuId:47,generation:'981',profileId:pid,definitionSha256:source.definitionSha256,
+    completeScopeSource:{sha256:source.scopeSha256},blocks:current.blocks.map(b=>({...b,receivedUtc:current.capturedUtc})),fields:[]}}};}});
+  const before=await f.journal.inspect(f.id),result=await workspace.handle({action:'read',ecu:'headlamp-left'},1);
+  if(pending){assert.equal(result.error,'coding-reconciliation-failed');await unchanged(f,before.sequence);assert.deepEqual(await fs.readdir(f.desktop),[]);}
+  else{
+   assert.equal(result.ok,true,JSON.stringify(result));assert.equal(result.snapshot.canWrite,false);assert.equal(result.snapshot.canRestore,false);
+   assert.equal((await f.journal.inspect(f.id)).phase,'readback-reconciled');const files=await fs.readdir(f.desktop);assert.equal(files.length,1);
+   assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.desktop,files[0]),'utf8')),first);
+  }
+  for(const action of ['write','restore'])assert.equal((await workspace.handle({action,ecu:'headlamp-left',reviewId:'not-executable'},1)).error,'coding-client-unavailable');
+  assert.equal(reads,1);contexts++;
+ }
+ checks.push('the actual workspace now closes acknowledged prewrite-only state through a fresh read, preserves the first baseline, and refuses unknown metadata before desktop publication');
+ for(const acknowledged of [false,true]){
+  const f=await fixture('metadata-process-exit-'+acknowledged,{metadataOnly:true,phase:'backed-up'});
+  const childCode=`import {createCodingOperationJournal} from ${JSON.stringify(pathToFileURL(path.join(root,'apps/desktop/electron/coding-operation-journal.mjs')).href)};
+   const j=createCodingOperationJournal({directory:process.env.CODING_TEST_OPERATIONS});
+   const p=JSON.parse(process.env.CODING_TEST_PREWRITE),id=process.env.CODING_TEST_OPERATION;
+   await j.append(id,'prewrite-intent',{key:p.key,requestSha256:p.requestSha256});
+   if(process.env.CODING_TEST_ACK==='1')await j.append(id,'prewrite-returned',{key:p.key,positiveResponseSha256:p.positiveResponseSha256});
+   process.exit(76);`;
+  const child=spawnSync(process.execPath,['--input-type=module','-e',childCode],{encoding:'utf8',timeout:10000,
+   env:{...process.env,CODING_TEST_OPERATIONS:path.join(f.directory,'operations'),CODING_TEST_OPERATION:f.id,CODING_TEST_PREWRITE:JSON.stringify(prewrite[0]),CODING_TEST_ACK:acknowledged?'1':'0'}});
+  assert.equal(child.status,76,child.stderr);assert.equal(child.error,undefined);
+  f.journal=createCodingOperationJournal({directory:path.join(f.directory,'operations')});
+  const state=await f.journal.inspect(f.id);assert.equal(state.requiresReconciliation,true);assert.deepEqual(state.intended,[]);
+  if(acknowledged){assert.equal((await reconcile(f)).phase,'readback-reconciled');await assert.rejects(fs.access(f.lock));}
+  else{await assert.rejects(reconcile(f));await unchanged(f,state.sequence);}
+  contexts++;
+ }
+ checks.push('two real child exits preserve prewrite-only ownership across a new journal instance; only durable acknowledged metadata can be resolved without dispatching a request');
  const output=path.resolve(process.env.PORSCHE981_ACCEPT_OUTPUT||path.join(repo,'.local/obd-coding-reconciliation-20261020/source'));
  await fs.mkdir(output,{recursive:true});const evidence={passed:true,contexts,checks,sourceOnlySyntheticBytes:true,deviceIO:false,vehicleIO:false,writeEnabled:false,moduleRoot:root};
  await fs.writeFile(path.join(output,'result.json'),JSON.stringify(evidence,null,2)+'\n');console.log('PASS coding readback reconciliation: '+contexts+' contexts, '+checks.length+' checks; no device I/O');

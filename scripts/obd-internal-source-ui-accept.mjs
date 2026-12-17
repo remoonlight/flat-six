@@ -8,6 +8,8 @@ import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 const source = path.resolve(import.meta.dirname, ".."), appRoot = process.env.PORSCHE981_ACCEPT_APP_ROOT && path.resolve(process.env.PORSCHE981_ACCEPT_APP_ROOT);
 const root = appRoot || source, output = path.resolve(process.env.PORSCHE981_ACCEPT_OUTPUT || path.join(source, ".local/obd-internal-brake-20261017/source-ui"));
+const vehicleModel = JSON.parse(await fs.readFile(path.resolve(process.env.PORSCHE981_VEHICLE_MODELS || '.local/obd-vehicle-anchor-binding-20261023/models', 'vehicle-source-981.json'), 'utf8'));
+const vehicleModel982 = JSON.parse(await fs.readFile(path.resolve(process.env.PORSCHE981_VEHICLE_MODELS || '.local/obd-vehicle-anchor-binding-20261023/models', 'vehicle-source-982.json'), 'utf8'));
 await fs.mkdir(output, { recursive: true });
 const temp = await fs.mkdtemp(path.join(output, "isolated-")), desktop = path.join(temp, "Desktop"); await fs.mkdir(desktop);
 const fixture = path.join(temp, "devices.json"); await fs.writeFile(fixture, JSON.stringify({ devices: [], errors: [] }));
@@ -23,16 +25,18 @@ try {
   await app.evaluate(async ({ ipcMain, app }, args) => {
     const vm = process.getBuiltinModule("vm"), load = name => vm.runInThisContext(`import(${JSON.stringify(args.modules[name])})`,
       { importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER });
-    const { createObdConnectionManager, CONNECTION_CHANNEL } = await load("connection");
+    const { createObdConnectionManager, createTransportGate, CONNECTION_CHANNEL } = await load("connection");
+    const { identifyModeledVehicle } = await load("vehicleFixture");
+    const gate = createTransportGate();
     const { createParameterRecordingService } = await load("save");
     const { EventEmitter } = process.getBuiltinModule("events"), { PassThrough } = process.getBuiltinModule("stream");
-    const state = globalThis.__internalSource = { clock: 0, controls: [], files: [] }; app.setPath("desktop", args.desktop);
-    const device = { id: "bt:AABBCCDDEEFF", brand: "OBDLink MX+", available: true, paired: true };
+    const state = globalThis.__internalSource = { clock: 0, controls: [], files: [], calls: [] }; app.setPath("desktop", args.desktop);
+    const device = { id: "bt:001122334455", brand: "OBDLink MX+", available: true, paired: true };
     const save = createParameterRecordingService({ desktopPath: () => args.desktop });
     const send = event => state.worker.stdout.write(JSON.stringify({ deviceId: device.id, canNetwork: "drive", simulation: false,
       receiveBatchId: manager.snapshot().internal?.receiveBatchId, ...event }) + "\n");
     const reading = (type, extra = {}) => send({ type, ok: true, commOk: true, volts: 12.6, voltageSource: "atrv", at: Date.now(), receiveState: "receiving", ...extra });
-    const manager = createObdConnectionManager({ repoRoot: args.root, elapsedNow: () => state.clock,
+    const manager = createObdConnectionManager({ repoRoot: args.root, gate, elapsedNow: () => state.clock,
       env: { ...process.env, PORSCHE981_CONNECTION_STATE: args.stateFile }, listFn: async () => ({ devices: [device] }), livenessMs: 3600000,
       saveResult: async (recording, owner) => { const result = await save.save(recording, owner); if (result.saved) state.files.push(result.filePath); return result; },
       monitorSpawnFn: () => {
@@ -46,15 +50,33 @@ try {
         } }); child.kill = () => { child.exitCode = 0; child.emit("close", 0); }; return child;
       } });
     state.manager = manager;
+    state.identify = (generation = '981') => identifyModeledVehicle({ repoRoot: args.root, connection: manager, gate,
+      model: generation === '982' ? args.vehicleModel982 : args.vehicleModel });
     state.frame = (dataHex = "A5FF803E55AA7DCC", canId = 261) => send({ type: "frames", frames: [{ canId, extended: false, dataHex,
       timestampUs: 1792195200000123 + state.clock * 1000, timestampSource: "host-chunk-arrival" }] });
-    ipcMain.removeHandler(CONNECTION_CHANNEL); ipcMain.handle(CONNECTION_CHANNEL, (event, request) => manager.handle(request, event.sender.id));
-  }, { root, desktop, stateFile: path.join(temp, "model-state.json"), modules: Object.fromEntries(["connection", "save"].map(name => [name,
-    pathToFileURL(path.join(root, "apps/desktop/electron", name === "connection" ? "obd-connection.mjs" : "parameter-recording.mjs")).href])) });
+    ipcMain.removeHandler(CONNECTION_CHANNEL); ipcMain.handle(CONNECTION_CHANNEL, (event, request) => { state.calls.push(request); return manager.handle(request, event.sender.id); });
+  }, { root, desktop, vehicleModel, vehicleModel982, stateFile: path.join(temp, "model-state.json"), modules: { ...Object.fromEntries(["connection", "save"].map(name => [name,
+    pathToFileURL(path.join(root, "apps/desktop/electron", name === "connection" ? "obd-connection.mjs" : "parameter-recording.mjs")).href])),
+    vehicleFixture: pathToFileURL(path.join(source, 'scripts/obd-vehicle-model-fixture.mjs')).href } });
   const call = request => page.evaluate(request => window.porsche981.obdConnection(request), request);
-  await call({ action: "list" }); await call({ action: "select", deviceId: "bt:AABBCCDDEEFF" });
+  await call({ action: "list" }); await call({ action: "select", deviceId: "bt:001122334455" });
   await call({ action: "configure", purpose: "internal", canNetwork: "drive" }); await call({ action: "connect" });
   await page.locator('nav.side [data-tab="obd"]').click(); await page.locator('[data-obd-tab="live"]').click();
+  await page.getByTestId("internal-new-batch").waitFor();
+  assert.equal(await page.getByTestId("internal-new-batch").isDisabled(), true);
+  assert.equal((await call({ action: 'new-batch' })).error, 'internal_vehicle_identity_required');
+  await page.getByText('请先在诊断用途中完成车辆识别，再切换到内网接收。', { exact: true }).waitFor();
+  await page.locator('[data-obd-tab="connection"]').click();
+  await page.getByTestId('obd-purpose-diagnostic').check();
+  await page.waitForFunction(async () => { const s = await window.porsche981.obdConnection({ action: 'status' }); return s.purpose === 'diagnostic' && s.connected; });
+  await app.evaluate(async () => { await __internalSource.identify(); });
+  await app.evaluate(() => { __internalSource.calls = []; });
+  await page.getByTestId('obd-purpose-drive').check();
+  await page.waitForFunction(async () => { const s = await window.porsche981.obdConnection({ action: 'status' }); return s.purpose === 'internal' && s.connected; });
+  const changes = await app.evaluate(() => __internalSource.calls.filter(r => ['configure','disconnect','connect'].includes(r.action)));
+  assert.deepEqual(changes, [{ action: 'configure', purpose: 'internal', canNetwork: 'drive' }]);
+  await page.locator('[data-obd-tab="live"]').click();
+  checks.push('unidentified start disabled; current gateway identity and atomic purpose switch required');
   await page.getByTestId("internal-new-batch").waitFor(); await page.waitForFunction(() => !document.querySelector('[data-testid="internal-new-batch"]')?.disabled);
   await page.getByTestId("internal-new-batch").click(); await app.evaluate(() => { __internalSource.frame(); __internalSource.frame("A5FFCC0B55AA7DCC", 159); __internalSource.frame("A5AA11334455CCDD", 287); });
   await page.waitForFunction(() => document.querySelector('[data-testid="internal-parameter-count"]')?.textContent.includes("8 条"));
@@ -95,6 +117,15 @@ try {
   assert.equal(Date.parse(rows[8].capturedUtc) - Date.parse(rows[0].capturedUtc), 70001);
   await fs.writeFile(path.join(output, "parameter-only.pcapng"), bytes);
   checks.push("desktop PCAPNG preserves full-precision kPa and all sixteen recognized samples, including unselected RPM/throttle/steering and expired graph points, with actual arrival times and parameter-only fields");
+  await page.locator('[data-obd-tab="connection"]').click(); await page.getByTestId('obd-purpose-diagnostic').check();
+  await page.waitForFunction(async () => (await window.porsche981.obdConnection({ action: 'status' })).purpose === 'diagnostic');
+  await app.evaluate(async () => { await __internalSource.identify('982'); });
+  await page.getByTestId('obd-purpose-drive').check(); await page.locator('[data-obd-tab="live"]').click();
+  await page.getByText('当前车辆的内网参数适配尚未完成，暂不能开始接收。', { exact: true }).waitFor();
+  assert.equal(await page.getByTestId('internal-new-batch').isDisabled(), true);
+  assert.equal((await call({ action: 'new-batch' })).error, 'internal_vehicle_source_unqualified');
+  assert.equal((await call({ action: 'status' })).internal.verifiedSignalCount, 0);
+  checks.push('982 generation proof does not select a street model or reuse 981 definitions; UI and main both reject start');
   await call({ action: "disconnect" }); assert.equal((await call({ action: "status" })).connected, false);
   assert.deepEqual(errors, []); passed = true;
   const hashes = {}; for (const name of ["apps/desktop/electron/internal-can-data.mjs", "data/seed/obd/internal-signals.v1.json"]) hashes[name] = createHash("sha256").update(await fs.readFile(path.join(root, name))).digest("hex");

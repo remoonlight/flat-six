@@ -11,6 +11,7 @@ from unittest.mock import patch
 from scripts.diagnostics.coding_input_source import (
     GUARDS, _pic_address, audit_coding_input_sources, audit_coding_record_storage,
     audit_variant_storage, describe_coding_input, main)
+from scripts.diagnostics.coding_input_source import model_native_linear_inverse, model_native_linear_patch
 from scripts.diagnostics.offline_match import ANCHORS
 
 
@@ -24,6 +25,109 @@ def fixture(property_byte=1):
         readSID=0x22, companionSID=0x2e, pid=6, propertyByte=property_byte, byteOffset=15, bitOffset=3,
         formula={'id_hex': 'F0000456'}, source={'sha256': ANCHORS['data'].upper()})
     return data, record
+
+
+class NativeInverseModelTests(unittest.TestCase):
+    def test_positive_ties_negative_values_and_signed_overflow_are_source_quirks(self):
+        cases = [(0.49, 0.49, 0), (0.5, 1.0, 1), (1.5, 2.0, 2),
+                 (-0.5, -0.5, 0), (-1.5, -1.5, 0),
+                 (2147483647, 2147483647.0, 2147483647),
+                 (2147483647.5, -2147483648.0, 0),
+                 (4294967295, -2147483648.0, 0)]
+        for value, forwarded, coded in cases:
+            with self.subTest(value=value):
+                result = model_native_linear_inverse(value)
+                self.assertEqual((result['forwarded'], result['unsignedCodedValue']), (forwarded, coded))
+                self.assertEqual({k: result[k] for k in GUARDS}, GUARDS)
+                self.assertFalse(result['fullNativeInputWorkflowVerified'])
+                self.assertFalse(result['legalInputDomainQualified'])
+
+    def test_signed_single_byte_encoder_and_unsigned_multi_byte_encoder_differ(self):
+        for value, single, multi in [(-1.5, -1, 0), (-2147483649, -2147483648, 0),
+                                     (2147483647.5, -2147483648, 0)]:
+            result = model_native_linear_inverse(value)
+            self.assertEqual((result['singleByteSignedValue'], result['unsignedCodedValue']), (single, multi))
+
+    def test_binary64_steps_remain_separate_and_negative_zero_is_retained(self):
+        # A fused multiply/add would return -2**-54; the actual source uses
+        # vmul, vadd and vdiv separately, each with binary64 rounding.
+        result = model_native_linear_inverse(1 + 2**-27, xb=1 - 2**-27, xa=-1)
+        self.assertEqual(result['inverse'], 0.0)
+        self.assertEqual(struct.pack('<d', model_native_linear_inverse(-0.0, xa=-0.0)['forwarded']),
+                         struct.pack('<d', -0.0))
+        self.assertEqual(model_native_linear_inverse(4, xa=2, xb=3, xc=2)['unsignedCodedValue'], 7)
+
+    def test_unreviewed_numeric_domains_do_not_silently_produce_values(self):
+        for value in (True, None, '1.5', float('nan'), float('inf'), -float('inf'), 10**1000):
+            for key in ('physical', 'xa', 'xb', 'xc'):
+                arguments = {'physical': 1, key: value}
+                with self.subTest(key=key, value=type(value)), self.assertRaises(ValueError):
+                    model_native_linear_inverse(**arguments)
+        for zero in (0, -0.0):
+            with self.assertRaisesRegex(ValueError, 'zero-divisor'):
+                model_native_linear_inverse(1, xc=zero)
+        with self.assertRaisesRegex(ValueError, 'nonfinite-arithmetic'):
+            model_native_linear_inverse(1e308, xb=1e308)
+
+    def test_original_layout_quirks_remain_separate_from_product_bit_layout(self):
+        before = bytes.fromhex('A5CAEF14')
+        narrow = model_native_linear_patch(before, -2.5, byte_offset=2, bit_offset=1, width=3, high_low=0)
+        self.assertEqual(narrow['afterHex'], 'A5CAED14')
+        for order in (0, 1):
+            result = model_native_linear_patch(before, 0x1234, byte_offset=1, bit_offset=0, width=16, high_low=order)
+            self.assertEqual(result['afterHex'], 'A5123414')
+            self.assertEqual(result['doubleByteReverse'], order == 0)
+        for value in (0, 1):
+            result = model_native_linear_patch(before, value, byte_offset=1, bit_offset=7, width=9, high_low=1)
+            self.assertEqual((result['sourcePrefixBits'], result['afterHex']), (8, 'A5CA0014'))
+            self.assertFalse(result['sourceLayoutIsProductPolicy'])
+            self.assertEqual({k:result[k] for k in GUARDS}, GUARDS)
+
+    def test_patch_rejects_unknown_layout_and_short_data_before_arithmetic(self):
+        inputs = dict(byte_offset=1, bit_offset=0, width=16, high_low=1)
+        for key, values in [('byte_offset', (-1, True, 4)), ('bit_offset', (-1, True, 8)),
+                            ('width', (0, True, 33)), ('high_low', (-1, True, 2))]:
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    model_native_linear_patch(bytes(4), 1, **{**inputs, key:value})
+        for data in (bytearray(4), b'', bytes(4096), bytes(2)):
+            with self.assertRaises(ValueError):
+                model_native_linear_patch(data, 1, **inputs)
+
+    def test_source_float_branch_is_four_big_endian_bytes_for_both_layout_orders(self):
+        before = bytes.fromhex('AABBCCDDEEFF1122')
+        for width, shift, order in ((1, 7, 0), (16, 3, 1), (32, 0, 0), (64, 7, 0), (65535, 0, 1)):
+            result = model_native_linear_patch(before, 1.5, byte_offset=2, bit_offset=shift,
+                width=width, high_low=order, encoding='ISO-8859-1')
+            self.assertEqual((result['afterHex'], result['sourceBinary32Hex']), ('AABB3FC000001122', '3FC00000'))
+            self.assertTrue(result['sourceBitLayoutIgnored'])
+            self.assertFalse(result['sourceLayoutIsProductPolicy'])
+            self.assertEqual({k:result[k] for k in GUARDS}, GUARDS)
+
+    def test_source_float_branch_preserves_ieee_ties_subnormals_and_overflow(self):
+        for value, bits in [(1 + 2**-24, '3F800000'), (1 + 3*2**-24, '3F800002'),
+                            (2**-149, '00000001'), (2**-150, '00000000'),
+                            (3*2**-150, '00000002'), (1e39, '7F800000'), (-1e39, 'FF800000')]:
+            with self.subTest(value=value):
+                result = model_native_linear_patch(bytes(6), value, byte_offset=1, bit_offset=0,
+                    width=32, high_low=1, encoding='ISO-8859-1')
+                self.assertEqual(result['sourceBinary32Hex'], bits)
+                self.assertEqual(result['sourceBinary32Finite'], abs(value) < 1e39)
+                self.assertFalse(result['legalInputDomainQualified'])
+        result = model_native_linear_patch(bytes(4), -0.0, xa=-0.0, byte_offset=0,
+            bit_offset=0, width=32, high_low=1, encoding='ISO-8859-1')
+        self.assertEqual(result['sourceBinary32Hex'], '80000000')
+
+    def test_unknown_encoding_and_insufficient_float_storage_are_rejected(self):
+        inputs = dict(byte_offset=0, bit_offset=0, width=1, high_low=1)
+        for encoding in ('UTF-8', 'ISO-8859-1extra', None, True):
+            with self.assertRaisesRegex(ValueError, 'layout-unreviewed'):
+                model_native_linear_patch(bytes(4), 1, encoding=encoding, **inputs)
+        with self.assertRaisesRegex(ValueError, 'data-incomplete'):
+            model_native_linear_patch(bytes(3), 1, encoding='ISO-8859-1', **inputs)
+        for width in (0, True, 65536):
+            with self.assertRaisesRegex(ValueError, 'layout-unreviewed'):
+                model_native_linear_patch(bytes(4), 1, encoding='ISO-8859-1', **{**inputs, 'width':width})
 
 
 class RecordStorageTests(unittest.TestCase):

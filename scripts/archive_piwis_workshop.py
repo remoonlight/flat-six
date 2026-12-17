@@ -21,7 +21,9 @@ FAMILY_NAMES = {"981": "Boxster / Cayman (981)", "982": "718 Boxster / 718 Cayma
 SOURCE_PATHS = {name: "flash-data/regeln/" + ("DME.xml" if name == "DME-flash-rules.xml" else
                "GETRIEBE.xml" if name == "GETRIEBE-flash-rules.xml" else Path(name).name)
                 for _, name in SOURCES}
-SUPPORT = {"cts-ecu.xml", "cts-platform.xml", "vehicle-definition.xml", "vp.properties",
+# CTSServiceMap reads this platform-level table before resolving job services.
+# Retain it when inventoried; its presence does not qualify an ECU/version.
+SUPPORT = {"cts-ecu.xml", "cts-platform.xml", "vehicle-definition.xml", "vp.properties", "diff-result.xml",
            "installation/version-info.properties", "flash-data/regeln/GETRIEBE_9x1_ABLAUF.xml",
            "flash-data/regeln/DME.asl", "flash-data/regeln/DME_UDS.asl",
            "flash-data/regeln/GETRIEBE.asl", "flash-data/regeln/GATEWAY.asl",

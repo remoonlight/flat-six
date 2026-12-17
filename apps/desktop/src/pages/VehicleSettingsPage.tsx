@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import {
   DEFAULT_INTERIOR_OPTION,
   DEFAULT_PAINT_NAME,
@@ -12,13 +12,24 @@ import {
   TOP_OPTIONS_SPEC,
   type InteriorOption,
   type TopOption,
+  type SpecColor,
 } from "@porsche981/domain";
 import { api } from "../api";
 
-/**
- * 一级：车辆设置
- * 981 厂册漆 / PET 内饰（人造革·真皮）/ 软顶。
- */
+function groupOptions<T extends SpecColor>(options: readonly T[], groups: Record<NonNullable<T["group"]>, string>) {
+  return Object.entries<string>(groups).map(([key, name]) => ({
+    name, options: options.filter(p => p.group === key),
+  }));
+}
+
+const paints = groupOptions(PAINT_OPTIONS, { solid: "素色", metallic: "金属漆", special: "特别色" });
+const interiors = groupOptions(INTERIOR_OPTIONS_SPEC, {
+  leatherette: "人造革",
+  leatherette_two_tone: "人造革/真皮套装 · 双色",
+  leather: "真皮",
+  leather_two_tone: "真皮双色",
+});
+
 export function VehicleSettingsPage() {
   const [paint, setPaint] = useState<string>(DEFAULT_PAINT_NAME);
   const [interior, setInterior] =
@@ -60,15 +71,29 @@ export function VehicleSettingsPage() {
     }
   }
 
-  const solid = PAINT_OPTIONS.filter((p) => p.group === "solid");
-  const metallic = PAINT_OPTIONS.filter((p) => p.group === "metallic");
-  const special = PAINT_OPTIONS.filter((p) => p.group === "special");
-  const intLeatherette = INTERIOR_OPTIONS_SPEC.filter((i) => i.group === "leatherette");
-  const intLeatheretteTwo = INTERIOR_OPTIONS_SPEC.filter(
-    (i) => i.group === "leatherette_two_tone",
-  );
-  const intLeather = INTERIOR_OPTIONS_SPEC.filter((i) => i.group === "leather");
-  const intLeatherTwo = INTERIOR_OPTIONS_SPEC.filter((i) => i.group === "leather_two_tone");
+  function choices<T extends SpecColor>(
+    options: readonly T[], value: string, select: (option: T) => void, byName = false,
+  ) {
+    return (
+      <div className="chip-row">
+        {options.map(opt => {
+          const label = formatSpecLabel(opt);
+          return (
+            <button
+              key={opt.code}
+              type="button"
+              className={value === (byName ? opt.en : opt.code) ? "chip active" : "chip"}
+              title={byName ? label : undefined}
+              onClick={() => select(opt)}
+              disabled={loading}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div className="vehicle-settings" data-page="vehicle-settings">
@@ -78,137 +103,30 @@ export function VehicleSettingsPage() {
 
       <section className="panel">
         <h2>车漆</h2>
-        <p className="muted">素色</p>
-        <div className="chip-row">
-          {solid.map((p) => (
-            <button
-              key={p.code}
-              type="button"
-              className={paint === p.en ? "chip active" : "chip"}
-              title={formatSpecLabel(p)}
-              onClick={() => {
-                setPaint(p.en);
-                setPaintCode(resolvePaintOemCode(p.en) ?? p.code);
-              }}
-              disabled={loading}
-            >
-              {formatSpecLabel(p)}
-            </button>
-          ))}
-        </div>
-        <p className="muted">金属漆</p>
-        <div className="chip-row">
-          {metallic.map((p) => (
-            <button
-              key={p.code}
-              type="button"
-              className={paint === p.en ? "chip active" : "chip"}
-              title={formatSpecLabel(p)}
-              onClick={() => {
-                setPaint(p.en);
-                setPaintCode(resolvePaintOemCode(p.en) ?? p.code);
-              }}
-              disabled={loading}
-            >
-              {formatSpecLabel(p)}
-            </button>
-          ))}
-        </div>
-        <p className="muted">特别色</p>
-        <div className="chip-row">
-          {special.map((p) => (
-            <button
-              key={p.code}
-              type="button"
-              className={paint === p.en ? "chip active" : "chip"}
-              title={formatSpecLabel(p)}
-              onClick={() => {
-                setPaint(p.en);
-                setPaintCode(resolvePaintOemCode(p.en) ?? p.code);
-              }}
-              disabled={loading}
-            >
-              {formatSpecLabel(p)}
-            </button>
-          ))}
-        </div>
+        {paints.map(({ name, options }) => (
+          <Fragment key={name}>
+            <p className="muted">{name}</p>
+            {choices(options, paint, p => {
+              setPaint(p.en);
+              setPaintCode(resolvePaintOemCode(p.en) ?? p.code);
+            }, true)}
+          </Fragment>
+        ))}
       </section>
 
       <section className="panel">
         <h2>内饰</h2>
-        <p className="muted">人造革</p>
-        <div className="chip-row">
-          {intLeatherette.map((opt) => (
-            <button
-              key={opt.code}
-              type="button"
-              className={interior === opt.code ? "chip active" : "chip"}
-              onClick={() => setInterior(opt.code)}
-              disabled={loading}
-            >
-              {formatSpecLabel(opt)}
-            </button>
-          ))}
-        </div>
-        <p className="muted">人造革/真皮套装 · 双色</p>
-        <div className="chip-row">
-          {intLeatheretteTwo.map((opt) => (
-            <button
-              key={opt.code}
-              type="button"
-              className={interior === opt.code ? "chip active" : "chip"}
-              onClick={() => setInterior(opt.code)}
-              disabled={loading}
-            >
-              {formatSpecLabel(opt)}
-            </button>
-          ))}
-        </div>
-        <p className="muted">真皮</p>
-        <div className="chip-row">
-          {intLeather.map((opt) => (
-            <button
-              key={opt.code}
-              type="button"
-              className={interior === opt.code ? "chip active" : "chip"}
-              onClick={() => setInterior(opt.code)}
-              disabled={loading}
-            >
-              {formatSpecLabel(opt)}
-            </button>
-          ))}
-        </div>
-        <p className="muted">真皮双色</p>
-        <div className="chip-row">
-          {intLeatherTwo.map((opt) => (
-            <button
-              key={opt.code}
-              type="button"
-              className={interior === opt.code ? "chip active" : "chip"}
-              onClick={() => setInterior(opt.code)}
-              disabled={loading}
-            >
-              {formatSpecLabel(opt)}
-            </button>
-          ))}
-        </div>
+        {interiors.map(({ name, options }) => (
+          <Fragment key={name}>
+            <p className="muted">{name}</p>
+            {choices(options, interior, p => setInterior(p.code))}
+          </Fragment>
+        ))}
       </section>
 
       <section className="panel">
         <h2>篷（软顶）</h2>
-        <div className="chip-row">
-          {TOP_OPTIONS_SPEC.map((opt) => (
-            <button
-              key={opt.code}
-              type="button"
-              className={top === opt.code ? "chip active" : "chip"}
-              onClick={() => setTop(opt.code)}
-              disabled={loading}
-            >
-              {formatSpecLabel(opt)}
-            </button>
-          ))}
-        </div>
+        {choices(TOP_OPTIONS_SPEC, top, p => setTop(p.code))}
       </section>
 
       <button type="button" className="btn" onClick={() => void save()} disabled={loading}>

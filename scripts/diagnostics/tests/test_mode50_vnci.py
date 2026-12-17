@@ -141,6 +141,33 @@ class Mode50DpuTests(unittest.TestCase):
         self.assertTrue(any('primitive-terminal-timeout' in e for e in report['errors']))
         self.assertEqual(c.close_restore(),report)
 
+    def test_reused_primitive_handles_require_fresh_tags_between_requests(self):
+        c,n,clock=client(RawNative([bytes.fromhex('62F1002A'),bytes.fromhex('62F1002B')]))
+        self.assertTrue(c.request('22F100',clock.time()+1)['ok'])
+        # Native COP handles may be reused, but an old tag cannot establish a
+        # new request. This models the old receive/transmit events being replayed.
+        n.counter=0
+        with self.assertRaisesRegex(ElmError,'primitive-handle-missing'):
+            c.request('22F100',clock.time()+1)
+        self.assertEqual(n.sent,['22F100'])
+        self.assertIn('d-pdu:primitive-start-outcome-unknown',c.close_restore()['errors'])
+
+    def test_raw_start_failure_cannot_report_a_proven_clean_release(self):
+        for point in ('receive','transmit','invalid-result'):
+            with self.subTest(point=point):
+                c,n,clock=client(RawNative())
+                original=n.start_mode50_primitive
+                def start(frame=None):
+                    if point=='invalid-result':return None
+                    if (frame is None)==(point=='receive'):raise ElmError('native-start-failed')
+                    return original(frame)
+                n.start_mode50_primitive=start
+                with self.assertRaises(ElmError):c.request('22F100',clock.time()+1)
+                self.assertEqual(n.sent,[])
+                report=c.close_restore()
+                self.assertIn('d-pdu:primitive-start-outcome-unknown',report['errors'])
+                self.assertEqual(c.close_restore(),report)
+
     def test_old_queued_response_or_unallowed_request_cannot_start_transmission(self):
         c,n,clock=client();n.events.append(dict(type=0x1300,cop=999,tag=999,payload=b'old'))
         with self.assertRaisesRegex(ElmError,'desynchronized-rx'):c.request('22F100',clock.time()+1)

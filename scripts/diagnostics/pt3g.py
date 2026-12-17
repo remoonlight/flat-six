@@ -17,6 +17,7 @@ import threading
 
 from .elm import ElmError
 from .vnci import DataItem, ModuleItem, U32, PTR, UNDEF, ID_UNDEF, _check, _display_voltage, _serialized_native
+from .vnci import _claim_native_context, _release_native_context, _failed_native_initialization
 
 DEVICE_RE = re.compile(r'^pt3g:([0-9]{1,16})$')
 # Pinned PDU_VCI.dll's config builder (RVA 0x17f30) appends this name
@@ -124,8 +125,11 @@ class NativeAdapter:
         self._close_report = None
         self._native_lock = threading.RLock()
         self._voltage_oid = None
-        self._directory = os.add_dll_directory(str(root))
+        self._directory = None
+        construct_attempted = False
         try:
+            _claim_native_context(self, root / 'PDU_VCI.dll')
+            self._directory = os.add_dll_directory(str(root))
             self.dll = c.WinDLL(str(root / 'PDU_VCI.dll'))
             signatures = {
                 'PDUConstruct': [c.c_char_p, PTR], 'PDUDestruct': [],
@@ -138,15 +142,11 @@ class NativeAdapter:
             for name, args in signatures.items():
                 fn = getattr(self.dll, name)
                 fn.argtypes, fn.restype = args, U32
+            construct_attempted = True
             self.call('PDUConstruct', None, None)
             self.constructed = True
         except Exception as error:
-            try:
-                self._directory.close()
-            except Exception as cleanup:
-                raise ElmError('pt3g-initialization-cleanup-failed:' + str(error)
-                               + ';dll-directory-close:' + str(cleanup)) from error
-            raise
+            raise _failed_native_initialization(self, error, 'pt3g', construct_attempted) from error
 
     def _require_open(self):
         if getattr(self, '_close_report', None) is not None:
@@ -224,6 +224,11 @@ class NativeAdapter:
             self._directory.close()
         except Exception as error:
             errors.append('dll-directory-close:' + str(error))
+        if not errors:
+            try:
+                _release_native_context(self)
+            except Exception as error:
+                errors.append(str(error))
         self._close_report = {'errors': errors, 'adapterClose': 'D-PDU module disconnect/destruct',
                               'ecuRestorationProven': False}
         self._closing = False

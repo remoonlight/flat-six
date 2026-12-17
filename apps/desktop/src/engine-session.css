@@ -4,29 +4,11 @@
   gap: 12px;
 }
 
-.eng-toolbar,
-.eng-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  align-items: end;
-}
-
 .eng label {
   display: flex;
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
-}
-
-.eng-checks label {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-}
-
-.eng-kind {
-  font-weight: 600;
 }
 
 .eng p[role="status"], .eng .error { overflow-wrap: anywhere; }
@@ -112,15 +94,9 @@
 .eng-selection-actions { margin-top: 12px; }
 .eng-display-modes button[aria-pressed="true"] { color: var(--accent, #6b1c1c); border-color: currentColor; }
 .eng-pid dl { margin: 0; }
-.eng-view-text { grid-template-columns: 1fr; }
-.eng-view-text .eng-pid dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, 1fr); align-items: center; gap: 4px 12px; }
-.eng-view-text .eng-pid dd { margin: 0; }
-.eng-view-text .eng-pid time { grid-column: 1 / -1; }
 .eng-chart { width: 100%; display: block; margin-top: 12px; overflow: visible; }
 .eng-chart text { fill: var(--muted, #666); font-size: 11px; }
 .eng-chart-grid { stroke: var(--line, #ddd); stroke-width: 1; }
-.eng-chart-line { fill: none; stroke: #2877bc; stroke-width: 2; }
-.eng-chart-point { fill: #2877bc; }
 .eng-chart-empty { padding: 32px 0; text-align: center; }
 .eng .offline-realtime label.eng-parameter { display: grid; grid-template-columns: 16px minmax(0, 1fr) 42px 78px; gap: 10px; padding: 8px 10px; min-height: 36px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--ink); }
 .offline-realtime { margin-top: 16px; }
@@ -144,11 +120,3 @@
 .eng-curve-legend li { display: flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
 .eng-curve-swatch { display: inline-block; width: 12px; height: 3px; flex-shrink: 0; }
 .eng-curve-legend time { font-size: .8em; color: var(--muted, #666); }
-.eng label.manufacturer-consent {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  margin: 8px 0;
-}
-.manufacturer-consent input[type="checkbox"] { width: auto; margin: 0; }

@@ -155,6 +155,25 @@ export type OemLabelPart = {
   pr_label?: string | null;
 };
 
+export type OemPartIndex<T extends OemLabelPart = OemLabelPart> = {
+  bySku: Map<string, T>;
+  byOem: Map<string, T[]>;
+};
+
+export function createOemPartIndex<T extends OemLabelPart>(parts: readonly T[]): OemPartIndex<T> {
+  const bySku = new Map<string, T>();
+  const byOem = new Map<string, T[]>();
+  for (const p of parts) {
+    if (!bySku.has(p.sku)) bySku.set(p.sku, p);
+    const key = p.oem_number?.replace(/[.\s-]/g, "").toUpperCase();
+    if (!key) continue;
+    const group = byOem.get(key);
+    if (group) group.push(p);
+    else byOem.set(key, [p]);
+  }
+  return { bySku, byOem };
+}
+
 /** PETKA `PR:447,450` + `447=紧急备用轮胎; 450=…` → `447 紧急备用轮胎 · 450 …` */
 export function formatPetkaPrLabel(
   modelCodes: string | null | undefined,
@@ -212,11 +231,11 @@ export type ModelChildCaption = {
 export function formatModelChildCaption(
   meshName: string,
   skus: readonly string[],
-  parts: readonly OemLabelPart[],
+  parts: readonly OemLabelPart[] | OemPartIndex,
 ): ModelChildCaption {
   const sku = skus[0]?.trim();
   if (!sku) return { title: meshName, detail: "未关联" };
-  const p = parts.find((x) => x.sku === sku);
+  const p = "bySku" in parts ? parts.bySku.get(sku) : parts.find((x) => x.sku === sku);
   if (!p) return { title: meshName, detail: sku };
   const oem = p.oem_number?.trim() || sku;
   const name =
@@ -252,12 +271,12 @@ export function isOemPlaceholderName(
  * 同 OEM 多行时优先：含汉字名称 > 非 OEM 占位名 > name_en > 任意。
  */
 export function resolveOemPartLabel(
-  parts: readonly (OemLabelPart & { name_en?: string | null })[],
+  parts: readonly (OemLabelPart & { name_en?: string | null })[] | OemPartIndex,
   oemNumber: string,
 ): string | null {
   const needle = oemNumber.replace(/[.\s-]/g, "").toUpperCase();
   if (!needle) return null;
-  const hits = parts.filter((p) => {
+  const hits = "bySku" in parts ? parts.byOem.get(needle) ?? [] : parts.filter((p) => {
     const oem = p.oem_number?.trim();
     if (!oem) return false;
     return oem.replace(/[.\s-]/g, "").toUpperCase() === needle;
@@ -291,11 +310,11 @@ export function formatOemWithName(
 /** 展示用：OEM 号 · 中文名；无 → 未关联 */
 export function formatModelOemPointer(
   skus: readonly string[],
-  parts: readonly OemLabelPart[],
+  parts: readonly OemLabelPart[] | OemPartIndex,
 ): string {
   const sku = skus[0]?.trim();
   if (!sku) return "未关联";
-  const p = parts.find((x) => x.sku === sku);
+  const p = "bySku" in parts ? parts.bySku.get(sku) : parts.find((x) => x.sku === sku);
   if (!p) return sku;
   const oem = p.oem_number?.trim() || p.sku;
   const label =
@@ -331,83 +350,81 @@ function partNameQuality(p: OemLookupPart): number {
   return 4;
 }
 
-/**
- * 输入未完成时联想 OEM：归一化前缀优先，其次包含；
- * 同号去重优先带中文名的行；最多 limit 条。
- * 单次 O(n)，不整表 sort、不反复全表扫名。
- */
-export function suggestOemByInput(
-  parts: readonly OemLookupPart[],
-  input: string,
-  limit = 10,
-): OemSuggestHit[] {
-  const needle = input.replace(/[.\s]/g, "").toUpperCase();
-  if (!needle || limit <= 0) return [];
+const searchKey = (value: string) => value.replace(/[.\s]/g, "").toUpperCase();
+const is981 = (p: OemLookupPart) => p.generation?.trim() === "981";
 
-  type Row = { score: number; quality: number; hit: OemSuggestHit };
-  const best = new Map<string, Row>();
+type SearchRow = { key: string; oem: string; display: OemLookupPart; exact: OemLookupPart };
 
+function groupOems(parts: readonly OemLookupPart[], filter = "") {
+  const rows = new Map<string, SearchRow>();
   for (const p of parts) {
     const oem = p.oem_number?.trim();
     if (!oem) continue;
-    const norm = oem.replace(/[.\s]/g, "").toUpperCase();
-    let score = 0;
-    if (norm.startsWith(needle)) score = 2;
-    else if (norm.includes(needle)) score = 1;
-    else continue;
-
-    const quality = partNameQuality(p);
-    const prev = best.get(norm);
-    if (prev && prev.quality <= quality) continue;
-
-    const zh = (p.name_zh ?? "").trim();
-    const nameZh =
-      (/[\u4e00-\u9fff]/.test(zh) ? zh : null) ??
-      (zh && !isOemPlaceholderName(zh, oem) ? zh : null) ??
-      p.name_en?.trim() ??
-      null;
-    best.set(norm, {
-      score,
-      quality,
-      hit: {
-        sku: p.sku,
-        oem_number: oem,
-        name_zh: nameZh,
-        label: formatOemWithName(oem, nameZh),
-      },
-    });
+    const key = searchKey(oem);
+    if (!key || !key.includes(filter)) continue;
+    const row = rows.get(key);
+    if (!row) rows.set(key, { key, oem, display: p, exact: p });
+    else {
+      if (!is981(row.exact) && is981(p)) row.exact = p;
+      if (partNameQuality(p) < partNameQuality(row.display)) {
+        row.display = p;
+        row.oem = oem;
+      }
+    }
   }
-
-  return [...best.values()]
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        a.hit.oem_number.localeCompare(b.hit.oem_number, "en"),
-    )
-    .slice(0, limit)
-    .map((r) => r.hit);
+  return rows;
 }
 
-/**
- * 用用户填写的 OEM 号反查本机零件 sku。
- * 归一化后精确匹配；多命中时优先 generation=981。
- */
-export function findSkuByOemNumber(
-  parts: readonly OemLookupPart[],
-  oemInput: string,
-): string | null {
-  const needle = oemInput.replace(/[.\s]/g, "").toUpperCase();
-  if (!needle) return null;
-  const hits = parts.filter((p) => {
-    const oem = p.oem_number?.trim();
-    if (!oem) return false;
-    return oem.replace(/[.\s]/g, "").toUpperCase() === needle;
+function orderedOems(rows: Map<string, SearchRow>) {
+  return [...rows.values()].sort((a, b) => a.oem.localeCompare(b.oem, "en"));
+}
+
+function suggestions(rows: SearchRow[], needle: string, limit: number): OemSuggestHit[] {
+  const prefix: SearchRow[] = [], other: SearchRow[] = [];
+  for (const row of rows) {
+    if (row.key.startsWith(needle)) {
+      prefix.push(row);
+      if (prefix.length >= limit) break;
+    } else if (other.length < limit && row.key.includes(needle)) other.push(row);
+  }
+  return prefix.concat(other).slice(0, limit).map(({ display: p, oem }) => {
+    const name = isOemPlaceholderName(p.name_zh, oem) ? p.name_en?.trim() ?? null : p.name_zh.trim();
+    return { sku: p.sku, oem_number: oem, name_zh: name, label: formatOemWithName(oem, name) };
   });
-  if (hits.length === 0) return null;
-  const p981 = hits.find(
-    (p) => (p.generation ?? "").trim().toUpperCase() === "981",
-  );
-  return (p981 ?? hits[0])!.sku;
+}
+
+export function createOemSearch(parts: readonly OemLookupPart[]) {
+  let index: Map<string, SearchRow> | undefined, ordered: SearchRow[] | undefined;
+  const groups = () => index ??= groupOems(parts);
+  return {
+    suggest(input: string, limit = 10) {
+      const key = searchKey(input);
+      if (!key || !(limit > 0)) return [];
+      ordered ??= orderedOems(groups());
+      return suggestions(ordered, key, limit);
+    },
+    find(input: string) {
+      const key = searchKey(input);
+      return key ? groups().get(key)?.exact.sku ?? null : null;
+    },
+  };
+}
+
+export function suggestOemByInput(parts: readonly OemLookupPart[], input: string, limit = 10): OemSuggestHit[] {
+  const key = searchKey(input);
+  return key && limit > 0 ? suggestions(orderedOems(groupOems(parts, key)), key, limit) : [];
+}
+
+export function findSkuByOemNumber(parts: readonly OemLookupPart[], input: string): string | null {
+  const key = searchKey(input);
+  if (!key) return null;
+  let first: string | null = null;
+  for (const p of parts) {
+    if (!p.oem_number || searchKey(p.oem_number) !== key) continue;
+    if (is981(p)) return p.sku;
+    first ??= p.sku;
+  }
+  return first;
 }
 
 /**

@@ -1,4 +1,4 @@
-"""Complete readable coding scopes for twelve explicit 981 DME source versions.
+"""Complete readable coding scopes for reviewed 981 DME source versions, including the exact factory state.
 
 PIWIS dataset membership and exact lengths were checked against the original
 DLL. This module neither sends requests nor authorizes writes.

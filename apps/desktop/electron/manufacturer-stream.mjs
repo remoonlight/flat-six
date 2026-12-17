@@ -11,10 +11,15 @@ import { createPlotClock } from "./capture-clock.mjs";
 import { validateCompleteCodingRead, validateCodingVehicleAnchor } from './coding-read-evidence.mjs';
 import { UDS_CODING_CONTEXTS } from './uds-coding-sources.mjs';
 
+const codingReadTargets = profileId => [...new Set([...liveReadTargets(profileId),
+  ...UDS_CODING_CONTEXTS.filter(row => row.profileId === profileId).map(row => row.ecuId)])];
+const codingProfileFitsGeneration = (profileId,generation) => profileFitsGeneration(profileId,generation)
+  || UDS_CODING_CONTEXTS.some(row => row.profileId === profileId && row.generations.includes(generation));
+
 const FLAGS = { executionEnabled: false, liveVerified: false, writePayload: null };
 const MAX_FRAME = 2 * 1024 * 1024;
 const ACQUISITION_DURATION_MS = 10 * 60 * 1000;
-import { READ_PROFILES, LIVE_READ_PROFILES, liveReadTargets, profileFitsGeneration, faultReadTargets, faultProfileFitsGeneration } from "../src/obd/manufacturer-profiles.mjs";
+import { READ_PROFILES, LIVE_READ_PROFILES, liveReadTargets, profileFitsGeneration, faultReadTargets, faultProfileFitsGeneration, identityReadTargets, identityProfileFitsGeneration } from "../src/obd/manufacturer-profiles.mjs";
 /** Typed manufacturer workers; physical reads share the selected-device lease. */
 export function createManufacturerStream(opts) {
   const jobs = new Map();
@@ -109,7 +114,11 @@ export function createManufacturerStream(opts) {
       job.resuming = Promise.resolve(opts.connection.resumeAfterSession({ nativeReleaseVerified }))
         .then(result => { if (job.identifying && result?.ok === false) job.error ||= result.error || "monitor_resume_failed"; })
         .catch(() => { job.error ||= "monitor_resume_failed"; })
-        .finally(() => { job.resumeDone = true; if (job.orphaned && jobs.get(job.owner) === job) jobs.delete(job.owner); });
+        .finally(() => {
+          if (!job.error && job.releaseVerified && job.result?.ok && job.vehicleAnchor && job.vehicleTicket)
+            opts.connection.acceptVehicleIdentity?.(job.vehicleTicket, job.vehicleAnchor);
+          job.resumeDone = true; if (job.orphaned && jobs.get(job.owner) === job) jobs.delete(job.owner);
+        });
     } else job.resumeDone = true;
     finish(job);
     job.resolveClosed?.();
@@ -170,13 +179,15 @@ export function createManufacturerStream(opts) {
               // reject a response. Never send raw bytes into ordinary value batches.
               // Discovery has not matched a version yet. Preserve explicit raw
               // captures without labeling them as the nominal directory version.
-              if ((job.dtcReading || job.codingReading) && !doc.pdu.duringCleanup && typeof doc.pdu.requestHex==='string') {
+              if ((job.dtcReading || job.codingReading || job.vehicleIdentifying) && !doc.pdu.duringCleanup && typeof doc.pdu.requestHex==='string') {
                 job.identityPdus ||= new Map();
                 job.identityPdus.set(doc.pdu.requestHex,createHash('sha256').update(Buffer.from(doc.pdu.pduHex,'hex')).digest('hex'));
-                if (job.codingReading) {
-                  const rows = job.codingPdus.get(doc.pdu.requestHex) || [];
-                  if (rows.length >= 16 || job.codingPdus.size >= 300) throw new Error('stream_coding_evidence_limit');
-                  rows.push(doc.pdu.pduHex); job.codingPdus.set(doc.pdu.requestHex, rows);
+                if (job.codingReading || job.vehicleIdentifying) {
+                  const observed = job.codingReading ? job.codingPdus : job.vehiclePdus;
+                  const rows = observed.get(doc.pdu.requestHex) || [];
+                  if (rows.length >= 16 || observed.size >= 300)
+                    throw new Error(job.codingReading ? 'stream_coding_evidence_limit' : 'stream_identity_evidence_limit');
+                  rows.push(doc.pdu.pduHex); observed.set(doc.pdu.requestHex, rows);
                 }
               }
               opts.onDiagnosticPdu?.({ pdu: doc.pdu, simulation: false, profileId: job.identifying ? null : request.profileId, runId: job.id });
@@ -231,10 +242,10 @@ export function createManufacturerStream(opts) {
               if (job.identifying && (doc.completedCycles !== 0 || doc.requestCount !== 0 || (job.dtcReading || job.codingReading ? typeof doc.vehicleDataCollected !== "boolean" : doc.vehicleDataCollected !== false)
                 || doc.samples !== undefined && (!Array.isArray(doc.samples) || doc.samples.length !== 0)
                 || doc.transactions !== undefined && (!Array.isArray(doc.transactions) || doc.transactions.length !== 0)
-                || doc.ok && (doc.identityOnly !== !(job.dtcReading || job.codingReading) || !(job.dtcReading || job.vehicleIdentifying ? faultReadTargets : liveReadTargets)(doc.identifiedProfileId).includes(job.identifyEcuId)
+                || doc.ok && (doc.identityOnly !== !(job.dtcReading || job.codingReading) || !(job.dtcReading || job.vehicleIdentifying ? faultReadTargets : job.codingReading ? codingReadTargets : identityReadTargets)(doc.identifiedProfileId).includes(job.identifyEcuId)
                   || doc.readContract?.profileId !== doc.identifiedProfileId || doc.readContract?.ecuId !== job.identifyEcuId
                   || doc.readContract?.generation !== job.generation || doc.transport?.qualification?.generation !== job.generation
-                  || !(job.dtcReading || job.vehicleIdentifying ? faultProfileFitsGeneration : profileFitsGeneration)(doc.identifiedProfileId,job.generation) || doc.transport?.qualification?.observedProfileMatch !== true
+                  || !(job.dtcReading || job.vehicleIdentifying ? faultProfileFitsGeneration : job.codingReading ? codingProfileFitsGeneration : identityProfileFitsGeneration)(doc.identifiedProfileId,job.generation) || doc.transport?.qualification?.observedProfileMatch !== true
                   || !Array.isArray(doc.readContract?.groups) || doc.readContract.groups.length !== 0
                   || doc.transport?.qualification?.freshRead !== true
                   || doc.transport?.qualification?.variantLink?.profile_id !== doc.identifiedProfileId)))
@@ -250,6 +261,14 @@ export function createManufacturerStream(opts) {
               if (job.vehicleIdentifying && doc.ok && (!['981','982'].includes(doc.vehicleGeneration)
                 || !/^[a-f0-9]{64}$/.test(doc.vehicleIdentitySha256 || '')))
                 throw new Error("stream_identity_invalid");
+              if (job.vehicleIdentifying && doc.ok) {
+                // Reuse the same pinned gateway/VIN proof as complete coding
+                // reads. A well-formed worker summary cannot select a vehicle
+                // independently of this job's actual, non-cleanup replies.
+                if (doc.deviceId !== request.deviceId) throw new Error('stream_identity_device_mismatch');
+                try { job.vehicleAnchor = validateCodingVehicleAnchor(doc, job.vehiclePdus, doc.vehicleGeneration, doc.vehicleIdentitySha256); }
+                catch { throw new Error('stream_vehicle_identity_invalid'); }
+              }
               if (doc.invalidParameters !== undefined || job.evidence?.invalidParameters?.size) {
                 const expected = [...(job.evidence?.invalidParameters?.values() || [])];
                 if (JSON.stringify(doc.invalidParameters) !== JSON.stringify(expected)) throw new Error("stream_summary_mismatch");
@@ -342,6 +361,7 @@ export function createManufacturerStream(opts) {
     const job = newJob(owner, true); job.reserved = true; job.native = deviceId.startsWith("vnci:");
     job.identifying = identifying; job.vehicleIdentifying = vehicleIdentifying; job.dtcReading = dtcReading; job.identifyEcuId = ecuId; job.generation = generation;
     job.codingReading = codingReading; if (codingReading) job.codingPdus = new Map();
+    if (vehicleIdentifying) job.vehiclePdus = new Map();
     job.expectedVehicleIdentitySha256 = request.expectedVehicleIdentitySha256;
     try {
       const handoff = await conn.suspendForSession();
@@ -354,6 +374,7 @@ export function createManufacturerStream(opts) {
       if (conn.selectedId() !== deviceId || conn.snapshot().model !== adapterModel || (conn.snapshot().serialBaud ?? null) !== serialBaud || conn.snapshot().purpose !== "diagnostic") { job.error = "device_mismatch"; released(job); return fail(job.error); }
       if (!opts.gate.tryAcquire("session")) { job.error = "busy"; released(job); return fail(job.error); }
       job.lease = true; job.state = "running";
+      if (vehicleIdentifying) job.vehicleTicket = conn.beginVehicleIdentity?.();
       const payload = { action: codingReading ? 'manufacturer-read-coding' : dtcReading ? "manufacturer-read-dtc" : identifying ? "manufacturer-identify" : "manufacturer-read", generation, ecuId, profileId: request.profileId,
         ...(codingReading ? {completeOriginalRequired:true} : {}),
         ...((dtcReading || codingReading) && request.expectedVehicleIdentitySha256 ? { expectedVehicleIdentitySha256: request.expectedVehicleIdentitySha256 } : {}),

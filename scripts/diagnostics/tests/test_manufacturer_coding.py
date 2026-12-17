@@ -21,6 +21,19 @@ from scripts.diagnostics.tests.test_vnci import FakeNative, ID
 from scripts.diagnostics.session_simulator import SessionSimPort, ath1_prompt, isotp_ath1_lines
 
 
+def partial_scope_registry(test):
+    # These tests model deliberately incomplete plans under real route IDs.
+    # Do not confuse those fixtures with the separately tested factory scopes.
+    from scripts.diagnostics import uds_coding_source
+    test.original_scopes = uds_coding_source.SCOPES
+    directory = tempfile.TemporaryDirectory()
+    test.addCleanup(directory.cleanup)
+    file = Path(directory.name) / 'scopes.json'
+    file.write_text(json.dumps(dict(schemaVersion=1,kind='reviewed-source-coding-read-scopes',profiles=[])))
+    binding = patch.object(uds_coding_source,'SCOPES',file)
+    binding.start();test.addCleanup(binding.stop)
+
+
 def source(pid=PROFILES[5]):
     v=variant([record(0x22,0xF100,100),record(0x2E,0xF101,140)])
     v['profile_id']=pid
@@ -51,6 +64,17 @@ class Client:
 
 
 class SourceCodingTests(unittest.TestCase):
+    def setUp(self):
+        partial_scope_registry(self)
+
+    def test_registered_scope_cannot_be_bypassed_by_a_different_source_module(self):
+        from scripts.diagnostics import uds_coding_source
+        client=Client()
+        with patch.object(uds_coding_source,'SCOPES',self.original_scopes):
+            with self.assertRaisesRegex(ValueError,'coding-complete-scope-unqualified'):
+                self.run_read(client)
+        self.assertEqual(client.sent,[])
+
     def variable_source(self,pid=PROFILES[5]):
         s=source(pid);group=s['coding']['requestGroups'][1]
         group['minimumKnownBytes']=0
@@ -167,6 +191,9 @@ class SourceCodingTests(unittest.TestCase):
 
 
 class CodingWorkerTests(unittest.TestCase):
+    def setUp(self):
+        partial_scope_registry(self)
+
     def case(self,device='elm',raw=False,bad_identity=False,negative=False,variable=False,empty=False,
              delays=None,budget_seconds=None):
         pid='9x1:SCHEINWERFER:SCHEINWERFER_1' if raw else PROFILES[5]

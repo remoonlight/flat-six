@@ -49,15 +49,7 @@ git checkout porsche981
 
 macOS 仅用于开发和贡献，不是车主正式支持平台。OBD、串口和蓝牙行为以 Windows 为准，Mac 上可能不一致。
 
-使用 Git 时，请切到 `porsche981` 分支：
-
-```zsh
-git clone https://github.com/remoonlight/flat-six.git
-cd flat-six
-git checkout porsche981
-```
-
-随后双击根目录的 **`开始车库.command`**；若中文文件名乱码，双击 **`START.command`**。也可在终端运行：
+使用 Git 获取源码和切换分支的方法见上节。随后双击根目录的 **`开始车库.command`**；若中文文件名乱码，双击 **`START.command`**。也可在终端运行：
 
 ```zsh
 bash scripts/run-desktop.sh
@@ -88,16 +80,9 @@ npm install && npm run dev
 
 ## 给开发者
 
-Windows PowerShell：
+Windows PowerShell 与 macOS 终端均可运行：
 
-```powershell
-npm install
-npm run dev
-```
-
-macOS / zsh：
-
-```zsh
+```sh
 npm install
 npm run dev
 ```

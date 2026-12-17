@@ -1,3 +1,4 @@
+import { readGlb } from "../glb-read";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   findModelOemLink,
@@ -30,20 +31,6 @@ import {
 } from "../components/XrayTransformSliders";
 
 const DEG90 = Math.PI / 2;
-
-function toUint8(raw: unknown): Uint8Array {
-  if (raw instanceof Uint8Array) return raw;
-  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
-  if (
-    raw &&
-    typeof raw === "object" &&
-    "data" in raw &&
-    Array.isArray((raw as { data: number[] }).data)
-  ) {
-    return Uint8Array.from((raw as { data: number[] }).data);
-  }
-  throw new Error("cms_glb_buffer_unexpected");
-}
 
 function hashQuery(hash = window.location.hash): URLSearchParams {
   const raw = hash.replace(/^#/, "");
@@ -362,11 +349,6 @@ export function XrayTunePage() {
     tuneAssetId,
   ]);
 
-  const readGlb = useCallback(async (rel: string) => {
-    const raw = await api().cmsReadGlb(rel);
-    return toUint8(raw);
-  }, []);
-
   function schedulePersist(assemblyId: string, transform: XrayTransform) {
     if (persistTimer.current) clearTimeout(persistTimer.current);
     persistTimer.current = setTimeout(() => {
@@ -394,18 +376,22 @@ export function XrayTunePage() {
     }, 200);
   }
 
-  function updateGizmoTransform(next: XrayTransform) {
-    if (!gizmoTargetId) return;
-    if (meshMode && pickedMesh) {
-      const sid = meshStateIdFor(gizmoTargetId, xrayScene, tuneAssetId);
+  function applyTransform(
+    assemblyId: string,
+    next: XrayTransform,
+    meshName: string | null | undefined,
+    singleAssetId: string | null,
+  ) {
+    if (meshName) {
+      const sid = meshStateIdFor(assemblyId, xrayScene, singleAssetId);
       setMeshState((prev) => {
         const layers = { ...(prev?.layers || {}) };
         const layer = {
           visible: layers[sid]?.visible !== false,
           meshes: { ...(layers[sid]?.meshes || {}) },
         };
-        layer.meshes[pickedMesh] = {
-          visible: layer.meshes[pickedMesh]?.visible !== false,
+        layer.meshes[meshName] = {
+          visible: layer.meshes[meshName]?.visible !== false,
           transform: next,
         };
         layers[sid] = layer;
@@ -415,11 +401,16 @@ export function XrayTunePage() {
           layers,
         };
       });
-      scheduleMeshPersist(sid, pickedMesh, next);
+      scheduleMeshPersist(sid, meshName, next);
       return;
     }
-    setPreviewTransforms((prev) => ({ ...prev, [gizmoTargetId]: next }));
-    schedulePersist(gizmoTargetId, next);
+    setPreviewTransforms((prev) => ({ ...prev, [assemblyId]: next }));
+    schedulePersist(assemblyId, next);
+  }
+
+  function updateGizmoTransform(next: XrayTransform) {
+    if (!gizmoTargetId) return;
+    applyTransform(gizmoTargetId, next, meshMode ? pickedMesh : null, tuneAssetId);
   }
 
   function resetGizmoTransform() {
@@ -486,6 +477,8 @@ export function XrayTunePage() {
       setMsg(e instanceof Error ? e.message : String(e));
     }
   }
+
+  const singleTune = Boolean(tuneAssetId && singleGlbRel);
 
   const title = tuneAssetId
     ? `模型姿态微调 · ${singleLabelZh || tuneAssetId}`
@@ -612,10 +605,11 @@ export function XrayTunePage() {
               ))}
             </div>
           </div>
-          {tuneAssetId && singleGlbRel ? (
-            <LocatorGlbViewer
-              glbRel={singleGlbRel}
-              singleAssetId={tuneAssetId}
+          <LocatorGlbViewer
+              {...(singleTune
+                ? { glbRel: singleGlbRel, singleAssetId: tuneAssetId, selectedAssemblyId: tuneAssetId }
+                : { layers: xrayLayers, ghostBody: xrayScene?.bodyShell ?? null, showGhostBody,
+                    selectedAssemblyId: pickedAssemblyId ? meshStateIdFor(pickedAssemblyId, xrayScene, null) : null })}
               bodyPaintHex={bodyPaintHex}
               bodyPaintPbr={bodyPaintPbr}
               softTopHex={softTopHex}
@@ -623,7 +617,6 @@ export function XrayTunePage() {
               interiorModelLinks={modelLinks}
               readGlb={readGlb}
               selectedMeshName={pickedMesh}
-              selectedAssemblyId={tuneAssetId}
               previewTransforms={previewTransforms}
               previewMeshState={meshState}
               onMeshesReady={setMeshesByAssembly}
@@ -634,116 +627,25 @@ export function XrayTunePage() {
               viewPreset={viewPreset}
               onGizmoTransformChange={(assemblyId, transform, meshName) => {
                 setPickedAssemblyId(assemblyId);
-                if (meshName) {
-                  setPickedMesh(meshName);
-                  const sid = meshStateIdFor(assemblyId, xrayScene, tuneAssetId);
-                  setMeshState((prev) => {
-                    const layers = { ...(prev?.layers || {}) };
-                    const layer = {
-                      visible: layers[sid]?.visible !== false,
-                      meshes: { ...(layers[sid]?.meshes || {}) },
-                    };
-                    layer.meshes[meshName] = {
-                      visible: layer.meshes[meshName]?.visible !== false,
-                      transform,
-                    };
-                    layers[sid] = layer;
-                    return {
-                      version: 1,
-                      note: prev?.note || "",
-                      layers,
-                    };
-                  });
-                  scheduleMeshPersist(sid, meshName, transform);
-                } else {
-                  setPickedMesh(null);
-                  setPreviewTransforms((prev) => ({
-                    ...prev,
-                    [assemblyId]: transform,
-                  }));
-                  schedulePersist(assemblyId, transform);
-                }
+                setPickedMesh(meshName || null);
+                applyTransform(assemblyId, transform, meshName, singleTune ? tuneAssetId : null);
               }}
               onPickMesh={(name, _path, assemblyId) => {
                 setPickedMesh(name);
-                setPickedAssemblyId(assemblyId || tuneAssetId);
-                setExpandedIds((prev) =>
-                  new Set(prev).add(assemblyId || tuneAssetId),
-                );
-                setMsg(`已选 ${tuneAssetId}/${name}，拖 Gizmo 或滑条调 TRS`);
-              }}
-            />
-          ) : (
-            <LocatorGlbViewer
-              layers={xrayLayers}
-              bodyPaintHex={bodyPaintHex}
-              bodyPaintPbr={bodyPaintPbr}
-              softTopHex={softTopHex}
-              interiorSpec={vehicle?.interior}
-              interiorModelLinks={modelLinks}
-              ghostBody={xrayScene?.bodyShell ?? null}
-              showGhostBody={showGhostBody}
-              readGlb={readGlb}
-              selectedMeshName={pickedMesh}
-              selectedAssemblyId={
-                pickedAssemblyId
-                  ? meshStateIdFor(pickedAssemblyId, xrayScene, null)
-                  : null
-              }
-              previewTransforms={previewTransforms}
-              previewMeshState={meshState}
-              onMeshesReady={setMeshesByAssembly}
-              gizmoEnabled
-              gizmoMode={gizmoMode}
-              gizmoAssemblyId={gizmoTargetId}
-              gizmoMeshName={pickedMesh}
-              viewPreset={viewPreset}
-              onGizmoTransformChange={(assemblyId, transform, meshName) => {
-                setPickedAssemblyId(assemblyId);
-                if (meshName) {
-                  setPickedMesh(meshName);
-                  const sid = meshStateIdFor(assemblyId, xrayScene, null);
-                  setMeshState((prev) => {
-                    const layers = { ...(prev?.layers || {}) };
-                    const layer = {
-                      visible: layers[sid]?.visible !== false,
-                      meshes: { ...(layers[sid]?.meshes || {}) },
-                    };
-                    layer.meshes[meshName] = {
-                      visible: layer.meshes[meshName]?.visible !== false,
-                      transform,
-                    };
-                    layers[sid] = layer;
-                    return {
-                      version: 1,
-                      note: prev?.note || "",
-                      layers,
-                    };
-                  });
-                  scheduleMeshPersist(sid, meshName, transform);
+                if (singleTune) {
+                  const id = assemblyId || tuneAssetId!;
+                  setPickedAssemblyId(id);
+                  setExpandedIds(prev => new Set(prev).add(id));
+                  setMsg(`已选 ${tuneAssetId}/${name}，拖 Gizmo 或滑条调 TRS`);
                 } else {
-                  setPickedMesh(null);
-                  setPreviewTransforms((prev) => ({
-                    ...prev,
-                    [assemblyId]: transform,
-                  }));
-                  schedulePersist(assemblyId, transform);
+                  if (assemblyId) {
+                    setPickedAssemblyId(assemblyId);
+                    setExpandedIds(prev => new Set(prev).add(assemblyId));
+                  }
+                  setMsg(assemblyId ? `已选 ${assemblyId}/${name}，拖 Gizmo 或滑条调 TRS` : null);
                 }
-              }}
-              onPickMesh={(name, _path, assemblyId) => {
-                setPickedMesh(name);
-                if (assemblyId) {
-                  setPickedAssemblyId(assemblyId);
-                  setExpandedIds((prev) => new Set(prev).add(assemblyId));
-                }
-                setMsg(
-                  assemblyId
-                    ? `已选 ${assemblyId}/${name}，拖 Gizmo 或滑条调 TRS`
-                    : null,
-                );
               }}
             />
-          )}
         </div>
 
         <XrayModelTree

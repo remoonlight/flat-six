@@ -86,7 +86,7 @@ def command_accepted(cmd: str, text: str) -> bool:
         return parse_voltage_string(text) is not None
     if key == "ATWS":
         return adapter_identity_ok(text)
-    return _setting_ok(text)
+    return _setting_ok(text, cmd)
 
 
 def _apply_records(verified: dict[str, bool], records: list) -> None:

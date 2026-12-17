@@ -55,7 +55,7 @@ def _encode(value, encoding, minimum, maximum):
     return data
 
 
-def text_domain(record, original):
+def text_layout(record, original):
     try:
         parsed, byte, minimum, maximum = _layout(record, original)
         decoded = decode_record(record, original)
@@ -75,9 +75,17 @@ def text_domain(record, original):
         return dict(ok=False, reason=str(error))
 
 
+def text_domain(record, original):
+    """A length/encoding describes storage, not the permitted user values."""
+    layout=text_layout(record, original)
+    if not layout['ok']:
+        return layout
+    return dict(ok=False,reason='coding-text-legal-domain-unqualified')
+
+
 def preview_text_candidate(record, original, value):
     parsed, byte, minimum, maximum = _layout(record, original)
-    domain = text_domain(record, original)
+    domain = text_layout(record, original)
     if not domain['ok']:
         raise ValueError(domain['reason'])
     data = _encode(value, parsed['encoding'], minimum, maximum)

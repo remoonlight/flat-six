@@ -3,6 +3,7 @@ import {
   collectSkusForModelSelection,
   findModelsForSku,
   findModelOemLink,
+  createOemSearch,
   findSkuByOemNumber,
   formatModelChildCaption,
   formatModelOemPointer,
@@ -320,5 +321,72 @@ describe("model-oem-links", () => {
         assemblyId: "body",
       }),
     ).toEqual(["wiper-blades"]);
+  });
+});
+
+import { createOemPartIndex, resolveOemPartLabel } from './model-oem-links.js';
+describe('indexed OEM display snapshot', () => {
+  const rows = [
+    {sku:'a',oem_number:'981.503-031.00',name_zh:'98150303100',name_en:'English'},
+    {sku:'a',oem_number:'98150303100',name_zh:'前翼子板',petka_note:'备注',pr_label:'447'},
+    {sku:'b',oem_number:'981 503 031 00',name_zh:'后行'},
+    {sku:'c',oem_number:null,name_zh:'无号'},
+  ];
+  it('retains first SKU, normalized OEM order and exact array display behavior', () => {
+    const index=createOemPartIndex(rows);
+    expect(index.bySku.get('a')).toBe(rows[0]);
+    expect(index.byOem.get('98150303100')).toEqual(rows.slice(0,3));
+    for (const sku of ['a','b','c','missing','']) {
+      expect(formatModelChildCaption('mesh',[sku],index)).toEqual(formatModelChildCaption('mesh',[sku],rows));
+      expect(formatModelOemPointer([sku],index)).toEqual(formatModelOemPointer([sku],rows));
+    }
+    expect(resolveOemPartLabel(index,'981.503-031.00')).toBe('前翼子板');
+    expect(resolveOemPartLabel(index,'missing')).toBeNull();
+  });
+  it('new snapshot reflects edited data without stale global caching', () => {
+    const old=createOemPartIndex(rows);
+    const changed=rows.map((r,i)=>i===1?{...r,name_zh:'新名称'}:r);
+    expect(resolveOemPartLabel(createOemPartIndex(changed),'98150303100')).toBe('新名称');
+    expect(resolveOemPartLabel(old,'98150303100')).toBe('前翼子板');
+    expect(formatModelChildCaption('empty',[],createOemPartIndex([]))).toEqual({title:'empty',detail:'未关联'});
+  });
+});
+
+describe("createOemSearch", () => {
+  it("uses the best display name but links the first 981, preserving hyphens and ties", () => {
+    const rows = [
+      { sku: "other", oem_number: "00AB12", name_zh: "其他" },
+      { sku: "first", oem_number: "AB.12", name_zh: "AB12", generation: " 981 " },
+      { sku: "named", oem_number: " ab 12 ", name_zh: "灯泡", generation: "982" },
+      { sku: "tie", oem_number: "AB12", name_zh: "同号", generation: "981" },
+      { sku: "dash", oem_number: "AB-12", name_zh: "带连字符" },
+      { sku: "blank", oem_number: null, name_zh: "" },
+    ];
+    const search = createOemSearch(rows);
+    expect(search.find("a.b 12")).toBe("first");
+    expect(search.find("ab-12")).toBe("dash");
+    expect(search.find("ab1")).toBeNull();
+    expect(search.suggest("AB12").map(p => p.sku)).toEqual(["named", "other"]);
+    expect(search.suggest("ab 12", 1)[0]?.name_zh).toBe("灯泡");
+    expect(search.suggest("ab-12").map(p => p.sku)).toEqual(["dash"]);
+    expect(search.suggest("AB", 0)).toEqual([]);
+    expect(search.suggest("ab")).toEqual(suggestOemByInput(rows, "ab"));
+  });
+
+  it("defers work, reuses it for the editor and reindexes a replacement catalog", () => {
+    let reads = 0;
+    const rows = [{ sku: "old", name_zh: "灯", get oem_number() { reads++; return "981.1"; } }];
+    const old = createOemSearch(rows);
+    expect(old.suggest(". ")).toEqual([]);
+    expect(old.find("")).toBeNull();
+    expect(reads).toBe(0);
+    expect(old.suggest("981")[0]?.sku).toBe("old");
+    const count = reads;
+    expect(old.find("9811")).toBe("old");
+    expect(old.suggest("1")).toHaveLength(1);
+    expect(reads).toBe(count);
+    const next = createOemSearch([{ sku: "new", name_zh: "灯", oem_number: "981.2" }]);
+    expect(next.find("9811")).toBeNull();
+    expect(next.suggest("981")[0]?.sku).toBe("new");
   });
 });

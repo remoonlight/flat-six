@@ -40,13 +40,23 @@ const reviewEdit=change=>({fieldId:change.fieldId,...(Object.hasOwn(change,'targ
 const inputBuffers=edits=>Object.fromEntries(edits.filter(e=>Object.hasOwn(e,'physicalValue')).map(e=>[e.fieldId,e.physicalValue]));
 const textBuffers=edits=>Object.fromEntries(edits.filter(e=>Object.hasOwn(e,'textValue')).map(e=>[e.fieldId,e.textValue]));
 export function acceptCodingSnapshot(input, ecu) {
-  if (!closed(input,['ecu','readId','identity','sourceHash','completeOriginal','sourceQualified','freshRead','desktopBackupSaved','desktopPath','canWrite','canRestore','canPreviewRestore','fields'])
+  if (!closed(input,['ecu','readId','identity','sourceHash','completeOriginal','sourceQualified','freshRead','desktopBackupSaved','desktopPath','canWrite','canRestore','canPreviewRestore','reconciliation','fields'])
     || input.ecu !== ecu || !text(input.readId) || !/^[a-f0-9]{64}$/.test(input.sourceHash || '')
     || input.completeOriginal !== true || input.sourceQualified !== true || input.freshRead !== true || input.desktopBackupSaved !== true
     || typeof input.canWrite !== 'boolean' || typeof input.canRestore !== 'boolean'
     || input.canPreviewRestore !== undefined && typeof input.canPreviewRestore !== 'boolean'
+    || input.reconciliation!==undefined&&!['completed','not-written','foreign-change'].includes(input.reconciliation)
+    || input.reconciliation==='foreign-change'&&(input.canWrite||input.canRestore)
     || input.desktopPath !== undefined && (typeof input.desktopPath !== 'string' || input.desktopPath.length > 8192)
-    || !closed(input.identity,['generation','vin','ecu','hardware','software']) || input.identity.ecu !== ecu
+    || !closed(input.identity,['generation','vin','ecu','hardware','software','unitIdentifiers']) || input.identity.ecu !== ecu
+    || input.identity.unitIdentifiers !== undefined && (!Array.isArray(input.identity.unitIdentifiers)
+      || !input.identity.unitIdentifiers.length || input.identity.unitIdentifiers.length > 8
+      || new Set(input.identity.unitIdentifiers.map(row=>row?.requestHex)).size !== input.identity.unitIdentifiers.length
+      || input.identity.unitIdentifiers.some(row=>!closed(row,['requestHex','pduHex'])
+        || !/^(?:22[0-9A-F]{4}|1A[0-9A-F]{2})$/.test(row.requestHex || '')
+        || typeof row.pduHex !== 'string' || row.pduHex.length > 8192 || !/^(?:[0-9A-F]{2})+$/.test(row.pduHex)
+        || !row.pduHex.startsWith((row.requestHex.startsWith('1A')?'5A':'62')+row.requestHex.slice(2))
+        || row.pduHex.length <= row.requestHex.length))
     || !['981','982'].includes(input.identity.generation) || !/^[A-HJ-NPR-Z0-9]{17}$/.test(input.identity.vin || '')
     || !text(input.identity.hardware) || !text(input.identity.software)
     || !Array.isArray(input.fields) || input.fields.length > 100000) bad('coding-snapshot-unqualified');
@@ -75,16 +85,19 @@ export function acceptCodingSnapshot(input, ecu) {
       || !field.editable && field.currentOptionId !== null && !field.options.some(option=>option.id===field.currentOptionId)) bad('coding-field-unqualified');
     ids.add(field.id);
   }
-  return {...structuredClone(input),identity:Object.fromEntries(['generation','vin','ecu','hardware','software'].map(key=>[key,input.identity[key]]))};
+  return {...structuredClone(input),identity:{...Object.fromEntries(['generation','vin','ecu','hardware','software'].map(key=>[key,input.identity[key]])),
+    ...(input.identity.unitIdentifiers ? {unitIdentifiers:input.identity.unitIdentifiers.map(row=>({requestHex:row.requestHex,pduHex:row.pduHex}))
+      .sort((a,b)=>a.requestHex.localeCompare(b.requestHex))} : {})}};
 }
 export function createCodingDraft() { return { snapshot:null, edits:[], numericInputs:{}, textInputs:{}, stale:false, mode:'edit', review:null, result:null }; }
 export function codingDraftDirty(state) { return state.edits.length>0 || state.mode==='restore' && !!state.review?.changes.length; }
-export function acceptCodingRead(state, input, ecu, preserveEdits=false) {
+export function acceptCodingRead(state, input, ecu, preserveEdits=false, retainMatchingEdits=false) {
   const snapshot=acceptCodingSnapshot(input,ecu);
+  preserveEdits=preserveEdits||snapshot.reconciliation==='foreign-change';
   const targets=state.mode==='restore' && state.review ? state.review.changes.map(reviewEdit) : state.edits;
   if (preserveEdits && targets.length && state.snapshot
     && (!same(snapshot.identity,state.snapshot.identity) || snapshot.sourceHash!==state.snapshot.sourceHash)) bad('coding-read-scope-changed');
-  const edits=preserveEdits ? targets.filter(edit=>!matches(snapshot.fields.find(field=>field.id===edit.fieldId),edit))
+  const edits=preserveEdits ? targets.filter(edit=>retainMatchingEdits||snapshot.reconciliation==='foreign-change'||!matches(snapshot.fields.find(field=>field.id===edit.fieldId),edit))
     .map(edit=>({...edit,unresolved:!supported(snapshot.fields.find(field=>field.id===edit.fieldId),edit)})) : [];
   return {snapshot,edits,numericInputs:inputBuffers(edits),textInputs:textBuffers(edits),stale:false,mode:'edit',review:null,result:null};
 }

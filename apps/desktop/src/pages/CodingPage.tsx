@@ -12,7 +12,9 @@ import { obdFunctionLabel } from "../obd/function-label";
 import { CodingWorkspacePanel, type CodingWorkspaceHandle } from "../obd/CodingWorkspacePanel";
 import "../coding-workspace.css";
 
-const systems = CODING_SYSTEMS.filter((system) => WORKSPACE_ENTRIES.some((entry) => entry.systemIds.includes(system.id)));
+// The central headlamp has complete original reads/backups without a menu entry.
+const systems = CODING_SYSTEMS.filter((system) => system.id === "headlamp-sg"
+  || WORKSPACE_ENTRIES.some((entry) => entry.systemIds.includes(system.id)));
 
 export function CodingPage({ initialSystemId = "", onDraftChange, discardVersion = 0 }: { initialSystemId?: string; onDraftChange?: (dirty: boolean) => void; discardVersion?: number }) {
   const [systemId, setSystemId] = useState(() => systems.some((s) => s.id === initialSystemId) ? initialSystemId : "");
@@ -94,7 +96,7 @@ export function CodingPage({ initialSystemId = "", onDraftChange, discardVersion
             <button type="button" className="chip" data-testid="coding-backup-original" onClick={() => bindings.current.get(systemId)?.ref.current?.backup()}>{obdFunctionLabel("备份原车设码", codingReady.backup)}</button>
             <button type="button" className="chip" data-testid="coding-read-original" onClick={() => bindings.current.get(systemId)?.ref.current?.read()}>{obdFunctionLabel("读取原车设码", codingReady.read)}</button>
           </nav>
-          {!functions.length && <section className="panel" data-testid="coding-empty-category"><h3>暂无内容</h3>
+          {!functions.length && !(category === "coding" && liveCodingVisible) && <section className="panel" data-testid="coding-empty-category"><h3>暂无内容</h3>
             <p className="muted">{system.label}的{CODING_CATEGORIES.find((c) => c.id === category)?.label}类别尚无资料。</p></section>}
         </>}
         {[...new Set([...visitedUnits,...(systemId?[systemId]:[])])].map(ecu=>{

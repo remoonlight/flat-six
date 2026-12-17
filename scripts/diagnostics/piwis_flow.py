@@ -7,6 +7,7 @@ import argparse
 from collections import defaultdict, deque
 import json
 from pathlib import Path
+import re
 
 from scripts.archive_piwis_workshop import safe_relative
 from .piwis_compilation import inspect_compilation, ENTITY_KINDS
@@ -68,6 +69,48 @@ def read_snapshots(paths):
     return sources
 
 
+def _parameter_literals(methods, owner, name, descriptor, class_offset):
+    """Inspect generated array-wrapper chunks, preserving literal provenance.
+
+    Large parameter arrays use a wrapper calling same-owner _0/_1 methods.
+    Read those declarations too; this neither evaluates parameter expressions
+    nor qualifies a call's execution order or actual runtime values.
+    """
+    if name is None:
+        return [], []
+    literals, inspected, visited, active = [], [], set(), set()
+    pattern = re.compile(re.escape(name) + r'(?:_[0-9]+)+')
+
+    def visit(key):
+        if key in active:
+            raise ValueError('flow-parameter-wrapper-cycle')
+        if key in visited:
+            return
+        if len(visited) >= 128:
+            raise ValueError('flow-parameter-wrapper-count-limit')
+        method = methods.get(key)
+        if method is None:
+            raise ValueError('flow-parameter-method-missing')
+        visited.add(key); active.add(key)
+        inspected.append({'method': key[0], 'descriptor': key[1]})
+        for ins in method.get('instructions', []):
+            if 'string' in ins:
+                if len(literals) >= 8192:
+                    raise ValueError('flow-parameter-literal-count-limit')
+                literals.append({'method': key[0], 'descriptor': key[1], 'pc': ins['pc'],
+                    'classOffset': ins['classOffset'], 'objectOffset': class_offset + ins['classOffset'],
+                    'literal': ins['string']})
+            call = ins.get('call', {})
+            if (ins.get('opcode') == 184 and call.get('owner') == owner
+                    and call.get('descriptor') == descriptor
+                    and (call.get('name') == name or pattern.fullmatch(call.get('name', '')))):
+                visit((call['name'], call['descriptor']))
+        active.remove(key)
+
+    visit((name, descriptor))
+    return literals, inspected
+
+
 def description(data):
     config, edges, names, services = [], [], [], []
     for entry in data['classes']:
@@ -105,11 +148,12 @@ def description(data):
                         break
                 node = next((i['string'] for i in reversed(code[max(0, n - 4):n - 1])
                              if isinstance(i.get('string'), str) and i['string'].startswith('UKN_')), None)
-                literals = [{'pc': i['pc'], 'classOffset': i['classOffset'], 'literal': i['string']}
-                    for i in methods.get((parameter_method, parameter_descriptor), {}).get('instructions', []) if 'string' in i]
+                literals, parameter_methods = _parameter_literals(methods, cls['name'], parameter_method,
+                    parameter_descriptor, entry['classOffsetInObject'])
                 edges.append({**location, 'nodeOID': node, 'kind': call['name'], 'targetOID': target,
                     'actualParameterMethod': parameter_method, 'actualParameterDescriptor': parameter_descriptor,
                     'parameterDescriptionLiterals': literals,
+                    'parameterDescriptionMethods': parameter_methods,
                     'bindingVerified': True, 'executionOrderVerified': False})
     return {'entityOID': data['entityOID'], 'mainClass': data['fullyQualifiedClassName'],
         'apiNames': sorted(set(names)), 'summary': data['summary'], 'configLiterals': config,

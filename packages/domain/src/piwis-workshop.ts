@@ -2,6 +2,15 @@
 export type WorkshopGeneration = "981" | "982";
 export type WorkshopSection = "maintenance" | "programming";
 export type RollerPersistence = "ignition-cycle" | "persistent";
+/** Origin choices verified in the retained PSM definition; each ECU recipe must
+ * separately qualify the modes it supports. These IDs are not vehicle PDUs. */
+export const PSM_ROLLER_MODES = [
+  { id: "single-axle-persistent", label: "单轴 · 跨点火周期保持", description: "跨点火周期保持。" },
+  { id: "two-axle-persistent", label: "双轴 · 跨点火周期保持", description: "跨点火周期保持。" },
+  { id: "single-axle-ignition-cycle", label: "单轴 · 下次点火周期结束", description: "下次点火周期、软件复位或停止请求时结束。" },
+  { id: "two-axle-ignition-cycle", label: "双轴 · 下次点火周期结束", description: "下次点火周期、软件复位或停止请求时结束。" },
+] as const;
+export type PsmRollerMode = typeof PSM_ROLLER_MODES[number]["id"];
 export const WORKSHOP_PROGRAMMING_ECUS = ["DME", "PDK", "Gateway", "Airbag", "功放", "左前灯", "右前灯", "左LED前灯", "右LED前灯", "仪表", "PCM", "前车身", "后车身", "驻车制动"] as const;
 export type WorkshopProgrammingEcu = typeof WORKSHOP_PROGRAMMING_ECUS[number];
 export type WorkshopFunction = {
@@ -39,9 +48,9 @@ function programming(id: string, name: string, ecu: WorkshopProgrammingEcu, sour
 }
 
 export const WORKSHOP_FUNCTIONS: readonly WorkshopFunction[] = [
-  maintenance("psm-roller", "滚筒模式 · PSM", "Rollenmodus", "PSM", "进入、查询与退出 PSM 滚筒模式；可选择保持方式。",
-    "9x1/cts-ecu.xml + cts-config/psm_rollenmodus_config.xml", [], [],
-    ["核实所选保持方式及开始条件，再启动具名 PSM 例程。", "读取例程状态，区分已启用、已退出与结果不明。", "按已验证的停止流程退出，并再次读取状态。"]),
+  maintenance("psm-roller", "滚筒模式 · PSM", "Rollenmodus", "PSM", "进入、查询与退出 PSM 滚筒模式；选择单轴／双轴及保持方式。",
+    "PSM 原厂参数定义 + 9x1/cts-ecu.xml + cts-config/psm_rollenmodus_config.xml", [], [],
+    ["核实所选滚筒类型、保持方式及开始条件，再启动具名 PSM 例程。", "读取例程状态，区分已启用、已退出与结果不明。", "按已验证的停止流程退出，并再次读取状态。"]),
   maintenance("vehicle-roller", "滚筒模式 · 整车", "Rollenmodus", "整车", "整车入口可能协调多个控制单元，须逐单元核实状态。",
     "9x1/cts-platform.xml + cts-config/PAG_Gesamtfahrzeug_Rollenmodus.xml",
     ["核实整车参与单元和排除清单；共享配置不能直接作为广播请求。"], ["多控制单元启动、状态核验和退出。"],

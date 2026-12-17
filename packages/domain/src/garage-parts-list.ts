@@ -19,7 +19,6 @@ export type ExteriorZoneId =
 export type InteriorZoneId =
   | "all"
   | "door-trim"
-  | "dashboard"
   | "console"
   | "seats"
   | "liner";
@@ -64,8 +63,7 @@ export const INTERIOR_ZONE_HOTSPOTS: Record<
 > = {
   all: [],
   "door-trim": ["int-details-int"],
-  dashboard: ["int-details-mat", "int-cabin-light"],
-  console: ["int-details-mat", "int-cabin-filter"],
+  console: ["int-details-mat", "int-cabin-light", "int-cabin-filter"],
   seats: ["int-details-mat"],
   liner: ["front-trunk", "engine-bay"],
 };

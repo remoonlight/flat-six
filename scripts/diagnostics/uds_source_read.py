@@ -14,7 +14,7 @@ from .elm import ElmError
 from .pdk_read import SOURCE_CATALOG, _source_profile, source_records
 from .response_values import decode_application_response
 from .x431_command_origin import _lookup_command
-from .swsg_source import VERSIONS as SWSG_VERSIONS, TARGETS as SWSG_TARGETS
+from .swsg_source import VERSIONS as SWSG_VERSIONS, TARGETS as SWSG_TARGETS, UNPROGRAMMED_PROFILE as SWSG_UNPROGRAMMED_PROFILE
 from .headlamp_source import VERSION_RULES as LED_VERSIONS
 from .bose_source import PROFILE as BOSE_PROFILE
 
@@ -223,9 +223,9 @@ def source_contract(profile, selected, *, identity_only=False):
     if profile.get('profileId') == BOSE_PROFILE:
         from .bose_source import source_contract as bose_contract
         return bose_contract(profile, selected)
-    if profile.get('profileId') in SWSG_VERSIONS:
+    if profile.get('profileId') in SWSG_VERSIONS or profile.get('profileId') == SWSG_UNPROGRAMMED_PROFILE:
         from .swsg_source import source_contract as swsg_contract
-        return swsg_contract(profile, selected)
+        return swsg_contract(profile, selected, identity_only=identity_only)
     pid=profile.get('profileId'); route_spec=VERSIONS.get(pid) or FAULT_ONLY_VERSIONS.get(pid)
     targets=SHARED_TARGETS.get(pid,(route_spec[0],) if route_spec else ())
     ecu=profile.get('selectedEcuId',targets[0] if len(targets)==1 else None)
@@ -466,6 +466,8 @@ def qualify_client(client,contract,profile_id,deadline,guard,*,resolve_version=N
         wire=bytes.fromhex(hx);positive=bytes([wire[0]+0x40])+wire[1:]
         if not bytes.fromhex(pdu).startswith(positive):
             raise ElmError('wrong-sid-or-did-echo')
+        if hx in contract.get('identityResponseLengths', {}) and len(bytes.fromhex(pdu)) != contract['identityResponseLengths'][hx]:
+            raise ElmError('identity-decode-failed')
         return pdu.upper()
 
     version_checked=False

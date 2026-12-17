@@ -510,6 +510,7 @@ function registerIpc() {
 
     "vehicle:setSettings",
 
+    "parts:catalog",
     "parts:list",
 
     "parts:updatePrices",
@@ -517,6 +518,8 @@ function registerIpc() {
     "parts:updateNames",
 
     "parts:interval",
+
+    "service:maintenance",
 
     "service:list",
 

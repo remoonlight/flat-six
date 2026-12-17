@@ -4,6 +4,7 @@ import { GATEWAY_CODING_SOURCES } from './gateway-coding-sources.mjs';
 import { DME_CODING_SOURCES } from './dme-coding-sources.mjs';
 import { PDK_CODING_SOURCES } from './pdk-coding-sources.mjs';
 import { UDS_CODING_SOURCES, udsCodingSourceForUnit } from './uds-coding-sources.mjs';
+import { normalizeCodingUnitIdentifiers } from './coding-unit-identity.mjs';
 const sha = value => createHash('sha256').update(value).digest('hex');
 const keys = ['generation', 'vin', 'ecu', 'hardware', 'software'];
 const text = v => typeof v === 'string' && v.length > 0 && v.length <= 240;
@@ -53,7 +54,13 @@ export function normalizeSourceCodingBackup(input) {
     return { identifierKind:kind, identifierHex:b.identifierHex, dataHex:b.dataHex, pduHex:b.pduHex, sha256:b.sha256 };
   }).sort((a, b) => a.identifierHex.localeCompare(b.identifierHex));
   if (!same(blocks.map(b => b.identifierHex), Object.keys(all).sort())) throw new Error('backup-source-coverage-invalid');
-  return { schemaVersion:3, kind:'ecu-coding-backup', identity:Object.fromEntries(keys.map(k => [k, input.identity[k]])),
+  // Legacy immutable backups keep their original normalized bytes and hashes.
+  // Missing identifiers cannot be inferred from a later read or filled in here.
+  const identifiers = Object.hasOwn(input.identity,'unitIdentifiers')
+    ? normalizeCodingUnitIdentifiers(input.identity.unitIdentifiers,source.identityRequests
+      || ['22F1A2','22F190','22F1A3','22F187','220906','22F189']) : undefined;
+  return { schemaVersion:3, kind:'ecu-coding-backup', identity:{...Object.fromEntries(keys.map(k => [k, input.identity[k]])),
+      ...(identifiers ? {unitIdentifiers:identifiers} : {})},
     ...(uds?.contexts ? {targetEcuId:uds.ecuId} : {}),
     profileId:input.profileId, sourceHash:input.sourceHash, scopeHash:input.scopeHash,
     expectedBlocks:blocks.map(({identifierKind,identifierHex}) => ({identifierKind,identifierHex})), blocks,

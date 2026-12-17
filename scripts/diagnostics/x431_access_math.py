@@ -41,6 +41,12 @@ NAMED_FUNCTIONS = (
      0x22b34, 140, '6b2d706c9e09e9226ae26d1d024bc4096f27225d6265df9cd3b6c27962e064b0', 4, 11, 'SWSG_seedkey'),
     ('rdk', '_Z62ASAP1A_CCP_ComputeKeyFromSeed_D61F9674EC5E918218101C97593C55E0PhtS_tPt',
      0x22da4, 140, '2c59a87dc5a4194340a5ddfa49e870df94de03597acd7540bbd65a98b0879e17', 4, 15, 'ASAM_seedkey_RDK'),
+    ('swsg-single', '_Z62ASAP1A_CCP_ComputeKeyFromSeed_F7297A9C7AA868AE333F42BCD132C428PhtS_tPt',
+     0x22a20, 136, 'aa2b495607541b4d97552e3aef754b791af59856d86ddac630917b21ea15026e', 4, 9, 'SWSG_Single_Seedkey'),
+    ('pdc', '_Z62ASAP1A_CCP_ComputeKeyFromSeed_6A21ED00CC328ADDA82E457383C91F66PhtS_tPt',
+     0x24294, 116, 'a321501ca3fdcea8afeabc315037c77326b7e8a3c500747ce7e9e1b6563987c6', 4, 52, 'ASAM_seedkey_PDC'),
+    ('bke-9x1', '_Z40ASAP1A_CCP_ComputeKeyFromSeed__NEW9x1BKEPhtS_tPt',
+     0x250ec, 74, '9f9060722252ca7de2a5a97f25e4a3b8fa8afa75716600f82abf19006fc58a34', 4, 85, 'ASAM_seedkey_BKE_9x1'),
 )
 GUARDS = dict(integerModelOnly=True, nativeOriginalInstructionsExecuted=False,
     actualProcessBindingQualified=False, vehicleResponseMappingQualified=False,
@@ -218,7 +224,7 @@ def transform_bcm_v_h(word: int) -> int:
 
 
 def transform_swsg(word: int) -> int:
-    """Fixed soft-top source body; no version, response or access mapping."""
+    """Master/slave headlamp source body; no version or access mapping."""
     word = _unsigned_word(word, 32)
     return ((word ^ 0xf4932bd6) * 0xa953fd4e + 0x6ed9eba1) & 0xffffffff
 
@@ -227,6 +233,23 @@ def transform_rdk(word: int) -> int:
     """Fixed RDK source arithmetic; no ECU, input-response or access mapping."""
     word = _unsigned_word(word, 32)
     return ((word ^ 0x30154c8b) * 0xa953fd4e + 0x6ed9eba1) & 0xffffffff
+
+
+def transform_swsg_single(word: int) -> int:
+    """Single-headlamp source body, distinct from the SWSG master/slave body."""
+    word = _unsigned_word(word, 32)
+    return ((word ^ 0x4a62) * 0xa953fd4e + 0x6ed9eba1) & 0xffffffff
+
+
+def transform_pdc(word: int) -> int:
+    """Four explicit PDC source bytes, with the original unsigned wrap."""
+    return (_unsigned_word(word, 32) + 0x11677) & 0xffffffff
+
+
+def transform_bke_9x1(word: int) -> int:
+    """The exact 9x1 BKE alias; older BKE/FBL algorithms are not aliases."""
+    word = _unsigned_word(word, 32)
+    return ((~word) * 0xb548ad3e + 0x62a6fa29) & 0xffffffff
 
 
 def audit_source(blob: bytes):
@@ -259,14 +282,14 @@ def audit_source(blob: bytes):
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Pinned X431 offline integer math; no vehicle/session operations')
     parser.add_argument('--source', required=True, type=Path)
-    parser.add_argument('--entry', required=True, choices=('1c940', '1cd20', 'mode2', 'mode6', 'bde-cod-w06', 'gateway', 'psm', 'pdk', 'kombi-9x1', 'bcm-v-h', 'swsg', 'rdk'))
+    parser.add_argument('--entry', required=True, choices=('1c940', '1cd20', 'mode2', 'mode6', 'bde-cod-w06', 'gateway', 'psm', 'pdk', 'kombi-9x1', 'bcm-v-h', 'swsg', 'rdk', 'swsg-single', 'pdc', 'bke-9x1'))
     parser.add_argument('--window-hex', required=True)
     parser.add_argument('--second', type=int)
     parser.add_argument('--minute', type=int)
     parser.add_argument('--hour', type=int)
     args = parser.parse_args(argv)
     scalar = args.entry in ('mode2', 'mode6')
-    named = args.entry in ('bde-cod-w06','gateway','psm','pdk','kombi-9x1','bcm-v-h','swsg','rdk')
+    named = args.entry in ('bde-cod-w06','gateway','psm','pdk','kombi-9x1','bcm-v-h','swsg','rdk','swsg-single','pdc','bke-9x1')
     size = (2 if args.entry in ('psm','pdk') else 4) if named else 4 if scalar else 8 if args.entry == '1c940' else 2
     if not re.fullmatch('[0-9a-fA-F]{' + str(size * 2) + '}', args.window_hex):
         parser.error('window must contain exactly the required hexadecimal bytes')
@@ -277,7 +300,7 @@ def main(argv=None):
             if any(v is not None for v in (args.second, args.minute, args.hour)):
                 raise ValueError('access-math-clock-not-used-by-selected-entry')
             if named:
-                fn = {'bde-cod-w06':transform_bde_cod_w06,'gateway':transform_gateway,'psm':transform_psm,'pdk':transform_pdk,'kombi-9x1':transform_kombi_9x1,'bcm-v-h':transform_bcm_v_h,'swsg':transform_swsg,'rdk':transform_rdk}[args.entry]
+                fn = {'bde-cod-w06':transform_bde_cod_w06,'gateway':transform_gateway,'psm':transform_psm,'pdk':transform_pdk,'kombi-9x1':transform_kombi_9x1,'bcm-v-h':transform_bcm_v_h,'swsg':transform_swsg,'rdk':transform_rdk,'swsg-single':transform_swsg_single,'pdc':transform_pdc,'bke-9x1':transform_bke_9x1}[args.entry]
                 result = fn(int.from_bytes(window,'big')).to_bytes(size,'big')
             elif scalar:
                 fn = transform_mode2 if args.entry == 'mode2' else transform_mode6

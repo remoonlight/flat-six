@@ -1,9 +1,10 @@
 import fs from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { buildWorkshopPreview, WORKSHOP_PROGRAMMING_ECUS } from "@porsche981/domain";
+import { buildWorkshopPreview, WORKSHOP_PROGRAMMING_ECUS, PSM_ROLLER_MODES } from "@porsche981/domain";
 
 const text = (v) => typeof v === "string" && v.length > 0 && v.length <= 4096;
 const list = (v, limit) => Array.isArray(v) && v.length <= limit;
+const rollerModes = new Set(PSM_ROLLER_MODES.map(mode => mode.id));
 const knownFields = (v, fields) => v !== null && typeof v === "object" && !Array.isArray(v)
   && Object.keys(v).every(key => fields.includes(key));
 
@@ -27,8 +28,9 @@ export function createWorkshopExecution({ connection, gate, getRecipe = () => nu
       || !Array.isArray(recipe.steps) || !recipe.steps.length || recipe.steps.length > 512
       || ![recipe.open, recipe.preflight, recipe.close].every(fn => typeof fn === "function")
       || recipe.resumeSupported === true && typeof recipe.checkResume !== "function") throw new Error("workshop-recipe-invalid");
-    if (recipe.id === "psm-roller" && (!Array.isArray(recipe.allowedPersistence) || !recipe.allowedPersistence.length
-      || !recipe.allowedPersistence.every(value => ["ignition-cycle", "persistent"].includes(value)))) throw new Error("workshop-recipe-invalid");
+    if (recipe.id === "psm-roller" && (!Array.isArray(recipe.allowedRollerModes) || !recipe.allowedRollerModes.length
+      || new Set(recipe.allowedRollerModes).size !== recipe.allowedRollerModes.length
+      || !recipe.allowedRollerModes.every(value => rollerModes.has(value)))) throw new Error("workshop-recipe-invalid");
     const ids = new Set();
     const steps = recipe.steps.map(step => {
       if (!text(step.id) || ids.has(step.id) || !text(step.label) || !["software", "manual"].includes(step.kind)
@@ -39,12 +41,12 @@ export function createWorkshopExecution({ connection, gate, getRecipe = () => nu
         || (step.safeStopBefore || step.safeStopAfter) && typeof recipe.stop !== "function") throw new Error("workshop-recipe-invalid");
       ids.add(step.id); return { ...step };
     });
-    return { ...recipe, steps };
+    return { ...recipe, ...(recipe.id === "psm-roller" ? { allowedRollerModes: [...recipe.allowedRollerModes] } : {}), steps };
   }
   function snapshot(job = current) {
     if (!job) return { ok: true, busy: false, job: null };
     return { ok: true, busy: active(job), job: {
-      id: job.id, functionId: job.functionId, generation: job.generation, title: job.recipe.title,
+      id: job.id, functionId: job.functionId, generation: job.generation, title: job.recipe.title, rollerMode: job.rollerMode,
       phase: job.phase, currentIndex: job.index, cancelRequested: job.cancelRequested,
       cancelNotApplied: job.cancelNotApplied, released: job.released, failure: job.failure,
       releaseFailure: job.releaseFailure, resumeFailure: job.resumeFailure, connectionWarning: job.connectionWarning,
@@ -68,7 +70,7 @@ export function createWorkshopExecution({ connection, gate, getRecipe = () => nu
     if (!gate.tryAcquire("workshop-execution")) throw new Error("vehicle-busy");
     job.lease = true; job.openAttempted = true;
     const opened = await job.recipe.open({ functionId: job.functionId, generation: job.generation,
-      deviceId: before.selectedDeviceId, model: before.model, persistence: job.persistence });
+      deviceId: before.selectedDeviceId, model: before.model, rollerMode: job.rollerMode });
     job.context = opened?.context;
     if (opened?.qualified !== true) throw new Error("workshop-client-unqualified");
   }
@@ -122,7 +124,8 @@ export function createWorkshopExecution({ connection, gate, getRecipe = () => nu
     let available;
     try { available = recipeFor(job.functionId, job.generation); }
     catch (error) { throw new Error("workshop-resume-source-changed", { cause: error }); }
-    if (!available || available.sourceHash !== job.recipe.sourceHash || available.resumeSupported !== true)
+    if (!available || available.sourceHash !== job.recipe.sourceHash || available.resumeSupported !== true
+      || job.functionId === "psm-roller" && !available.allowedRollerModes.includes(job.rollerMode))
       throw new Error("workshop-resume-source-changed");
   }
   async function drive(job, { opening = false, checkingResume = false, resuming = false } = {}) {
@@ -214,22 +217,22 @@ export function createWorkshopExecution({ connection, gate, getRecipe = () => nu
     isOwnedActive: owner => active(current) && current.owner === owner,
     snapshot: () => snapshot(),
     async handle(request, owner) {
-      if (!Number.isInteger(owner) || owner < 1 || !knownFields(request, ["action", "functionId", "generation", "jobId", "stepId", "persistence"])) return fail("workshop-request-invalid");
+      if (!Number.isInteger(owner) || owner < 1 || !knownFields(request, ["action", "functionId", "generation", "jobId", "stepId", "rollerMode"])) return fail("workshop-request-invalid");
       const action = request.action;
       if (["capability", "start"].includes(action)) {
-        if (Object.keys(request).some(key => !["action", "functionId", "generation", "persistence"].includes(key))
+        if (Object.keys(request).some(key => !["action", "functionId", "generation", "rollerMode"].includes(key))
           || !text(request.functionId) || !["981", "982"].includes(request.generation)
-          || (request.functionId === "psm-roller" ? !["ignition-cycle", "persistent"].includes(request.persistence) : request.persistence !== undefined)) return fail("workshop-request-invalid");
+          || (request.functionId === "psm-roller" ? !rollerModes.has(request.rollerMode) : request.rollerMode !== undefined)) return fail("workshop-request-invalid");
         let recipe;
         try { recipe = recipeFor(request.functionId, request.generation); }
         catch { return fail("workshop-recipe-invalid"); }
-        if (recipe && request.functionId === "psm-roller" && !recipe.allowedPersistence?.includes(request.persistence)) recipe = null;
+        if (recipe && request.functionId === "psm-roller" && !recipe.allowedRollerModes.includes(request.rollerMode)) recipe = null;
         if (action === "capability") return { ok: true, ready: !!recipe, busy: active(current) || isVehicleBusy(),
           connectedForDiagnostics: connection?.snapshot().purpose === "diagnostic" && connection?.snapshot().connected === true,
           reason: recipe ? null : "缺少已核实的完整原厂作业及车辆客户端绑定，当前不能执行。" };
         if (!recipe) return fail("workshop-recipe-unavailable");
         if (active(current) || isVehicleBusy()) return fail("vehicle-busy");
-        const job = { id: randomUUID(), owner, functionId: request.functionId, generation: request.generation, persistence: request.persistence, recipe,
+        const job = { id: randomUUID(), owner, functionId: request.functionId, generation: request.generation, rollerMode: request.rollerMode, recipe,
           phase: "preparing", index: 0, failedIndex: null, resumeIdentity: null, working: false, released: false, reserved: false, lease: false,
           suspended: false, openAttempted: false, cancelRequested: false, cancelNotApplied: false, failure: null,
           releaseFailure: null, resumeFailure: null, connectionWarning: null, steps: recipe.steps.map(step => ({ id: step.id, label: step.label, kind: step.kind, status: "pending" })) };

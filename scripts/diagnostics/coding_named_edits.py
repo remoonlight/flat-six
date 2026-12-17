@@ -7,7 +7,7 @@ the current choice. Never expose the other interval values as a raw editor.
 from .x431_values import decode_record, formula_from_record, insert_raw
 from .response_values import request_from_record, data_span
 from .coding_numeric import physical_target, preview_numeric_candidate
-from .coding_text import preview_text_candidate
+from .coding_text import preview_text_candidate, text_domain
 import hashlib
 import json
 import re
@@ -200,6 +200,8 @@ def preview_coding_field_changes(records, originals, edits, guard=lambda: None):
             detail = dict(optionId=edit['optionId'],name=choices['current']['displayName'],
                 before=choices['current'].get('text') or '未识别的当前值',after=option['label'])
         elif 'textValue' in edit:
+            domain=text_domain(record,original)
+            if not domain['ok']:raise ValueError(domain['reason'])
             preview = preview_text_candidate(record,original,edit['textValue'])
             raw = preview['rawHex']
             current = decode_record(record,original)

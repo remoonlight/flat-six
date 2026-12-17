@@ -3,21 +3,23 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {createCodingWorkspace} from '../apps/desktop/electron/coding-workspace.mjs';
-import {runCodingDraft} from '../apps/desktop/electron/offline-diagnostics.mjs';
-import {validateCompleteCodingRead} from '../apps/desktop/electron/coding-read-evidence.mjs';
+import {pathToFileURL} from 'node:url';
 import {acceptCodingRead,acceptCodingReview,beginCodingRestore,createCodingDraft,editCodingChoice} from '../apps/desktop/src/obd/coding-workspace-state.mjs';
 
-const root=path.resolve(import.meta.dirname,'..');
+const host=path.resolve(import.meta.dirname,'..'),root=path.resolve(process.env.PORSCHE981_ACCEPT_APP_ROOT||host);
+const moduleAt=name=>import(pathToFileURL(path.join(root,'apps/desktop/electron',name)));
+const {createCodingWorkspace}=await moduleAt('coding-workspace.mjs');
+const {runCodingDraft}=await moduleAt('offline-diagnostics.mjs');
+const {validateCompleteCodingRead}=await moduleAt('coding-read-evidence.mjs');
 const output=path.resolve(process.env.PORSCHE981_ACCEPT_OUTPUT||'.local/obd-coding-restore-preview-20261019');
 await fs.mkdir(output,{recursive:true});
 const temp=await fs.mkdtemp(path.join(output,'isolated-')),desktop=path.join(temp,'Desktop'),directory=path.join(temp,'store');
 await fs.mkdir(desktop);
-const file=path.join(root,'.local/obd-coding-desktop-20261018/source-models/models/coding-00-981-47-elm.json');
+const file=path.join(host,'.local/obd-coding-desktop-20261018/source-models/models/coding-00-981-47-elm.json');
 const model=JSON.parse(await fs.readFile(file,'utf8'));assert.equal(model.syntheticPort,true);
 const observed=new Map();for(const pdu of model.pdus)observed.set(pdu.requestHex,[...(observed.get(pdu.requestHex)||[]),pdu.pduHex]);
 const identity=validateCompleteCodingRead(model.result,observed);
-const env={...process.env,PORSCHE981_DEFINITION_ROOT:path.resolve(process.env.PORSCHE981_DRAFT_DEFINITION_ROOT||'.local/obd-coding-choice-gaps-20261019/library')};
+const env={...process.env,PORSCHE981_DEFINITION_ROOT:path.resolve(process.env.PORSCHE981_DRAFT_DEFINITION_ROOT||path.join(host,'.local/obd-coding-prewrite-reconcile-20261030/source-library'))};
 let current=structuredClone(model.result),reads=0,context,drift=false,hold=false,release,workerCalls=0;
 const worker=async input=>{workerCalls++;return runCodingDraft(input,{repoRoot:root,env});};
 const workspace=createCodingWorkspace({directory,desktopDirectory:()=>desktop,
@@ -51,7 +53,7 @@ async function saveModel(name){
  await fs.writeFile(path.join(output,name),JSON.stringify(synthetic)+'\n');
 }
 try{
- const numeric=JSON.parse(await fs.readFile(path.join(root,'.local/obd-coding-prewrite-20261019/numeric-drafts-result.json'),'utf8')).cases.find(c=>c.profileId===model.result.codingRead.profileId).example.edit;
+ const numeric=JSON.parse(await fs.readFile(path.join(host,'.local/obd-coding-prewrite-20261019/numeric-drafts-result.json'),'utf8')).cases.find(c=>c.profileId===model.result.codingRead.profileId).example.edit;
  // This old synthetic capture deliberately contains an out-of-range numeric
  // original. Seed a legal modeled baseline through the real source encoder,
  // before its first backup, so the numeric restoration target is meaningful.
@@ -67,10 +69,12 @@ try{
  assert.equal(state.review.canExecute,false);assert.equal(state.review.changes.length,0);assert.equal(state.review.rawDiffs.length,0);assert.equal(reads,1);
  checks.push('a fresh complete read compares to the immutable first original; identical data needs no restore, no extra read or saved file');
 
- const named=JSON.parse(await fs.readFile(path.join(root,'.local/obd-coding-prewrite-20261019/source-drafts-result.json'),'utf8')).cases.find(c=>c.profileId===model.result.codingRead.profileId).example.edit;
+ const named=JSON.parse(await fs.readFile(path.join(host,'.local/obd-coding-prewrite-20261019/source-drafts-result.json'),'utf8')).cases.find(c=>c.profileId===model.result.codingRead.profileId).example.edit;
  const numericField=initial.snapshot.fields.find(f=>f.id===numeric.fieldId).numeric;
  numeric.physicalValue=numericField.currentValue===numericField.minimum?numericField.maximum:numericField.minimum;
- const text=initial.snapshot.fields.find(f=>f.text),edits=[named,numeric,{fieldId:text.id,textValue:'A'.repeat(text.text.length)}];
+ const text=initial.snapshot.fields.find(f=>f.id==='7992950');assert(text);
+ assert.equal(text.editable,false);assert.equal(text.text,undefined);
+ const edits=[named,numeric];
  const draft=await worker({context:originalContext,edits});await installDraft(draft,originalContext);
  await saveModel('current-model.json');
  const read=await workspace.handle({action:'read',ecu:'headlamp-left'},1);assert.equal(read.ok,true,JSON.stringify(read));
@@ -90,7 +94,7 @@ try{
  for(const diff of state.review.rawDiffs)assert(originalContext.blocks.some(b=>b.dataHex===diff.targetHex));
  assert.deepEqual(current,before);assert.equal(reads,2);
  assert.deepEqual(await snapshotFiles(desktop),desktopBefore);assert.deepEqual(await snapshotFiles(directory),storeBefore);
- checks.push('choice, numeric and text restore targets come from the first baseline; pending edits are discarded, only changed fields appear and complete opaque bytes remain in raw differences');
+ checks.push('qualified choice and numeric restore targets come from the first baseline; text without a legal domain stays readonly, pending edits are discarded and complete opaque bytes remain in raw differences');
 
  for(const [bad,owner,error] of [[request(initial.snapshot.readId),1,'coding-read-scope-changed'],[request(read.snapshot.readId),2,'coding-read-scope-changed'],[request(read.snapshot.readId,{ecu:'headlamp-right'}),1,'coding-read-scope-changed'],[request(read.snapshot.readId,{blocks:[]}),1,'coding-workspace-invalid']])
   assert.equal((await workspace.handle(bad,owner)).error,error);

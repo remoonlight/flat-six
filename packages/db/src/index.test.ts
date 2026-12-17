@@ -161,6 +161,52 @@ describe("partIntervalStatus no_baseline", () => {
   });
 });
 
+it("keeps maintenance choices and latest intervals separate from complete service history", () => {
+  const db = openTempDb();
+  try {
+    expect(db.getMaintenance()).toEqual({ vehicle: db.getVehicle(), parts: [], records: [] });
+    db.db.exec(`
+      INSERT INTO parts (sku, name_zh, system, interval_km, interval_months, notes) VALUES
+      ('km', 'A', 'z', 10000, NULL, 'interval_kind=soft'),
+      ('date', 'B', 'a', NULL, 12, NULL),
+      ('both', 'A', 'a', 20000, 12, NULL),
+      ('none', 'C', 'a', NULL, NULL, NULL),
+      ('tire-fl', 'D', 'a', 2000, NULL, NULL),
+      ('fuel-filter', 'E', 'a', NULL, 24, NULL),
+      ('cabin-filter', 'F', 'a', 1000, 6, NULL)
+    `);
+    const partId = (sku: string) => db.getPartBySku(sku)!.id;
+    const add = (sku: string | null, km: number, date = "2025-02-01") => db.addServiceRecord({
+      part_id: sku ? partId(sku) : null, title: "old", replaced_at: date, odometer_km: km,
+    });
+    db.setMileage(35000);
+    db.setAvgKmPerDay(20);
+    add("km", 20000);
+    const newer = add("km", 30000);
+    add("km", 10000, "2024-01-01");
+    add("both", 12500);
+    add("none", 1000);
+    add("fuel-filter", 5000);
+    add(null, 7000);
+    const { vehicle, parts, records } = db.getMaintenance();
+    expect(vehicle).toEqual(db.getVehicle());
+    expect(parts.map(p => p.id)).toEqual(["both", "date", "km"].map(partId));
+    for (const p of parts) expect(p.interval).toEqual(db.partIntervalStatus(p.id));
+    expect(parts[1].interval.status).toBe("no_baseline");
+    expect(parts[2]).toMatchObject({ soft: true, interval: { nextDueKm: 40000 } });
+    expect(records.map(r => r.part_name)).toEqual([null, "E", "C", "A", "A", "A", "A"]);
+    expect(records.map(({ part_name, ...record }) => record)).toEqual(db.listServiceRecords());
+    db.deleteServiceRecord(newer.id);
+    expect(db.getMaintenance().parts[2].interval.nextDueKm).toBe(30000);
+    db.db.exec("UPDATE parts SET interval_km = NULL WHERE sku = 'km'");
+    const updated = db.getMaintenance();
+    expect(updated.parts.map(p => p.id)).toEqual(["both", "date"].map(partId));
+    expect(updated.records.some(r => r.part_id === partId("km") && r.part_name === "A")).toBe(true);
+  } finally {
+    db.close();
+  }
+});
+
 describe("deleteServiceRecord", () => {
   it("removes only the given row", () => {
     const db = openTempDb();
@@ -745,5 +791,49 @@ describe("mergeBundledCatalog", () => {
     expect(changed.skipped).toBe(false);
     expect(db.getPartBySku("981-EXTRA00001")).toBeTruthy();
     db.close();
+  });
+});
+
+describe("parts catalog", () => {
+  it("invalidates after local mutations and external imports", () => {
+    const db = openTempDb();
+    try {
+      const empty = db.catalogSnapshot()!;
+      expect(db.catalogSnapshot(empty.version)).toBeNull();
+      db.db.exec("INSERT INTO parts(sku,name_zh,system) VALUES('a','灯','body')");
+      const added = db.catalogSnapshot(empty.version)!;
+      expect(added.parts[0].name_zh).toBe("灯");
+      const other = new DatabaseSync(tempDbs[tempDbs.length - 1]);
+      try {
+        other.exec("UPDATE parts SET oem_price=321.5 WHERE sku='a'");
+      } finally {
+        other.close();
+      }
+      const changed = db.catalogSnapshot(added.version)!;
+      expect(changed.parts[0].oem_price).toBe(321.5);
+      expect(db.catalogSnapshot(changed.version)).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("preserves omitted fields, clears explicit nulls and rolls back the whole batch", () => {
+    const db = openTempDb();
+    try {
+      db.db.exec("INSERT INTO parts(sku,name_zh,system) VALUES('a','灯','body')");
+      const { id, generation, aftermarket_quotes, ...draft } = db.listParts()[0];
+      const quotes = [{ brand: "A", price: 52.2 }];
+      const row = { ...draft, sku: "b", generation: " 981 ", aftermarket_quotes: quotes };
+      expect(db.upsertParts([row, { ...draft, sku: "b" }])).toEqual({ inserted: 1, updated: 1 });
+      expect(db.getPartBySku("b")).toMatchObject({ generation: "981", aftermarket_quotes: quotes });
+      db.upsertPart({ ...draft, sku: "b", generation: null, aftermarket_quotes: null });
+      expect(db.getPartBySku("b")).toMatchObject({ generation: null, aftermarket_quotes: null });
+      const before = db.listParts();
+      db.db.exec("CREATE TEMP TRIGGER fail BEFORE INSERT ON parts WHEN NEW.sku='a' BEGIN SELECT RAISE(ABORT,'stop'); END");
+      expect(() => db.upsertParts([row, draft])).toThrow("stop");
+      expect(db.listParts()).toEqual(before);
+    } finally {
+      db.close();
+    }
   });
 });

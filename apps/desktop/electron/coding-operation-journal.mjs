@@ -15,20 +15,43 @@ const exact = (value, keys) => value && typeof value === "object" && !Array.isAr
   && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 
 function initial(data) {
-  if (!exact(data, ["mode", "ecu", "scopeKey", "backupId", "targets"])
+  const fields = ["mode", "ecu", "scopeKey", "backupId", "targets"];
+  const prewrite = data?.prewrite;
+  if (!exact(data, prewrite === undefined ? fields : [...fields, "prewrite"])
     || !["simulation", "vehicle"].includes(data.mode) || !text(data.ecu) || !hash(data.scopeKey) || !hash(data.backupId)
     || !Array.isArray(data.targets) || !data.targets.length || data.targets.length > 256
     || !data.targets.every(t => exact(t, ["key", "sha256", "changed"]) && text(t.key) && hash(t.sha256) && typeof t.changed === "boolean")
-    || new Set(data.targets.map(t => t.key)).size !== data.targets.length) throw new Error("operation-metadata-invalid");
-  return { metadata: data, phase: "backed-up", intended: [], verified: [], currentKey: null };
+    || new Set(data.targets.map(t => t.key)).size !== data.targets.length
+    || prewrite !== undefined && (!Array.isArray(prewrite) || !prewrite.length || prewrite.length > 2
+      || !prewrite.every(p => exact(p, ["key", "requestSha256", "positiveResponseSha256"])
+        && ["testerIdentity", "repairDate"].includes(p.key) && hash(p.requestSha256) && hash(p.positiveResponseSha256))
+      || new Set(prewrite.map(p => p.key)).size !== prewrite.length)) throw new Error("operation-metadata-invalid");
+  return { metadata: data, phase: "backed-up", intended: [], verified: [], currentKey: null,
+    prewriteIntended: [], prewriteReturned: [], currentPrewriteKey: null };
 }
 
 function transition(prior, phase, data) {
   const state = structuredClone(prior), expected = state.metadata.targets;
   const current = expected.find(t => t.key === state.currentKey);
-  if (phase === "write-intent") {
+  const prewrite = state.metadata.prewrite || [];
+  const nextPrewrite = prewrite[state.prewriteReturned.length];
+  const anyIntent = state.intended.length > 0 || state.prewriteIntended.length > 0;
+  if (phase === "prewrite-intent") {
+    if (!["backed-up", "prewrite-returned"].includes(state.phase)
+      || !exact(data, ["key", "requestSha256"]) || !nextPrewrite || data.key !== nextPrewrite.key
+      || data.requestSha256 !== nextPrewrite.requestSha256 || state.prewriteIntended.includes(data.key))
+      throw new Error("operation-prewrite-replay-or-order");
+    state.prewriteIntended.push(data.key); state.currentPrewriteKey = data.key;
+  } else if (phase === "prewrite-returned") {
+    if (state.phase !== "prewrite-intent" || !exact(data, ["key", "positiveResponseSha256"])
+      || data.key !== state.currentPrewriteKey || data.key !== nextPrewrite?.key
+      || data.positiveResponseSha256 !== nextPrewrite?.positiveResponseSha256)
+      throw new Error("operation-prewrite-response-mismatch");
+    state.prewriteReturned.push(data.key); state.currentPrewriteKey = null;
+  } else if (phase === "write-intent") {
     const target = expected.find(t => t.key === data?.key);
-    if (!["backed-up", "block-verified"].includes(state.phase) || !exact(data, ["key", "targetSha256"])
+    if (!["backed-up", "block-verified", "prewrite-returned"].includes(state.phase)
+      || state.prewriteReturned.length !== prewrite.length || !exact(data, ["key", "targetSha256"])
       || !target?.changed || target.sha256 !== data.targetSha256 || state.intended.includes(target.key)) throw new Error("operation-write-replay-or-order");
     state.intended.push(target.key); state.currentKey = target.key;
   } else if (phase === "write-returned" || phase === "block-verified") {
@@ -36,16 +59,21 @@ function transition(prior, phase, data) {
       || !exact(data, ["key", "targetSha256"]) || data.key !== state.currentKey || data.targetSha256 !== current?.sha256) throw new Error("operation-verification-order");
     if (phase === "block-verified") state.verified.push(data.key);
   } else if (phase === "completed") {
-    if (!["backed-up", "block-verified"].includes(state.phase) || !exact(data, ["scopeTargetSha256"])
+    if (!["backed-up", "block-verified", "prewrite-returned"].includes(state.phase)
+      || state.prewriteReturned.length !== prewrite.length || !exact(data, ["scopeTargetSha256"])
       || data.scopeTargetSha256 !== digest(expected.map(({ key, sha256 }) => ({ key, sha256 })))
       || expected.filter(t => t.changed).some(t => !state.verified.includes(t.key))) throw new Error("operation-scope-unverified");
   } else if (phase === "failed-before-write" || phase === "outcome-unknown") {
     if (["completed", "failed-before-write", "outcome-unknown", "readback-reconciled"].includes(state.phase) || !exact(data, ["error"])
       || typeof data.error !== "string" || !data.error.length || data.error.length > 4000
-      || (phase === "failed-before-write") !== (state.intended.length === 0)) throw new Error("operation-failure-state-invalid");
+      || (phase === "failed-before-write") === anyIntent) throw new Error("operation-failure-state-invalid");
   } else if (phase === "readback-reconciled") {
-    if (!["write-intent", "write-returned", "block-verified", "outcome-unknown"].includes(state.phase)
-      || !state.intended.length || !exact(data, ["capturedUtc", "blocks"])
+    // A complete original-code read cannot resolve an unacknowledged metadata
+    // write. Its response does not contain the project tester/date values.
+    if (state.prewriteIntended.some(key => !state.prewriteReturned.includes(key)))
+      throw new Error("operation-prewrite-reconciliation-unqualified");
+    if (!["write-intent", "write-returned", "block-verified", "prewrite-returned", "outcome-unknown"].includes(state.phase)
+      || !anyIntent || !exact(data, ["capturedUtc", "blocks"])
       || typeof data.capturedUtc !== "string" || !Number.isFinite(Date.parse(data.capturedUtc))
       || !Array.isArray(data.blocks) || data.blocks.length !== expected.length
       || data.blocks.some((b, i) => !exact(b, ["key", "sha256"]) || b.key !== expected[i].key || !hash(b.sha256)))
@@ -122,7 +150,7 @@ export function createCodingOperationJournal({ directory, filesystem = fs }) {
     const entries = await filesystem.readdir(dir);
     if (entries.some(n => !/^\d{6}\.json$/.test(n) && !/^\.pending-[a-f0-9-]+\.json$/.test(n))) throw new Error("operation-integrity-failed");
     const names = entries.filter(n => /^\d{6}\.json$/.test(n)).sort();
-    if (!names.length || names.length > 771) throw new Error("operation-integrity-failed");
+    if (!names.length || names.length > 775) throw new Error("operation-integrity-failed");
     let previous = null, state, last, createdUtc;
     for (const [sequence, name] of names.entries()) {
       if (name !== `${String(sequence).padStart(6, "0")}.json`) throw new Error("operation-integrity-failed");
@@ -152,7 +180,8 @@ export function createCodingOperationJournal({ directory, filesystem = fs }) {
       } catch (error) { if (error.code !== "ENOENT") throw error; }
     }
     return { operationId: id, ...state, createdUtc, updatedUtc: last.createdUtc, sequence: last.sequence, lastSha256: previous,
-      requiresReconciliation: state.intended.length > 0 && !["completed", "readback-reconciled"].includes(state.phase),
+      requiresReconciliation: (state.intended.length > 0 || state.prewriteIntended.length > 0)
+        && !["completed", "readback-reconciled"].includes(state.phase),
       requiresLockCleanup,
       automaticWriteRetry: false, executionEnabled: false };
   }

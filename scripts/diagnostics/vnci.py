@@ -50,7 +50,7 @@ SUPPORT_SHA256 = {
 }
 # Classes from the pinned MDF_VW.xml and the local ISO22900.II PduPc enum.
 UINT_PARAMETER_CLASSES = {
-    'CP_Baudrate': 5, 'CP_RequestAddrMode': 3, 'CP_TesterPresentHandling': 7,
+    'CP_Baudrate': 5, 'CP_ListenOnly': 5, 'CP_RequestAddrMode': 3, 'CP_TesterPresentHandling': 7,
     'CP_RC21Handling': 4, 'CP_RC23Handling': 4, 'CP_RC78Handling': 4,
     'CP_RC78CompletionTimeout': 4, 'CP_RepeatReqCountApp': 4,
     'CP_RepeatReqCountTrans': 4, 'CP_CanFuncReqId': 3, 'CP_CanFuncReqFormat': 3,
@@ -277,6 +277,75 @@ def _serialized_native(method):
     return serialized
 
 
+_NATIVE_CONTEXT_LOCK = threading.Lock()
+_NATIVE_CONTEXT_OWNERS = {}
+
+
+class NativeInitializationError(ElmError):
+    """Initialization failed; preserve the owned cleanup result for the worker."""
+    def __init__(self, cause, brand, cleanup):
+        message = str(cause)
+        if cleanup['errors']:
+            message = brand + '-initialization-cleanup-failed:' + message + ';' + ';'.join(cleanup['errors'])
+        super().__init__(message)
+        self.adapter_brand = brand
+        self._initialization_cleanup = deepcopy(cleanup)
+
+    @property
+    def initialization_cleanup(self):
+        return deepcopy(self._initialization_cleanup)
+
+
+def _claim_native_context(native, library):
+    # Keep one owned context per verified library family in this worker,
+    # including copies of that library in other installation directories.
+    key = Path(library).name.casefold()
+    with _NATIVE_CONTEXT_LOCK:
+        if key in _NATIVE_CONTEXT_OWNERS:
+            raise ElmError('d-pdu:native-context-in-use')
+        _NATIVE_CONTEXT_OWNERS[key] = native
+        native._native_context_key = key
+
+
+def _release_native_context(native):
+    key = getattr(native, '_native_context_key', None)
+    if key is None:
+        return
+    with _NATIVE_CONTEXT_LOCK:
+        if _NATIVE_CONTEXT_OWNERS.get(key) is not native:
+            raise ElmError('d-pdu:native-context-owner-mismatch')
+        del _NATIVE_CONTEXT_OWNERS[key]
+        native._native_context_key = None
+
+
+def _failed_native_initialization(native, cause, brand, construct_attempted):
+    errors = ['d-pdu:native-context-in-use'] if str(cause) == 'd-pdu:native-context-in-use' else []
+    # The exclusive process reservation makes this attempted context ours.
+    # Never destruct when a different instance owns the reservation.
+    if construct_attempted:
+        try:
+            native.call('PDUDestruct')
+        except Exception as error:
+            errors.append(str(error))
+    directory = getattr(native, '_directory', None)
+    if directory is not None:
+        try:
+            directory.close()
+        except Exception as error:
+            errors.append('dll-directory-close:' + str(error))
+    if not errors:
+        try:
+            _release_native_context(native)
+        except Exception as error:
+            errors.append(str(error))
+    native.constructed = False
+    report = dict(errors=errors, adapterClose='D-PDU initialization cleanup',
+                  initializationFailed=True, constructAttempted=construct_attempted,
+                  ecuRestorationProven=False)
+    native._close_report = deepcopy(report)
+    return NativeInitializationError(cause, brand, report)
+
+
 class NativeDpu:
     """Small stdcall binding. Calls run in the existing bounded Python worker."""
     def __init__(self, root=None):
@@ -284,27 +353,26 @@ class NativeDpu:
             raise ElmError("vnci-requires-windows-x64-python")
         root = Path(root if root is not None else vendor_root()).resolve()
         verify_vendor_files(root)
-        self._directory = os.add_dll_directory(str(root))
+        self._directory = None
         self.module = None
         self.link = None
         self.online = False
         self.constructed = False
         self._close_report = None
         self._native_lock = threading.RLock()
+        construct_attempted = False
         try:
+            _claim_native_context(self, root / 'PDUAPI_VW.dll')
+            self._directory = os.add_dll_directory(str(root))
             self.dll = c.WinDLL(str(root / "PDUAPI_VW.dll"))
             for name, args in self.export_signatures().items():
                 fn = getattr(self.dll, name)
                 fn.argtypes, fn.restype = args, U32
+            construct_attempted = True
             self.call("PDUConstruct", None, None)
             self.constructed = True
         except Exception as error:
-            try:
-                self._directory.close()
-            except Exception as cleanup:
-                raise ElmError("vnci-initialization-cleanup-failed:" + str(error)
-                               + ";dll-directory-close:" + str(cleanup)) from error
-            raise
+            raise _failed_native_initialization(self, error, 'vnci', construct_attempted) from error
 
     @staticmethod
     def export_signatures():
@@ -392,7 +460,8 @@ class NativeDpu:
     @_serialized_native
     def set_param(self, name, value):
         category = UINT_PARAMETER_CLASSES.get(name)
-        if category is None or category == 6 or type(value) is not int or not 0 <= value <= UNDEF:
+        if (category is None or category == 6 or type(value) is not int or not 0 <= value <= UNDEF
+                or name == 'CP_ListenOnly' and value not in (0, 1)):
             raise ElmError("d-pdu:param-setting-not-qualified")
         ptr = c.POINTER(Param)()
         oid = self.object_id(0x8024, name)
@@ -453,7 +522,7 @@ class NativeDpu:
         self.link = link.value
         self._link_protocol = protocol
         # Prevent spontaneous tester-present and automatic resend on NRC21/23.
-        settings = {"CP_Baudrate": 500000, "CP_RequestAddrMode": 2 if tx == 0x7DF else 1,
+        settings = {"CP_Baudrate": 500000, "CP_ListenOnly": 0, "CP_RequestAddrMode": 2 if tx == 0x7DF else 1,
                             "CP_TesterPresentHandling": 0, "CP_RC21Handling": 0,
                             "CP_RC23Handling": 0, "CP_RC78Handling": 1,
                             "CP_RC78CompletionTimeout": 8000000,
@@ -558,7 +627,7 @@ class NativeDpu:
             raise ElmError('d-pdu:logical-link-handle-missing')
         self.link = link.value
         self._link_protocol = 'ISO_11898_RAW'
-        settings = {'CP_Baudrate': 500000, 'CP_RepeatReqCountApp': 0, 'CP_P2Max': 8000000,
+        settings = {'CP_Baudrate': 500000, 'CP_ListenOnly': 0, 'CP_RepeatReqCountApp': 0, 'CP_P2Max': 8000000,
                     'CP_CyclicRespTimeout': 0, 'CP_Loopback': 0, 'CP_TransmitIndEnable': 0,
                     'CP_RawCanSequenceHandling': 0}
         for name, value in settings.items():
@@ -777,6 +846,11 @@ class NativeDpu:
             self._directory.close()
         except Exception as error:
             errors.append("dll-directory-close:" + str(error))
+        if not errors:
+            try:
+                _release_native_context(self)
+            except Exception as error:
+                errors.append(str(error))
         self._close_report = {"errors": errors, "adapterClose": "D-PDU disconnect/destruct", "ecuRestorationProven": False}
         self._closing = False
         return deepcopy(self._close_report)
@@ -1051,6 +1125,7 @@ class DpuClient:
             raise ElmError("request-in-flight")
         cop = None
         response = None
+        pending = []
         start_attempted = False
         try:
             # Close/cancellation may have happened between the first guard and
@@ -1103,11 +1178,17 @@ class DpuClient:
                         continue
                     match = response_matches(payload, data)
                     if (ev["unique_id"] != 1 or any(ev["flags"]) or response is not None
-                            or match not in ("positive-echo", "negative")):
+                            or match not in ("positive-echo", "negative", "pending-7Fxx78")
+                            or match == "pending-7Fxx78" and len(data) != 3):
                         raise ElmError("d-pdu:malformed-or-unmatched-response")
+                    if match == "pending-7Fxx78":
+                        # Remain on this COP and its original deadline. A
+                        # waiting response never resends or completes a request.
+                        pending.append(data.hex().upper())
+                        continue
                     response = {"ok": match == "positive-echo", "payload_hex": data.hex().upper(),
                                 "error": None if match == "positive-echo" else "negative-response",
-                                "pending": [], "raw": data.hex().upper()}
+                                "pending": pending, "raw": data.hex().upper()}
                 if ev["type"] == 0x1301:
                     if ev["value"] == 0x8012:
                         if response is None:
@@ -1119,12 +1200,14 @@ class DpuClient:
                         raise ElmError("d-pdu:unexpected-primitive-state")
                 elif ev["type"] not in (0x1300, 0x1302):
                     raise ElmError("d-pdu:unexpected-primitive-event")
-        except Exception:
+        except Exception as error:
             self._poisoned = True
             if start_attempted and cop is None:
                 self._cleanup_errors.append("d-pdu:primitive-start-outcome-unknown")
             elif self._active_cop is not None:
                 self._cancel_active_primitive(self._active_cop)
+            if str(error) == "deadline-expired" and pending and response is None:
+                raise ElmError("nrc78-timeout") from error
             raise
         finally:
             self._pdu_request = None
@@ -1235,6 +1318,7 @@ def run_monitor(device_id, *, stdout, stdin=None, stop_event=None, max_samples=N
     if stdin is not None and stop_event is None:
         _watch_stdin_stop(stdin, stop)
     client = None
+    initialization_cleanup = None
     base = {"deviceId": device_id, "simulation": False, "liveVerified": False, "writePayload": None,
             "voltageSource": "d-pdu-vbatt", "serialOpens": 0}
     status = 0
@@ -1251,11 +1335,13 @@ def run_monitor(device_id, *, stdout, stdin=None, stop_event=None, max_samples=N
                            "commOk": True, "at": _utc()})
             count += 1
     except Exception as e:
+        if isinstance(e, NativeInitializationError) and e.adapter_brand == device_id.split(':', 1)[0]:
+            initialization_cleanup = e.initialization_cleanup
         _emit(stdout, {**base, "ok": False, "type": "error", "error": str(e)})
         status = 1
     finally:
-        if client is not None:
-            cleanup = client.close_restore()
+        if client is not None or initialization_cleanup is not None:
+            cleanup = client.close_restore() if client is not None else initialization_cleanup
             if cleanup["errors"]:
                 status = 1
                 _emit(stdout, {**base, "ok": False, "type": "error", "error": device_id.split(':', 1)[0] + "-cleanup-failed", "restoration": cleanup})

@@ -176,6 +176,63 @@ class DpuEventTests(unittest.TestCase):
             cli.request('0100', 10)
         self.assertEqual(native.cancelled, [])
 
+    def test_pending_then_final_keeps_one_request_and_waits_for_its_terminal(self):
+        for final in (bytes.fromhex('4100181A8000'), bytes.fromhex('7F0131')):
+            with self.subTest(final=final.hex()):
+                cli, native, _ = client()
+                pending = FakeNative.reply(bytes.fromhex('7F0178'), 1)[0]
+                native.make_events = lambda payload, cop: [pending, pending] + FakeNative.reply(final, cop)
+                result = cli.request('0100', 10)
+                self.assertEqual(result['ok'], final[0] != 0x7F)
+                self.assertEqual(result['payload_hex'], final.hex().upper())
+                self.assertEqual(result['pending'], ['7F0178', '7F0178'])
+                self.assertEqual(native.sent, ['0100'])
+                self.assertEqual(native.cancelled, [])
+                self.assertIsNone(cli._active_cop)
+                self.assertEqual(cli.close_restore()['errors'], [])
+
+    def test_pending_cannot_complete_extend_deadline_or_override_cancellation(self):
+        for outcome in ('finished', 'timeout', 'cancelled'):
+            with self.subTest(outcome=outcome):
+                cli, native, clock = client()
+                stop = threading.Event(); cli.cancel_event = stop
+                pending = FakeNative.reply(bytes.fromhex('7F0178'), 1)[0]
+                native.make_events = lambda payload, cop: [pending] + ([status(0x8012, cop)] if outcome == 'finished' else [])
+                if outcome == 'cancelled':
+                    original = native.event
+                    def event():
+                        value = original()
+                        if value is None and native.sent: stop.set()
+                        return value
+                    native.event = event
+                reason = {'finished': 'finished-without-response', 'timeout': '^nrc78-timeout$', 'cancelled': '^cancelled$'}[outcome]
+                with self.assertRaisesRegex(ElmError, reason): cli.request('0100', .05)
+                self.assertLess(clock.now, .07)
+                self.assertEqual(native.sent, ['0100'])
+                self.assertEqual(native.cancelled, [] if outcome == 'finished' else [1])
+                self.assertEqual(cli.close_restore()['errors'], [])
+
+    def test_pending_requires_matching_sid_owner_flags_and_exact_negative_length(self):
+        pending = FakeNative.reply(bytes.fromhex('7F0178'), 1)[0]
+        for change in (dict(payload=bytes.fromhex('7F2278')), dict(cop=999),
+                       dict(flags=b'\0\0\0\1'), dict(unique_id=2),
+                       dict(payload=bytes.fromhex('7F017800'))):
+            cli, native, _ = client()
+            native.make_events = lambda payload, cop: [{**pending, **change}] + FakeNative.reply(bytes.fromhex('4100181A8000'), cop)
+            with self.subTest(change=change), self.assertRaises(ElmError): cli.request('0100', 10)
+            self.assertEqual(native.sent, ['0100'])
+            cli.close_restore()
+
+    def test_pending_after_final_and_pending_flood_are_rejected(self):
+        pending = FakeNative.reply(bytes.fromhex('7F0178'), 1)[0]
+        for events, reason in (([FakeNative.reply(bytes.fromhex('4100181A8000'), 1)[0], pending], 'malformed-or-unmatched-response'),
+                               ([pending] * 257, 'request-event-cap')):
+            cli, native, _ = client()
+            native.make_events = lambda payload, cop: events
+            with self.assertRaisesRegex(ElmError, reason): cli.request('0100', 10)
+            self.assertEqual(native.sent, ['0100']); self.assertTrue(cli._poisoned)
+            cli.close_restore()
+
     def test_flagged_nonempty_and_unknown_identity_do_not_become_progress(self):
         for ev in ({**indicator(), 'payload': bytes.fromhex('4100181A8000')}, indicator(unique=99)):
             cli, native, _ = client()

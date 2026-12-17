@@ -71,7 +71,10 @@ class SourceDriverStorage(DriverStorage):
         old_addresses = self.addresses
         self.objects = {(r['objectType'], r['name'].encode('ascii')): r['sourceId']
                         for r in contract['objectQueries']}
-        self.ids = {name: self.objects[(0x8024, name.encode('ascii'))] for name in old_ids}
+        # The shared VNCI fixture also supports raw CAN parameters. PT3G's
+        # source-bound read contract exposes only its own MDF object queries.
+        self.ids = {name: self.objects[(0x8024, name.encode('ascii'))] for name in old_ids
+                    if (0x8024, name.encode('ascii')) in self.objects}
         self.names = {value: name for name, value in self.ids.items()}
         self.addresses = {self.ids[name]: old_addresses[old_ids[name]] for name in self.address_names}
         self.addresses[999] = old_addresses[999]
@@ -87,12 +90,17 @@ class SourceDriverStorage(DriverStorage):
 class Pt3gReadTransportTests(unittest.TestCase):
     def make_native(self, dll=None):
         prep = preparation(); dll = dll or Dll(prep['sourceContract']); directory = Directory()
+        native = transport.NativeReadTransport.__new__(transport.NativeReadTransport)
+        # A deliberately failed destructor retains the real worker's process
+        # reservation. This fixture has only a Python DLL; retire its synthetic
+        # reservation after the test, including constructor-binding failures.
+        self.addCleanup(vnci._release_native_context, native)
         with patch.object(transport, 'prepare_read_transport', return_value=prep), \
                 patch.object(pt3g, 'verify_vendor_files'), patch.object(pt3g, 'verify_windows_config', return_value={}), \
                 patch.object(pt3g.sys, 'platform', 'win32'), \
                 patch.object(pt3g.os, 'add_dll_directory', return_value=directory, create=True), \
                 patch.object(pt3g.c, 'WinDLL', return_value=dll, create=True):
-            native = transport.NativeReadTransport(Path('private-driver-fixture'))
+            transport.NativeReadTransport.__init__(native, Path('private-driver-fixture'))
         return native, dll, directory
 
     def stored_driver(self):
@@ -194,7 +202,8 @@ class Pt3gReadTransportTests(unittest.TestCase):
                 driver = self.stored_driver()
                 driver.native.create_link(route['protocol'], int(route['txId'], 16), int(route['rxId'], 16))
                 self.assertEqual(driver.calls[-1], 'PDUConnect')
-                self.assertEqual(driver.param_gets, 33)
+                self.assertEqual(driver.param_gets, 36)  # Set input, fresh readback, final recheck, including ListenOnly.
+                self.assertEqual(driver.parameters['CP_ListenOnly'], 0)
                 self.assertEqual(driver.table_gets, 2)
                 self.assertEqual(driver.addresses[999], 12345)
                 for p in route['parameters']:

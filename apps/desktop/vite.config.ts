@@ -29,9 +29,6 @@ export default defineConfig(({ mode }) => ({
         ...(mode === "topology-test"
           ? { topologyHarness: path.resolve(__dirname, "topology-harness.html") }
           : {}),
-        ...(mode === "engine-test"
-          ? { engineHarness: path.resolve(__dirname, "engine-session-harness.html") }
-          : {}),
         ...(mode === "connection-test"
           ? { connectionHarness: path.resolve(__dirname, "obd-connection-harness.html") }
           : {}),

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PSM_ROLLER_MODES, type PsmRollerMode } from "@porsche981/domain";
 import type { WorkshopExecutionRequest, WorkshopExecutionResult } from "../api";
 import { obdFunctionLabel } from "./function-label";
 
@@ -12,8 +13,8 @@ const errorMessage = (code?: string) => ({
   "workshop-app-closing": "项目正在处理退出，请完成退出选择后再操作。",
 } as Record<string, string>)[code || ""] || "暂时无法确认流程状态，请等待页面更新后再操作。";
 
-export function WorkshopExecutionPanel({ functionId, generation, persistence, onReady, onVisibleChange }: {
-  functionId: string; generation: "981" | "982"; persistence?: "ignition-cycle" | "persistent";
+export function WorkshopExecutionPanel({ functionId, generation, rollerMode, onReady, onVisibleChange }: {
+  functionId: string; generation: "981" | "982"; rollerMode?: PsmRollerMode;
   onReady: (ready: boolean) => void; onVisibleChange: (visible: boolean) => void;
 }) {
   const [capability, setCapability] = useState<WorkshopExecutionResult | null>(null);
@@ -25,7 +26,7 @@ export function WorkshopExecutionPanel({ functionId, generation, persistence, on
   const terminal = !!job && job.released;
   const step = job?.steps[job.currentIndex];
   const api = () => window.porsche981?.workshopExecution;
-  const context = () => ({ functionId, generation, ...(functionId === "psm-roller" ? { persistence } : {}) });
+  const context = () => ({ functionId, generation, ...(functionId === "psm-roller" ? { rollerMode } : {}) });
 
   useEffect(() => { onVisibleChange(!!job); }, [job?.id, onVisibleChange]);
   useEffect(() => {
@@ -35,7 +36,9 @@ export function WorkshopExecutionPanel({ functionId, generation, persistence, on
       try {
         const invoke = api();
         if (!invoke) { if (!disposed) setMessage("维护执行接口尚未就绪。"); return; }
-        const cap = await invoke({ action: "capability", ...context() });
+        const cap = functionId === "psm-roller" && !rollerMode
+          ? { ok: true, ready: false, reason: "请选择滚筒模式。" }
+          : await invoke({ action: "capability", ...context() });
         const result = await invoke({ action: "status" });
         if (disposed) return;
         setCapability(cap); onReady(cap.ok && cap.ready === true);
@@ -45,7 +48,7 @@ export function WorkshopExecutionPanel({ functionId, generation, persistence, on
     }
     void poll();
     return () => { disposed = true; clearTimeout(timer); onVisibleChange(false); };
-  }, [functionId, generation, persistence, onReady, onVisibleChange]);
+  }, [functionId, generation, rollerMode, onReady, onVisibleChange]);
 
   async function action(request: WorkshopExecutionRequest) {
     const invoke = api(); if (!invoke || pending) return;
@@ -63,6 +66,7 @@ export function WorkshopExecutionPanel({ functionId, generation, persistence, on
       <button type="button" data-testid="workshop-execution-start" disabled={pending || !capability?.ready || !capability.connectedForDiagnostics || capability.busy || state?.busy}
         onClick={() => void action({ action: "start", ...context() })}>{obdFunctionLabel("开始执行", capability?.ready === true)}</button>
     </> : <>
+      {job.rollerMode && <p data-testid="workshop-selected-mode">{PSM_ROLLER_MODES.find(mode => mode.id === job.rollerMode)?.label}</p>}
       {active ? <>
         <p role="status" data-testid="workshop-execution-state">{job.cancelRequested ? "等待安全停止" : ({
           preparing: "正在核对执行条件", running: "正在执行", "waiting-manual": "请完成当前人工操作", stopping: "正在安全停止",

@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 const source = path.resolve(import.meta.dirname, ".."), appRoot = process.env.PORSCHE981_ACCEPT_APP_ROOT && path.resolve(process.env.PORSCHE981_ACCEPT_APP_ROOT);
 const root = appRoot || source, output = path.resolve(process.env.PORSCHE981_ACCEPT_OUTPUT || path.join(source, ".local/obd-internal-parameters-20261015/source-ui"));
+const vehicleModel = JSON.parse(await fs.readFile(path.resolve(process.env.PORSCHE981_VEHICLE_MODELS || '.local/obd-vehicle-anchor-binding-20261023/models', 'vehicle-source-981.json'), 'utf8'));
 await fs.mkdir(output, { recursive: true });
 const temp = await fs.mkdtemp(path.join(output, "isolated-")), desktop = path.join(temp, "Desktop"); await fs.mkdir(desktop);
 const catalogFile = path.join(root, "data/seed/diagnostic-reference-981/catalog.json"), originalCatalog = await fs.readFile(catalogFile);
@@ -39,12 +40,14 @@ try {
   await app.evaluate(async ({ ipcMain, app }, args) => {
     const vm = process.getBuiltinModule("vm"), load = name => vm.runInThisContext(`import(${JSON.stringify(args.modules[name])})`,
       { importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER });
-    const { createObdConnectionManager, CONNECTION_CHANNEL } = await load("connection");
+    const { createObdConnectionManager, createTransportGate, CONNECTION_CHANNEL } = await load("connection");
+    const { identifyModeledVehicle } = await load("vehicleFixture");
+    const gate = createTransportGate();
     const { createParameterRecordingService } = await load("save");
     const { EventEmitter } = process.getBuiltinModule("events"), { PassThrough } = process.getBuiltinModule("stream");
     const fs = process.getBuiltinModule("fs"), state = globalThis.__internalParameters = { clock: 0, deadlines: [], controls: [], retries: [], failSave: true, files: [], calls: [] };
     app.setPath("desktop", args.desktop);
-    const device = { id: "bt:AABBCCDDEEFF", brand: "OBDLink MX+", available: true, paired: true };
+    const device = { id: "bt:001122334455", brand: "OBDLink MX+", available: true, paired: true };
     const definition = (id, name, canId, startBit, unit, factor = "0.1") => ({ id, name, canId, startBit,
       extended: false, length: 16, signed: false, byteOrder: "Intel", dlc: 8, factor, offset: "0", unit, sourceQualified: true });
     const signals = [definition("coolant", "冷却液温度", 0x321, 0, "°F"), definition("oil", "机油温度", 0x321, 16, "°C"),
@@ -57,7 +60,7 @@ try {
       receiveBatchId: manager.snapshot().internal?.receiveBatchId, ...event }) + "\n");
     const reading = (type = "reading", extra = {}) => send({ type, ok: true, commOk: true, volts: 12.6,
       voltageSource: "atrv", at: Date.now(), receiveState: "receiving", ...extra });
-    const manager = createObdConnectionManager({ repoRoot: args.root, elapsedNow: () => state.clock,
+    const manager = createObdConnectionManager({ repoRoot: args.root, gate, elapsedNow: () => state.clock,
       env: { ...process.env, PORSCHE981_CONNECTION_STATE: args.stateFile }, internalSignals: () => signals,
       listFn: async () => ({ devices: [device] }), livenessMs: 3600000, retryDelayMs: () => 57,
       setReceiveTimeoutFn: (fn, ms) => { const timer = { fn, ms }; state.deadlines.push(timer); return timer; },
@@ -82,6 +85,7 @@ try {
         child.kill = () => { child.exitCode = 0; child.emit("close", 0); }; return child;
       } });
     state.manager = manager;
+    state.identify = () => identifyModeledVehicle({ repoRoot: args.root, connection: manager, gate, model: args.vehicleModel });
     state.frame = (canId = 0x321, first = 2000, second = 500) => {
       const bytes = Buffer.alloc(8); bytes.writeUInt16LE(first); bytes.writeUInt16LE(second, 2);
       send({ type: "frames", frames: [{ canId, extended: false, dataHex: bytes.toString("hex").toUpperCase(),
@@ -94,11 +98,13 @@ try {
     };
     ipcMain.removeHandler(CONNECTION_CHANNEL);
     ipcMain.handle(CONNECTION_CHANNEL, (event, request) => { state.calls.push(request.action); return manager.handle(request, event.sender.id); });
-  }, { root, desktop, stateFile: path.join(temp, "fixture-state.json"), modules: Object.fromEntries(["connection", "save"].map(name => [name,
-    pathToFileURL(path.join(root, "apps/desktop/electron", name === "connection" ? "obd-connection.mjs" : "parameter-recording.mjs")).href])) });
+  }, { root, desktop, vehicleModel, stateFile: path.join(temp, "fixture-state.json"), modules: { ...Object.fromEntries(["connection", "save"].map(name => [name,
+    pathToFileURL(path.join(root, "apps/desktop/electron", name === "connection" ? "obd-connection.mjs" : "parameter-recording.mjs")).href])),
+    vehicleFixture: pathToFileURL(path.join(source, 'scripts/obd-vehicle-model-fixture.mjs')).href } });
   const call = request => page.evaluate(request => window.porsche981.obdConnection(request), request);
-  await call({ action: "list" }); await call({ action: "select", deviceId: "bt:AABBCCDDEEFF" });
-  await call({ action: "configure", purpose: "internal", canNetwork: "drive" }); await call({ action: "connect" });
+  await call({ action: "list" }); await call({ action: "select", deviceId: "bt:001122334455" });
+  await call({ action: "connect" }); await app.evaluate(async () => { await __internalParameters.identify(); });
+  await call({ action: "configure", purpose: "internal", canNetwork: "drive" });
   await page.locator('nav.side [data-tab="obd"]').click(); await page.locator('[data-obd-tab="live"]').click();
   await page.getByTestId("internal-new-batch").waitFor();
   await page.waitForFunction(() => !document.querySelector('[data-testid="internal-new-batch"]')?.disabled);

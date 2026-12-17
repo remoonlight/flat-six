@@ -17,9 +17,9 @@ class UdsCodingScopes(unittest.TestCase):
         self.reviewed = [r for r in self.rows if r['module'] not in ('BCM_vorne','BCM_hinten')]
 
     def test_all_reviewed_modules_and_generations_keep_complete_factory_sizes(self):
-        self.assertEqual(len(self.rows),154)
-        self.assertEqual(len(self.reviewed),142)
-        self.assertEqual(len({r['profileId'] for r in self.rows}),154)
+        self.assertEqual(len(self.rows),173)
+        self.assertEqual(len(self.reviewed),156)
+        self.assertEqual(len({r['profileId'] for r in self.rows}),173)
         for row in self.reviewed:
             p,s,c,g=model(row)
             for generation in row['generations']:
@@ -27,6 +27,35 @@ class UdsCodingScopes(unittest.TestCase):
                 self.assertEqual(scope,row['completeScopeSource'])
                 self.assertEqual([g['expectedTotalBytes'] for g in groups],
                                  [g['bytes'] for g in scope['requestLengths']])
+
+    def test_classic_headlamps_bind_all_seven_records_and_mode50_identity(self):
+        rows=[r for r in self.rows if r['module']=='SCHEINWERFER']
+        self.assertEqual(len(rows),4)
+        for row in rows:
+            self.assertEqual(row['workspaceEcu'],'headlamp-sg')
+            self.assertEqual(row['ecuId'],88)
+            self.assertEqual(row['generations'],['981','982'])
+            self.assertEqual({g['requestHex']:g['bytes'] for g in row['completeScopeSource']['requestLengths']},
+                {'220600':8,'22F1A0':11,'22F1A1':4,'2204FE':3,'2204B1':3,'2204B2':3,'22F1A4':12})
+            self.assertEqual(row['hardwareIdentity'],dict(requestHex='22F191',bytes=11,prefix=''))
+            self.assertEqual(row['softwareIdentity'],dict(requestHex='22F189',bytes=4))
+            self.assertEqual(len(row['identityLayout']),6)
+            p,s,c,g=model(row)
+            self.assertEqual(c['transportAddressing']['kind'],'porsche-mode50')
+            for change in (dict(transportAddressing=None),dict(ecuId=47),dict(txId=0x755),
+                           dict(identityRequests=c['identityRequests'][:-1]),dict(versionSelectors=[])):
+                with self.assertRaisesRegex(ValueError,'coding-complete-scope-unqualified'):
+                    complete_uds_scope(p,s,{**c,**change},g)
+
+    def test_unprogrammed_rdk_requires_its_exact_state_selector(self):
+        row=next(r for r in self.rows if r['profileId']=='9x1:RDK:RDK_unprogrammiertes_SG')
+        self.assertEqual(row['identityConstraints'],{'versionRules':['#ja']})
+        self.assertEqual(len(row['completeScopeSource']['requestLengths']),6)
+        p,s,c,g=model(row)
+        for change in (dict(identityConstraints={'versionRules':['200001']}),
+                       dict(versionSelectors=c['versionSelectors'][:1])):
+            with self.assertRaisesRegex(ValueError,'coding-complete-scope-unqualified'):
+                complete_uds_scope(p,s,{**c,**change},g)
 
     def test_engine_grouped_layouts_are_exact_and_982_only(self):
         rows = [r for r in self.rows if r['module'] in ('BV_ECM_UDS','BV_EnginContrModul1UDS')]
@@ -92,7 +121,7 @@ class UdsCodingScopes(unittest.TestCase):
 
     def test_shared_scope_qualifies_each_declared_target_and_generation(self):
         rows=[r for r in self.rows if r.get('contexts')]
-        self.assertEqual(len(rows),7)
+        self.assertEqual(len(rows),8)
         for row in rows:
             self.assertEqual(len(row['contexts']),2)
             for target in row['contexts']:
@@ -175,13 +204,12 @@ class UdsCodingScopes(unittest.TestCase):
 
     def test_generic_and_unprogrammed_states_are_not_approved_by_the_normal_scope(self):
         p,s,c,g=model(self.reviewed[0])
-        for pid in ('9x1:PSM:PSM_BaseSys','9x1:EPB:unprogrammierte_Parkbremse',
-                    '9x1:PASM_PADM:unprogrammiertes_PASM','toString'):
+        for pid in ('9x1:PSM:PSM_BaseSys','9x1:PASM_PADM:unprogrammiertes_PASM','toString'):
             self.assertIsNone(complete_uds_scope({'profileId':pid},s,c,g))
 
     def test_body_scopes_remain_bound_to_their_original_hashes(self):
         rows=[r for r in self.rows if r['module'] in ('BCM_vorne','BCM_hinten')]
-        self.assertEqual(len(rows),12)
+        self.assertEqual(len(rows),17)
         for row in rows:
             p,s,c,g=model(row)
             self.assertEqual(complete_uds_scope(p,s,c,g)[0]['sha256'],row['completeScopeSource']['sha256'])

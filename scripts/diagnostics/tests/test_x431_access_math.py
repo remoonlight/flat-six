@@ -9,7 +9,8 @@ from unittest.mock import patch
 from scripts.diagnostics.x431_access_math import (
     GUARDS, SOURCE_SHA256, audit_source, main, transform_1c940, transform_1cd20,
     transform_mode2, transform_mode6, transform_bde_cod_w06, transform_gateway, transform_psm, transform_pdk,
-    transform_kombi_9x1, transform_bcm_v_h, transform_swsg, transform_rdk)
+    transform_kombi_9x1, transform_bcm_v_h, transform_swsg, transform_rdk,
+    transform_swsg_single, transform_pdc, transform_bke_9x1)
 
 
 def apply_columns(columns, word):
@@ -49,13 +50,16 @@ class AccessIntegerMathTests(unittest.TestCase):
             (transform_kombi_9x1, [(0,0x01020304),(0xffffffff,0xf8f905f5),(0x12345678,0x7794037a),(0x98109820,0x199a036c)]),
             (transform_bcm_v_h, [(0,0xeca1f6f7),(0xffffffff,0x47bde2fd),(0x12345678,0x4af151e7),(0x98109820,0x7359f0b7)]),
             (transform_swsg, [(0,0xe265c4d5),(0xffffffff,0x51fa151f),(0x12345678,0xda812ca5),(0x98109820,0x6696de95)]),
-            (transform_rdk, [(0,0xb60d9cfb),(0xffffffff,0x7e523cf9),(0x12345678,0xb45b48ab),(0x98109820,0x3a3eb6bb)])]:
+            (transform_rdk, [(0,0xb60d9cfb),(0xffffffff,0x7e523cf9),(0x12345678,0xb45b48ab),(0x98109820,0x3a3eb6bb)]),
+            (transform_swsg_single, [(0,0x88396f7d),(0xffffffff,0xac266a77),(0x12345678,0xc0ee2d8d),(0x98109820,0x212b35bd)]),
+            (transform_pdc, [(0,0x11677),(0xffffffff,0x11676),(0x12345678,0x12356cef),(0x98109820,0x9811ae97)]),
+            (transform_bke_9x1, [(0,0xad5e4ceb),(0xffffffff,0x62a6fa29),(0x12345678,0xbc8243db),(0x98109820,0x398bd52b)])]:
             for word, expected in vectors:
                 with self.subTest(fn=fn.__name__,word=hex(word)):
                     self.assertEqual(fn(word),expected)
 
     def test_named_words_reject_wrong_width_and_implicit_types(self):
-        for fn,bits in [(transform_bde_cod_w06,32),(transform_gateway,32),(transform_psm,16),(transform_pdk,16),(transform_kombi_9x1,32),(transform_bcm_v_h,32),(transform_swsg,32),(transform_rdk,32)]:
+        for fn,bits in [(transform_bde_cod_w06,32),(transform_gateway,32),(transform_psm,16),(transform_pdk,16),(transform_kombi_9x1,32),(transform_bcm_v_h,32),(transform_swsg,32),(transform_rdk,32),(transform_swsg_single,32),(transform_pdc,32),(transform_bke_9x1,32)]:
             for word in (None,True,False,-1,1<<bits,0.0,'0',b'\0',bytearray(4)):
                 with self.subTest(fn=fn.__name__,word=word),self.assertRaises(ValueError):fn(word)
 
@@ -63,7 +67,8 @@ class AccessIntegerMathTests(unittest.TestCase):
         for entry, value, expected in [('bde-cod-w06','12345678','edcba987'),
                                        ('gateway','12345678','b66cb38b'),('psm','ffff','8000'),('pdk','1234','3375'),
                                        ('kombi-9x1','12345678','7794037a'),('bcm-v-h','12345678','4af151e7'),
-                                       ('swsg','12345678','da812ca5'),('rdk','12345678','b45b48ab')]:
+                                       ('swsg','12345678','da812ca5'),('rdk','12345678','b45b48ab'),
+                                       ('swsg-single','12345678','c0ee2d8d'),('pdc','12345678','12356cef'),('bke-9x1','12345678','bc8243db')]:
             with patch('scripts.diagnostics.x431_access_math.audit_source',return_value=dict(**GUARDS)), \
                     patch('pathlib.Path.read_bytes',return_value=b'controlled source fixture'), \
                     contextlib.redirect_stdout(io.StringIO()) as output:

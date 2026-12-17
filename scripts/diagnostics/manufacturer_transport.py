@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from .catalog import load_catalog, operation, profile_by_id
 from .decode import decode_payload
 from .elm import ElmClient, ElmError, parameter_unavailable_pdu
-from .manufacturer_acquisition import DME_PROFILE, FAULT_ONLY_PROFILES, matched_read_profile, _decode_cycle, historical_fixtures
+from .manufacturer_acquisition import DME_PROFILE, FAULT_ONLY_PROFILES, IDENTITY_ONLY_PROFILES, matched_read_profile, _decode_cycle, historical_fixtures
 from .qualification import qualify_identity
 from .realtime_preparation import FLAGS, plan_for, record_from_parameter, display_name
 from .response_values import request_from_record, data_span, decode_application_response
@@ -98,7 +98,7 @@ def prepared_read_contract(profile, selected, catalog=None, *, transport_kind='e
     if transport_kind not in ('elm-iso-tp', 'd-pdu-iso-tp'):
         raise ValueError('manufacturer-transport-unqualified')
     ecu_id, catalog_id, _generation = matched_read_profile(profile)
-    if profile.get('profileId') in FAULT_ONLY_PROFILES and not identity_only:
+    if profile.get('profileId') in (FAULT_ONLY_PROFILES | IDENTITY_ONLY_PROFILES) and not identity_only:
         raise ValueError('manufacturer-parameters-unavailable')
     if identity_only and selected != []:
         raise ValueError('manufacturer-identify-selection-forbidden')
@@ -126,7 +126,8 @@ def prepared_read_contract(profile, selected, catalog=None, *, transport_kind='e
         # Fault-only source states may compare the same DSN plus status fields.
         # Use every original selector for discovery on that shared route; the
         # normal continuous-parameter contract remains unchanged.
-        full_selectors = identity_only and any(spec[0] == ecu_id for spec in FAULT_ONLY_PROFILES.values())
+        full_selectors = identity_only and (profile.get('profileId') in IDENTITY_ONLY_PROFILES
+            or any(spec[0] == ecu_id for spec in FAULT_ONLY_PROFILES.values()))
         route_fields = source_contract(profile, selected, identity_only=True) if full_selectors else source_contract(profile, selected)
     elif catalog_id in ('porsche-981-pdk-source','porsche-981-selector-source','porsche-981-kwp-source'):
         from .pdk_read import source_contract
@@ -250,6 +251,8 @@ def _client_cycles(profile, selected, client_factory, *, cycles=1,
         if type(require_complete_coding) is not bool or require_complete_coding and not read_coding:
             raise ValueError('manufacturer-coding-selection-forbidden')
         source_read = read_dtcs or read_coding
+        if read_dtcs and profile.get('profileId') in IDENTITY_ONLY_PROFILES:
+            raise ValueError('manufacturer-dtc-source-unqualified')
         if source_read and (not identifying or selected != [] or cycles != 1):
             raise ValueError('manufacturer-dtc-selection-forbidden')
         if expected_vehicle_identity_sha256 is not None and (not source_read
@@ -257,6 +260,12 @@ def _client_cycles(profile, selected, client_factory, *, cycles=1,
                 or not re.fullmatch('[a-f0-9]{64}',expected_vehicle_identity_sha256)):
             raise ValueError('manufacturer-vehicle-binding-invalid')
         contract = prepared_read_contract(profile, selected, catalog, transport_kind=transport_kind, identity_only=identifying)
+        if read_coding and profile.get('profileId') in IDENTITY_ONLY_PROFILES:
+            # No fault or measurement capability is inferred. This separate
+            # path must have a complete source scope before any target opens.
+            from .manufacturer_coding import source_coding_plan
+            if not source_coding_plan(profile,contract).get('completeScopeSource'):
+                raise ValueError('manufacturer-coding-source-unqualified')
         if type(vehicle_probe) is not bool or vehicle_probe and (not identifying or source_read or contract['ecuId']!=9):
             raise ValueError('manufacturer-vehicle-probe-unqualified')
         candidates = []
@@ -325,7 +334,21 @@ def _client_cycles(profile, selected, client_factory, *, cycles=1,
         def open_qualified(expected=None):
             nonlocal client, connection_epoch
             guard()
-            client = client_factory(cancel)
+            # A failed replacement constructor must not reuse the old client's
+            # successful close as proof that the new attempt was released.
+            client = None
+            out['transport']['closed'] = False
+            try:
+                client = client_factory(cancel)
+            except ElmError as error:
+                from .vnci import NativeInitializationError
+                if (transport_kind == 'd-pdu-iso-tp' and isinstance(error, NativeInitializationError)
+                        and error.adapter_brand == 'vnci'):
+                    cleanup = error.initialization_cleanup
+                    out['transport']['initializationCleanup'] = cleanup
+                    out['transport']['closeErrors'].extend(cleanup['errors'])
+                    out['transport']['closed'] = not cleanup['errors']
+                raise
             # Actual RX CAN/PDU recording has its independent explicit sink.
             # Do not accumulate a duplicate raw byte log for ordinary live values.
             if streaming and physical and on_cycle is not None:
@@ -552,6 +575,8 @@ def _client_cycles(profile, selected, client_factory, *, cycles=1,
                             if not fault(error): raise
                             notify(number, 'retry-failed', attempt, error)
                             close()
+                            if not out['transport']['closed']:
+                                raise ElmError('recovery-close-failed') from error
                             if not manual and attempt == 3: raise ElmError('recovery-exhausted') from error
                 payload = response.get('payload_hex') or ''
                 unsupported = (response.get('error') == 'negative-response'

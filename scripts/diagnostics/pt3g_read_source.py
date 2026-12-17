@@ -24,7 +24,7 @@ RESOURCES = (
     ('gateway', 'PT3G_VCI_UDS_CAN1_HS_OBD6_14', 'ISO_15765_3_on_ISO_15765_2', 0x710, 0x77A),
     ('standard-engine', 'PT3G_VCI_OBD_CAN1_HS_OBD6_14', 'ISO_OBD_on_ISO_15765_4', 0x7DF, 0x7E8),
 )
-COMMON = dict(CP_Baudrate=500000, CP_TesterPresentHandling=0, CP_RC21Handling=0,
+COMMON = dict(CP_Baudrate=500000, CP_ListenOnly=0, CP_TesterPresentHandling=0, CP_RC21Handling=0,
               CP_RC23Handling=0, CP_RC78Handling=1, CP_RC78CompletionTimeout=8000000,
               CP_RepeatReqCountApp=0, CP_RepeatReqCountTrans=0,
               CP_CanFuncReqId=0x7DF, CP_CanFuncReqFormat=5)
@@ -132,6 +132,8 @@ def read_source_contract(path):
             param = params[name]
             expected_class = 'UNIQUE_ID' if name in UNIQUE or name in ('CP_CanPhysReqId','CP_CanRespUSDTId') else None
             if (param['dataType'] != 'PDU_PT_UNUM32'
+                    or (name in ('CP_Baudrate', 'CP_ListenOnly') and
+                        (param['parameterClass'] != 'BUSTYPE' or param['layer'] != 'PHYSICAL'))
                     or (expected_class is not None and param['parameterClass'] != expected_class)
                     or (expected_class is None and param['parameterClass'] == 'UNIQUE_ID')
                     or not _uint(param['minimum']) <= value <= _uint(param['maximum'])):

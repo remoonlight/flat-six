@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 2,
+  "generation": "982",
+  "network": "drive",
+  "qualification": "cross-checked-source-definitions",
+  "vehicleVerified": false,
+  "sources": {
+    "racelogic": {
+      "sha256": "8b81ed016d44eed7ccfbcdeedee4b7c1a40f59243db92b35be9d755f2c4f9a44",
+      "index": "https://www.vboxautomotive.co.uk/en/can-database-documents",
+      "models": [
+        "718 Boxster (982)",
+        "718 Cayman (982)",
+        "718 Cayman GT4 (982)",
+        "718 Spyder (982)"
+      ]
+    },
+    "layoutReference": {
+      "presetSha256": "a26b555e018d39ac46e9375b31bf64d14260ad4d481c22061d1e2bbf86340b7d",
+      "consumerSha256": "381b57388d30db326330cc7d83af894585c70133c148e7fbdfb82d7081118640",
+      "scope": "Integer field layout and scaling only; 982 applicability comes from the separate Racelogic 982 files."
+    },
+    "primaryObservation": {
+      "url": "https://planetkris.com/porsche-718-cayman-can-bus-track-day-data/",
+      "sha256": "bb5aa9512b486e7e8ff5b562f6fd1a6862520780e40c8273bec9cde95292d450",
+      "scope": "Independent reported CAN extraction and scaling agree for brake pressure, indicated lateral acceleration, oil pressure, boost pressure, intake/oil/outside temperature, indicated longitudinal acceleration and yaw rate. Steering angle, coolant calibration, wheel positions/scaling and clutch calibration conflict; those fields are not enabled."
+    },
+    "additionalObservation": {
+      "url": "https://cali-chuck.github.io/718_CAN_OBD/718_CAN_OBD_OBDE_Signals_Formulas_Master_List.html",
+      "sha256": "c1b4a7d8d177f4fd6eedeff2cf2500d2e37fd853f3a03ae0fd15ba7433ce595b",
+      "dbcUrl": "https://cali-chuck.github.io/718_CAN_OBD/Cali_Chuck_718_Public_Signals_v1.dbc",
+      "dbcSha256": "7648c442bb2d6cb786ed12300c817ce7ef5d555e7172133a9a8dd528153f465c",
+      "scope": "Independent raw vehicle-speed bit layout and scaling match the four model-specific Racelogic REF files; explicit raw codes 65533/65534/65535 mean low voltage/init/error. The authors validate 2.0/2.5 flat-four cars only; model applicability remains from Racelogic, and no extra models or buses are inferred. Wheel, steering, coolant, odometer and transmission records remain unqualified."
+    }
+  },
+  "entries": [
+    {
+      "id": "broadcast-vbox-982-engine-speed",
+      "name": "发动机转速",
+      "nameEn": "Engine_Speed",
+      "refRow": "Engine_Speed,261,rpm,16,16,0,0.25,16383,0,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-accelerator-pedal-position",
+      "name": "加速踏板位置",
+      "nameEn": "Accelerator_Pedal_Position",
+      "refRow": "Accelerator_Pedal_Position,261,%,48,8,0,0.4,101.6,0,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-brake-pressure",
+      "name": "制动压力",
+      "nameEn": "Brake_Pressure",
+      "refRow": "Brake_Pressure,262,bar,16,10,-30,0.3,276.6,-30,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-indicated-lateral-acceleration",
+      "name": "指示横向加速度",
+      "nameEn": "Indicated_Lateral_Acceleration",
+      "refRow": "Indicated_Lateral_Acceleration,257,g,16,8,-1.27,0.01,1.27,-1.27,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-oil-pressure",
+      "name": "机油压力",
+      "nameEn": "Oil_Pressure",
+      "refRow": "Oil_Pressure,263,bar,16,8,0,0.04,10,0,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-boost-pressure",
+      "name": "增压压力",
+      "nameEn": "Boost_Pressure",
+      "refRow": "Boost_Pressure,263,bar,39,9,0,0.01,5.1,0,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-intake-air-temperature",
+      "name": "进气温度",
+      "nameEn": "Intake_Air_Temperature",
+      "refRow": "Intake_Air_Temperature,1600,°C,8,8,-48,0.75,141.75,-48,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-oil-temperature",
+      "name": "机油温度",
+      "nameEn": "Oil_Temperature",
+      "refRow": "Oil_Temperature,1600,°C,16,8,-60,1,192,-60,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-air-temperature",
+      "name": "外界温度",
+      "nameEn": "Air_Temperature",
+      "refRow": "Air_Temperature,1719,°C,56,8,-50,0.5,75,-50,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-indicated-longitudinal-acceleration",
+      "name": "指示纵向加速度",
+      "nameEn": "Indicated_Longitudinal_Acceleration",
+      "refRow": "Indicated_Longitudinal_Acceleration,257,m/s²,24,10,-16,0.03125,15.90625,-16,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-yaw-rate",
+      "name": "横摆角速度",
+      "nameEn": "Yaw_Rate",
+      "refRow": "Yaw_Rate,257,°/s,40,14,0,0.01,163.82,0,Unsigned,Intel,8,"
+    },
+    {
+      "id": "broadcast-vbox-982-indicated-vehicle-speed",
+      "name": "指示车速",
+      "nameEn": "Indicated_Vehicle_Speed_kph",
+      "refRow": "Indicated_Vehicle_Speed_kph,256,km/h,32,16,0,0.01,655.32,0,Unsigned,Intel,8,",
+      "invalidRawValues": [
+        65533,
+        65534,
+        65535
+      ]
+    }
+  ]
+}

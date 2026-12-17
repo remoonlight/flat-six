@@ -1,3 +1,4 @@
+import { internalReceiveFailure } from '../obd/diagnostic-messages';
 import { useCallback, useEffect, useState } from "react";
 import {
   hasDesktopApi,
@@ -38,6 +39,7 @@ const CONNECTION_PURPOSES = [
 ] as const;
 
 function vnciConnectionMessage(error: unknown): string | null {
+  if (error === "internal-profile-not-qualified") return internalReceiveFailure(error);
   const messages: Record<string, string> = {
     device_not_selected: "请先选择本次使用的诊断头，再点击连接。",
     device_port_unavailable: "所选诊断头当前不可用。请接入该设备后刷新，或重新选择设备。",
@@ -46,6 +48,7 @@ function vnciConnectionMessage(error: unknown): string | null {
     internal_profile_not_qualified: "此诊断头与 CAN 尚无已核实的原始监听配置，连接已停止；不会发送诊断请求。",
     diagnostic_purpose_required: "当前用途为内网读取。请断开设备、手动改接诊断 CAN，再选择诊断用途。",
     disconnect_before_configure: "请先断开设备并等待端口释放，再更改用途或 CAN。",
+    connection_settings_save_failed: "连接设置保存失败，已停止连接。请检查本机存储后重试。",
     monitor_close_timeout: "关闭未完成，正在等待诊断头端口释放。请勿重复连接。",
     session_close_timeout: "诊断任务关闭未完成，正在等待端口释放。请勿重复连接。",
     "pt3g-vehicle-transport-not-qualified": "PT3G 已支持诊断头连接与供电监测；车辆读取尚未核实，当前不能启动诊断。",
@@ -270,24 +273,11 @@ export function ObdPage({ active = true, onCodingDraftChange, codingDiscardVersi
 
   async function changePurpose(value: "diagnostic" | ObdCanNetwork) {
     if (connBusy || sessionLocked || retryChoice) return;
-    const reconnect = connected;
-    const deviceId = selectedId;
-    const model = selectedDev?.brand === "unresolved" && modelPick ? modelPick : undefined;
     setConnBusy(true);
     try {
-      if (reconnect) {
-        const stopped = await connectionCall({ action: "disconnect" }, false);
-        if (!stopped?.ok || stopped.connected || stopped.linkState !== "idle") return;
-      }
-      const configured = await connectionCall(value === "diagnostic"
+      await connectionCall(value === "diagnostic"
         ? { action: "configure", purpose: "diagnostic" }
         : { action: "configure", purpose: "internal", canNetwork: value }, false);
-      if (!configured?.ok || !reconnect) return;
-      if (!deviceId || configured.selectedDeviceId !== deviceId) {
-        applyConn({ ...configured, ok: false, error: "device_mismatch" });
-        return;
-      }
-      await connectionCall({ action: "connect", deviceId, model }, false);
     } finally { setConnBusy(false); }
   }
 
@@ -362,7 +352,7 @@ export function ObdPage({ active = true, onCodingDraftChange, codingDiscardVersi
               <span>{option.label}</span>
             </label>)}
           </fieldset>
-          {purpose === "internal" ? <p className="muted">请手动接到所选 CAN。项目不自动识别网络或切换接线；当前仅 MX+ 驱动 CAN 有已核实的监听配置。</p> : null}
+          {purpose === "internal" ? <p className="muted">请手动接到所选 CAN。项目不自动识别网络或切换接线；当前已接入 MX+、VNCI 的驱动 CAN 接收。</p> : null}
           {purpose === "internal" && canNetwork === "adas" ? <p className="muted">上次保存的接线为 ADAS CAN，请按实际接线重新选择连接用途。</p> : null}
           <p className="muted">请选择本次使用的诊断头，再点击连接。未发现设备时，接入设备后刷新。</p>
           {purpose === "diagnostic" && <p className="muted" data-testid="obd-ignition-guidance">诊断前请打开点火电源，让仪表点亮。未打开时仅能识别网关；已打开时，未识别的单元也可能未安装。控制单元未识别不等于诊断头断开。</p>}

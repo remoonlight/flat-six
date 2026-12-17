@@ -23,6 +23,10 @@ def _operations(mode):
     # these exact session paths/subfunctions. Flash access is a separate job.
     if level not in (0x0102, 0x0304, 0x090a, 0x1112, 0x2122, 0x2526):
         raise ValueError('coding-access-level-unqualified')
+    # This source branch prepares two sessions but never calls the security
+    # helper, even when its descriptor retains a level and algorithm name.
+    if phase == 5:
+        return [(session, None, None) for session in ('1003', '104F')]
     sessions = {1: ('1003', '104F'), 2: ('1089', '1086'),
         3: ('1003',), 4: ('1089',)}.get(phase)
     if sessions is None:
@@ -37,6 +41,7 @@ def run_coding_access(client, source, profile, contract, qualification, deadline
     Fresh vehicle/ECU identity and a qualified complete original-read definition
     are prerequisites. Successful access is not permission to modify coding.
     A partial failure requires the owner to discard/re-identify this session.
+    Session-only source steps may complete without granting security access.
     """
     pid = profile.get('profileId')
     if (type(source) is not CodingAccessSource or not callable(guard)
@@ -55,17 +60,21 @@ def run_coding_access(client, source, profile, contract, qualification, deadline
     definition = source.resolve(pid)['match']
     if definition is None:
         raise ElmError('coding-access-definition-missing')
-    # Check algorithm support and exact source width before sending anything.
+    # Check width and source steps before sending anything. Only a branch
+    # that actually requests security needs its named calculation algorithm.
     width = definition['flagByte']
     if width not in (2, 4):
         raise ElmError('coding-access-algorithm-unqualified')
     try:
-        source.key_for_seed(pid, bytes(width))
         operations = _operations(definition['modeWord'])
+        security_required = any(seed_sub is not None for _,seed_sub,_ in operations)
+        if security_required:
+            source.key_for_seed(pid, bytes(width))
     except ValueError as error:
         raise ElmError(str(error)) from error
     result = dict(ok=False, error=None, profileId=pid, completed=[],
-        accessGranted=False, requiresFreshSession=False, codingWriteQualified=False,
+        accessGranted=False, securityAccessRequired=security_required, sourceStepsCompleted=False,
+        requiresFreshSession=False, codingWriteQualified=False,
         codingRestoreQualified=False, vehicleVerified=False)
     prior_allowed = set(client.allowed) if hasattr(client, 'allowed') else None
 
@@ -110,18 +119,25 @@ def run_coding_access(client, source, profile, contract, qualification, deadline
         for session, seed_sub, key_sub in operations:
             request(session)
             result['completed'].append(dict(kind='session', session=session))
+            if seed_sub is None:
+                continue
             pause()
             reply = request('27%02X' % seed_sub, seed_width=width)
             seed = reply[2:]
             if any(seed):
                 key = source.key_for_seed(pid, seed)
+                # The original compute wrapper's 32-bit -1 is a failure
+                # sentinel, even when a named integer body produced it.
+                # A legitimate two-byte FFFF remains the integer 65535.
+                if key == b'\xff' * 4:
+                    raise ElmError('coding-access-computation-failed')
                 pause()
                 request('27%02X%s' % (key_sub, key.hex().upper()))
             # A fresh, correctly echoed zero seed means this access level is
             # already granted. It never causes a key or an extra retry.
             result['completed'].append(dict(kind='access', subfunction=seed_sub,
                 alreadyGranted=not any(seed)))
-        result.update(ok=True, accessGranted=True)
+        result.update(ok=True, accessGranted=security_required, sourceStepsCompleted=True)
     except (ElmError, OSError, ValueError) as error:
         result.update(error=str(error), requiresFreshSession=True)
     finally:

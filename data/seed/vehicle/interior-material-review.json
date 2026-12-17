@@ -57,6 +57,13 @@
         "brochure"
       ]
     },
+    "98155103900": {
+      "kind": "carpet",
+      "fixedBlack": true,
+      "evidence": [
+        "catalogue"
+      ]
+    },
     "98155103904": {
       "kind": "carpet",
       "fixedBlack": true,
@@ -361,6 +368,14 @@
       "zone": "console",
       "note": "Exact linked SKU is a black leather 982 manual shift knob; mixed visual model does not establish 981 PDK fitment. Boot/grip follow vehicle upholstery; separate cap/stem retains silver finish."
     },
+    "98156162104": {
+      "evidence": [
+        "catalogue",
+        "brochure"
+      ],
+      "kind": "windbreak",
+      "zone": "liner"
+    },
     "98156158302": {
       "evidence": [
         "catalogue",
@@ -656,6 +671,10 @@
     }
   },
   "modelZones": {
+    "Cabin__door-trim__leftDoorTrim__interior_064__corrected__part_004": "dashboard",
+    "Cabin__door-trim__leftDoorTrim__switchPanel__assembly": "dashboard",
+    "Cabin__door-trim__leftDoorTrim__interior_079__01": "dashboard",
+    "Cabin__dashboard__Source__hq_body_116_T__part_045": "door-trim",
     "Cabin__seats__718__GEO_INT_LEATHER_SUB1_Part_006": "liner",
     "Cabin__seats__718__GEO_INT_LEATHER_SUB1_Part_007": "liner",
     "Cabin__dashboard__Source__hq_body_116_T__part_025": "door-trim"

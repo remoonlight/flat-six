@@ -106,6 +106,23 @@ class Mode30DpuIoTests(unittest.TestCase):
         io.close_primitives(clock.time()+1)
         self.assertEqual(n.active,{})
 
+    def test_unknown_native_start_remains_a_release_failure_after_known_cops_stop(self):
+        for point in ('receive','transmit','invalid-result'):
+            with self.subTest(point=point):
+                c,io,n,clock=self.make()
+                original=n.start_mode30_primitive
+                def start(frame=None):
+                    if point=='invalid-result':return None
+                    if (frame is None)==(point=='receive'):raise ElmError('native-start-failed')
+                    return original(frame)
+                n.start_mode30_primitive=start
+                with self.assertRaises(ElmError):c.open(clock.time()+1)
+                for _ in range(2):
+                    with self.assertRaisesRegex(ElmError,'primitive-start-outcome-unknown'):
+                        io.close_primitives(clock.time()+1)
+                self.assertEqual(io.active,{})
+                self.assertEqual(n.sent,[])
+
     def test_wrong_negotiated_pair_or_repeated_pair_switch_never_creates_another_link(self):
         c,io,n,clock=self.opened();before=list(n.links)
         with self.assertRaises(ElmError):io.configure_pair(0x542,0x302,clock.time()+1)

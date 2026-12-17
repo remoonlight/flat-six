@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { readGlb } from "../glb-read";
+import { useEffect, useMemo, useState } from "react";
 import {
   resolveBodyPaintHex,
   resolveBodyPaintPbr,
@@ -16,20 +17,6 @@ import {
   type XrayTransform,
 } from "../api";
 import { LocatorGlbViewer } from "../components/LocatorGlbViewer";
-
-function toUint8(raw: unknown): Uint8Array {
-  if (raw instanceof Uint8Array) return raw;
-  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
-  if (
-    raw &&
-    typeof raw === "object" &&
-    "data" in raw &&
-    Array.isArray((raw as { data: number[] }).data)
-  ) {
-    return Uint8Array.from((raw as { data: number[] }).data);
-  }
-  throw new Error("cms_glb_buffer_unexpected");
-}
 
 export type LocatorPageProps = {
   /** Optional deep-link from fault KB (R5)：切到该区默认 GLB。 */
@@ -152,11 +139,6 @@ export function LocatorPage({
     if (!meshMap) return new Set<string>();
     return new Set(meshMap.links.map((l) => l.meshName));
   }, [meshMap]);
-
-  const readGlb = useCallback(async (rel: string) => {
-    const raw = await api().cmsReadGlb(rel);
-    return toUint8(raw);
-  }, []);
 
   const bodyPaintHex = useMemo(
     () => resolveBodyPaintHex(vehicle?.paint_name),
@@ -285,11 +267,10 @@ export function LocatorPage({
               )}
             </div>
           </div>
-          {viewMode === "xray" ? (
-            <LocatorGlbViewer
-              layers={xrayLayers}
-              ghostBody={xrayScene?.bodyShell ?? null}
-              showGhostBody={showGhostBody}
+          <LocatorGlbViewer
+              {...(viewMode === "xray"
+                ? { layers: xrayLayers, ghostBody: xrayScene?.bodyShell ?? null, showGhostBody, selectedAssemblyId: pickedAssemblyId }
+                : { glbRel, singleAssetId: assetId, selectedAssemblyId: assetId })}
               bodyPaintHex={bodyPaintHex}
               bodyPaintPbr={bodyPaintPbr}
               softTopHex={softTopHex}
@@ -299,7 +280,6 @@ export function LocatorPage({
               readGlb={readGlb}
               selectedMeshName={pickedMesh}
               linkedMeshNames={linkedMeshNames}
-              selectedAssemblyId={pickedAssemblyId}
               previewTransforms={previewTransforms}
               previewMeshState={meshState}
               onPickMesh={(name, _path, assemblyId) => {
@@ -307,28 +287,6 @@ export function LocatorPage({
                 setPickedAssemblyId(assemblyId);
               }}
             />
-          ) : (
-            <LocatorGlbViewer
-              glbRel={glbRel}
-              singleAssetId={assetId}
-              bodyPaintHex={bodyPaintHex}
-              bodyPaintPbr={bodyPaintPbr}
-              softTopHex={softTopHex}
-              interiorHex={interiorHex}
-              interiorSpec={vehicle?.interior}
-              interiorModelLinks={modelLinks}
-              readGlb={readGlb}
-              selectedMeshName={pickedMesh}
-              linkedMeshNames={linkedMeshNames}
-              selectedAssemblyId={assetId}
-              previewTransforms={previewTransforms}
-              previewMeshState={meshState}
-              onPickMesh={(name, _path, assemblyId) => {
-                setPickedMesh(name);
-                setPickedAssemblyId(assemblyId);
-              }}
-            />
-          )}
           <p className="muted locator-hint">
             拖转旋转 · 滚轮缩放
             {viewMode === "xray" && pickedAssemblyId ? (

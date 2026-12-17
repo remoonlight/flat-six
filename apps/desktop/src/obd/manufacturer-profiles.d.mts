@@ -5,3 +5,6 @@ export function profileFitsGeneration(profileId: string, generation: string): bo
 export const FAULT_ONLY_PROFILES: Map<string, number>;
 export function faultReadTargets(profileId: string): number[];
 export function faultProfileFitsGeneration(profileId: string, generation: string): boolean;
+export const IDENTITY_ONLY_PROFILES: Map<string, number[]>;
+export function identityReadTargets(profileId: string): number[];
+export function identityProfileFitsGeneration(profileId: string, generation: string): boolean;

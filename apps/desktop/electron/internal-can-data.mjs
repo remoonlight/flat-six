@@ -72,7 +72,8 @@ export function decodeInternalInteger(dataHex, definition) {
 /** Main-owned definitions from exact producer/consumer bindings. REF rows retain
  * their independent preset match; ASL-only entries keep their original units.
  * Source qualification does not claim head or vehicle acceptance. */
-export function loadInternalSignals(repoRoot, network, generation = "981") {
+export function loadInternalSignals(repoRoot, network, generation = "981", sourceModel = null) {
+  if (generation === "982") return load982InternalSignals(repoRoot, network, sourceModel);
   const catalog = JSON.parse(fs.readFileSync(path.join(repoRoot, "data/seed/obd/internal-signals.v1.json"), "utf8"));
   if (catalog.schemaVersion !== 3 || catalog.qualification !== "cross-checked-source-definitions"
     || catalog.generation !== "981" || catalog.network !== "drive" || catalog.vehicleVerified !== false
@@ -138,6 +139,63 @@ export function loadInternalSignals(repoRoot, network, generation = "981") {
     return d;
   });
   return generation === catalog.generation && network === catalog.network ? definitions : [];
+}
+
+function load982InternalSignals(repoRoot, network, sourceModel) {
+  const catalog = JSON.parse(fs.readFileSync(path.join(repoRoot, "data/seed/obd/internal-signals-982.v1.json"), "utf8"));
+  const models = ["718 Boxster (982)", "718 Cayman (982)", "718 Cayman GT4 (982)", "718 Spyder (982)"];
+  if (catalog.schemaVersion !== 2 || catalog.generation !== "982" || catalog.network !== "drive"
+    || catalog.qualification !== "cross-checked-source-definitions" || catalog.vehicleVerified !== false
+    || catalog.sources?.racelogic?.sha256 !== "8b81ed016d44eed7ccfbcdeedee4b7c1a40f59243db92b35be9d755f2c4f9a44"
+    || JSON.stringify(catalog.sources?.racelogic?.models) !== JSON.stringify(models)
+    || catalog.sources?.layoutReference?.presetSha256 !== "a26b555e018d39ac46e9375b31bf64d14260ad4d481c22061d1e2bbf86340b7d"
+    || catalog.sources?.layoutReference?.consumerSha256 !== "381b57388d30db326330cc7d83af894585c70133c148e7fbdfb82d7081118640"
+    || catalog.sources?.primaryObservation?.url !== "https://planetkris.com/porsche-718-cayman-can-bus-track-day-data/"
+    || catalog.sources?.primaryObservation?.sha256 !== "bb5aa9512b486e7e8ff5b562f6fd1a6862520780e40c8273bec9cde95292d450"
+    || catalog.sources?.additionalObservation?.url !== "https://cali-chuck.github.io/718_CAN_OBD/718_CAN_OBD_OBDE_Signals_Formulas_Master_List.html"
+    || catalog.sources?.additionalObservation?.sha256 !== "c1b4a7d8d177f4fd6eedeff2cf2500d2e37fd853f3a03ae0fd15ba7433ce595b"
+    || catalog.sources?.additionalObservation?.dbcSha256 !== "7648c442bb2d6cb786ed12300c817ce7ef5d555e7172133a9a8dd528153f465c"
+    || !Array.isArray(catalog.entries) || catalog.entries.length !== 12) throw new Error("internal-signal-source-invalid");
+  const expected = [
+    ["broadcast-vbox-982-engine-speed", "发动机转速", "Engine_Speed",
+      "Engine_Speed,261,rpm,16,16,0,0.25,16383,0,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-accelerator-pedal-position", "加速踏板位置", "Accelerator_Pedal_Position",
+      "Accelerator_Pedal_Position,261,%,48,8,0,0.4,101.6,0,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-brake-pressure", "制动压力", "Brake_Pressure",
+      "Brake_Pressure,262,bar,16,10,-30,0.3,276.6,-30,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-indicated-lateral-acceleration", "指示横向加速度", "Indicated_Lateral_Acceleration",
+      "Indicated_Lateral_Acceleration,257,g,16,8,-1.27,0.01,1.27,-1.27,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-oil-pressure", "机油压力", "Oil_Pressure",
+      "Oil_Pressure,263,bar,16,8,0,0.04,10,0,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-boost-pressure", "增压压力", "Boost_Pressure",
+      "Boost_Pressure,263,bar,39,9,0,0.01,5.1,0,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-intake-air-temperature", "进气温度", "Intake_Air_Temperature",
+      "Intake_Air_Temperature,1600,°C,8,8,-48,0.75,141.75,-48,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-oil-temperature", "机油温度", "Oil_Temperature",
+      "Oil_Temperature,1600,°C,16,8,-60,1,192,-60,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-air-temperature", "外界温度", "Air_Temperature",
+      "Air_Temperature,1719,°C,56,8,-50,0.5,75,-50,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-indicated-longitudinal-acceleration", "指示纵向加速度", "Indicated_Longitudinal_Acceleration",
+      "Indicated_Longitudinal_Acceleration,257,m/s²,24,10,-16,0.03125,15.90625,-16,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-yaw-rate", "横摆角速度", "Yaw_Rate",
+      "Yaw_Rate,257,°/s,40,14,0,0.01,163.82,0,Unsigned,Intel,8,"],
+    ["broadcast-vbox-982-indicated-vehicle-speed", "指示车速", "Indicated_Vehicle_Speed_kph",
+      "Indicated_Vehicle_Speed_kph,256,km/h,32,16,0,0.01,655.32,0,Unsigned,Intel,8,"],
+  ];
+  const definitions = catalog.entries.map((entry, index) => {
+    const invalidRawValues = index === 11 ? [65533, 65534, 65535] : undefined;
+    if (JSON.stringify([entry.id, entry.name, entry.nameEn, entry.refRow]) !== JSON.stringify(expected[index])
+      || JSON.stringify(entry.invalidRawValues) !== JSON.stringify(invalidRawValues))
+      throw new Error("internal-signal-source-invalid");
+    const [, canId, unit, startBit, length, offset, factor] = entry.refRow.split(",");
+    return { id: entry.id, name: entry.name, nameEn: entry.nameEn, unit, canId: Number(canId), extended: false,
+      dlc: 8, startBit: Number(startBit), length: Number(length), signed: false, byteOrder: "Intel",
+      factor: Number(factor), offset: Number(offset), sourceQualified: true,
+      ...(invalidRawValues ? { invalidRawValues } : {}) };
+  });
+  // Generation alone cannot select a layout: GT4 Clubsport declares different
+  // CAN IDs. The caller must bind an exact source model; no 981 fallback.
+  return network === catalog.network && models.includes(sourceModel) ? definitions : [];
 }
 
 export function createCanPcapWriter(file, network, { open = fs.openSync, write = fs.writeSync, close = fs.closeSync,
@@ -219,6 +277,12 @@ export function createCanFrameBatch({ now = () => new Date().toISOString(), elap
       || !Number.isInteger(d.canId) || d.canId < 0 || d.canId > (d.extended ? 0x1fffffff : 0x7ff))
       throw new Error("internal-signal-source-invalid");
     decodeInternalInteger("0000000000000000", d);
+    if (d.invalidRawValues !== undefined && (!Array.isArray(d.invalidRawValues)
+      || new Set(d.invalidRawValues).size !== d.invalidRawValues.length
+      || [...d.invalidRawValues].some(value => !Number.isSafeInteger(value)
+        || value < (d.signed ? -(2 ** (d.length - 1)) : 0)
+        || value >= 2 ** (d.signed ? d.length - 1 : d.length))))
+      throw new Error("internal-signal-source-invalid");
     ids.add(d.id);
     const key = `${d.canId}:${d.extended}`;
     if (!byFrame.has(key)) byFrame.set(key, []);
@@ -228,7 +292,10 @@ export function createCanFrameBatch({ now = () => new Date().toISOString(), elap
   const plotTime = () => Math.max(0, (endedTick ?? elapsedNow()) - startedTick);
   const timestamp = us => new Date(Math.floor(us / 1000)).toISOString().replace(/(\.\d{3})Z$/, `$1${String(us % 1000).padStart(3, "0")}Z`);
   function decode(frame, d) {
-    const value = decodeInternalInteger(frame.dataHex, d).value;
+    const { raw, value } = decodeInternalInteger(frame.dataHex, d);
+    // Only explicit source status codes suppress a sample. Display ranges are
+    // never used as masks, and unavailable values do not become speed points.
+    if (d.invalidRawValues?.includes(raw)) throw new Error("internal-signal-value-unavailable");
     return { parameterId: d.id, name: d.name, value, unit: d.unit, capturedUtc: timestamp(frame.timestampUs) };
   }
   function prune(state, time) {

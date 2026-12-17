@@ -114,24 +114,32 @@ class NativeCloseReportTests(unittest.TestCase):
                         self.count += 1
                         if directory_error: raise OSError('SYNTHETIC directory release failed')
                 class Function:
+                    def __init__(self, name):
+                        self.name = name
                     def __call__(self, *args):
-                        calls.append('PDUConstruct')
-                        return 0x60 if stage == 'construct' else 0
+                        calls.append(self.name)
+                        return 0x60 if stage == 'construct' and self.name == 'PDUConstruct' else 0
                 class Dll:
                     def __getattr__(self, name):
                         if stage == 'binding' and name == 'PDUModuleConnect':
                             raise AttributeError('SYNTHETIC missing export')
-                        return Function()
+                        return Function(name)
                 directory = Directory()
-                with patch.object(module.sys, 'platform', 'win32'), patch.object(module, 'verify_vendor_files'), \
-                        patch.object(pt3g, 'verify_windows_config', return_value={}), \
-                        patch.object(module.os, 'add_dll_directory', return_value=directory, create=True), \
-                        patch.object(module.c, 'WinDLL', side_effect=OSError('SYNTHETIC DLL load failed') if stage == 'load' else None,
-                                     return_value=Dll(), create=True):
-                    with self.assertRaises(Exception) as caught:
-                        cls('SYNTHETIC-driver-root')
+                native = cls.__new__(cls)
+                try:
+                    with patch.object(module.sys, 'platform', 'win32'), patch.object(module, 'verify_vendor_files'), \
+                            patch.object(pt3g, 'verify_windows_config', return_value={}), \
+                            patch.object(module.os, 'add_dll_directory', return_value=directory, create=True), \
+                            patch.object(module.c, 'WinDLL', side_effect=OSError('SYNTHETIC DLL load failed') if stage == 'load' else None,
+                                         return_value=Dll(), create=True):
+                        with self.assertRaises(Exception) as caught:
+                            cls.__init__(native, 'SYNTHETIC-driver-root')
+                finally:
+                    # A deliberately failed directory close retains production
+                    # ownership. Release only this test's synthetic reservation.
+                    vnci._release_native_context(native)
                 self.assertEqual(directory.count, 1)
-                self.assertEqual(calls, ['PDUConstruct'] if stage == 'construct' else [])
+                self.assertEqual(calls, ['PDUConstruct', 'PDUDestruct'] if stage == 'construct' else [])
                 if directory_error:
                     self.assertIn('initialization-cleanup-failed', str(caught.exception))
                     self.assertIn('dll-directory-close:SYNTHETIC directory release failed', str(caught.exception))

@@ -14,7 +14,7 @@ const model=JSON.parse(await fs.readFile(modelPath,'utf8'));assert.equal(model.s
 const observed=new Map();for(const p of model.pdus){const row=observed.get(p.requestHex)||[];row.push(p.pduHex);observed.set(p.requestHex,row);}
 const identity=validateCompleteCodingRead(model.result,observed);
 let reads=0,calls=0,failRead=false,failDraft=false;
-const env={...process.env,PORSCHE981_DEFINITION_ROOT:path.join(root,'.local/obd-lane-coding-20261019/library')};
+const env={...process.env,PORSCHE981_DEFINITION_ROOT:path.resolve(process.env.PORSCHE981_DRAFT_DEFINITION_ROOT||path.join(root,'.local/obd-coding-prewrite-reconcile-20261030/source-library'))};
 const workspace=createCodingWorkspace({directory:path.join(temp,'store'),desktopDirectory:()=>desktop,
  readClient:async()=>{reads++;return failRead?{ok:false}:{ok:true,result:structuredClone(model.result),identity,releaseVerified:true};},
  draftClient:async(input,signal)=>{calls++;const result=await runCodingDraft(input,{repoRoot:root,env,signal});return failDraft?{...result,sourceHash:'0'.repeat(64)}:result;}});
@@ -48,19 +48,13 @@ assert.equal((await workspace.handle({...request,edits:[{fieldId:reference.field
 assert.equal((await workspace.handle({...request,edits:[{fieldId:numericReference.fieldId,physicalValue:'NaN'}]},1)).error,'coding-draft-failed');
 assert.deepEqual(await fs.readFile(path.join(desktop,files[0])),original);assert.equal(reads,1);
 checks.push('source numeric and named targets combine in the actual worker; invalid values and wrong input kinds cannot bypass source qualification');
-const textField=read.snapshot.fields.find(f=>f.text);assert(textField);
-const textReference={fieldId:textField.id,textValue:'A'.repeat(textField.text.length)};
-let all=editCodingTextValue(acceptCodingRead(createCodingDraft(),read.snapshot,'headlamp-left'),textReference.fieldId,textReference.textValue);
-all=editCodingChoice(all,reference.fieldId,reference.optionId);all=editCodingPhysicalValue(all,numericReference.fieldId,numericReference.physicalValue);
-const allResult=await workspace.handle({...request,edits:[reference,numericReference,textReference]},1);
-assert.equal(allResult.ok,true,JSON.stringify(allResult));all=acceptCodingReview(all,allResult.review);
-assert.equal(all.review.changes.length,3);assert.equal(all.review.canExecute,false);
-for(const textValue of ['A','汉'.repeat(textField.text.length),textReference.textValue+'A'])
- assert.equal((await workspace.handle({...request,edits:[{...textReference,textValue}]},1)).error,'coding-draft-failed');
-for(const wrong of [{fieldId:reference.fieldId,textValue:'A'},{...textReference,physicalValue:'1'}])
- assert.equal((await workspace.handle({...request,edits:[wrong]},1)).error,'coding-workspace-invalid');
+const textField=read.snapshot.fields.find(f=>f.id==='7992950');assert(textField);
+assert.equal(textField.editable,false);assert.equal(textField.text,undefined);
+for(const textValue of ['AAAA','','汉字'])
+ assert.equal((await workspace.handle({...request,edits:[{fieldId:textField.id,textValue}]},1)).error,'coding-workspace-invalid');
+assert.equal((await workspace.handle({...request,edits:[{fieldId:reference.fieldId,textValue:'A'}]},1)).error,'coding-workspace-invalid');
 assert.deepEqual(await fs.readFile(path.join(desktop,files[0])),original);assert.equal(reads,1);
-checks.push('source fixed text joins numeric and choice edits with strict encoding/length checks, owned originals and no extra read or saved file');
+checks.push('text length and encoding alone keep source text readonly; forged text edits fail before the worker and original bytes remain unchanged');
 
 assert.equal((await workspace.handle({...request,blocks:[]},1)).error,'coding-workspace-invalid');
 assert.equal((await workspace.handle({...request,edits:[{...reference,optionId:'external'}]},1)).error,'coding-workspace-invalid');

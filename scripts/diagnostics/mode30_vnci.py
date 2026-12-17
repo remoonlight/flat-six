@@ -26,6 +26,7 @@ class Mode30RawIo:
         self.active = {}
         self._outcomes = {}
         self._last_tag = 0
+        self._start_uncertain = False
         self._frames = deque()
         self._pair = self._negotiated_pair = None
         self._setup_transmitted = False
@@ -46,13 +47,17 @@ class Mode30RawIo:
 
     def _start(self, frame, role, deadline):
         self._guard(deadline)
-        result = self.native.start_mode30_primitive(frame)
-        if not isinstance(result, tuple) or len(result) != 2:
-            raise ElmError('d-pdu:primitive-handle-missing')
-        cop, tag = result
-        if (type(cop) is not int or not 0 <= cop < ID_UNDEF or cop in self.active
-                or type(tag) is not int or not self._last_tag < tag <= 0xFFFFFFFF):
-            raise ElmError('d-pdu:primitive-handle-missing')
+        try:
+            result = self.native.start_mode30_primitive(frame)
+            if not isinstance(result, tuple) or len(result) != 2:
+                raise ElmError('d-pdu:primitive-handle-missing')
+            cop, tag = result
+            if (type(cop) is not int or not 0 <= cop < ID_UNDEF or cop in self.active
+                    or type(tag) is not int or not self._last_tag < tag <= 0xFFFFFFFF):
+                raise ElmError('d-pdu:primitive-handle-missing')
+        except Exception:
+            self._start_uncertain = True
+            raise
         self._last_tag = tag
         self.active[cop] = dict(tag=tag, role=role)
         return cop, tag
@@ -213,10 +218,14 @@ class Mode30RawIo:
         """Release owned COPs; native module and TP channel close are separate."""
         with self._lock:
             if self._closed:
+                if self._start_uncertain:
+                    raise ElmError('d-pdu:primitive-start-outcome-unknown')
                 return dict(primitivesClosed=not self.active)
             try:
                 self._stop_cops(deadline)
                 self._frames.clear()
+                if self._start_uncertain:
+                    raise ElmError('d-pdu:primitive-start-outcome-unknown')
                 return dict(primitivesClosed=True)
             finally:
                 self._closed = True

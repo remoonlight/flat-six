@@ -13,7 +13,7 @@ import struct
 
 from .x431_access_math import (transform_bde_cod_w06, transform_gateway,
     transform_psm, transform_pdk, transform_kombi_9x1, transform_bcm_v_h,
-    transform_swsg, transform_rdk)
+    transform_swsg, transform_rdk, transform_swsg_single, transform_pdc, transform_bke_9x1)
 
 RAW_SHA256 = '1f647bebfe521c6662128682897442cf91450210082f66c2b7c44423159d9160'
 LOGICAL_SHA256 = '9ec90fe46a3e1fede439bc0e3b92883c253754dd2c429120ec9fd6933814a49f'
@@ -33,6 +33,9 @@ _KEY_ALGORITHMS = {
     'SeedKey_BCM_H': (4, transform_bcm_v_h),
     'SWSG_seedkey': (4, transform_swsg),
     'ASAM_seedkey_RDK': (4, transform_rdk),
+    'SWSG_Single_Seedkey': (4, transform_swsg_single),
+    'ASAM_seedkey_PDC': (4, transform_pdc),
+    'ASAM_seedkey_BKE_9x1': (4, transform_bke_9x1),
 }
 
 

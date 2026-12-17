@@ -1,8 +1,9 @@
-"""Bounded MX+ raw Drive CAN reception; never issues an OBD/CAN request.
+"""Bounded CAN receive clients and the original MX+ capture CLI.
 
 OBDLink FRPM revision F: https://www.obdlink.com/frpm (sections 8.6–8.10).
 STP 31 selects raw ISO 11898 / 500 kbit/s; STM preserves raw frame payloads.
 STCMM 0 disables CAN ACKs. These are adapter runtime settings, not ECU writes.
+The separate ELM client follows ELM327DSL ATMA/CSM1 and fixed protocol 6.
 """
 from __future__ import annotations
 
@@ -164,12 +165,18 @@ class Recorder:
 
 
 class Monitor:
-    def __init__(self, port, recorder, *, clock=time.monotonic, timeout_s=4.0, cancel_event=None, deadline=None):
+    allowed_commands = ALLOWED
+    monitor_command = "STM"
+    close_command = "STPC"
+
+    def __init__(self, port, recorder, *, clock=time.monotonic, timeout_s=4.0, cancel_event=None, deadline=None,
+                 adapter_model="OBDLink MX+", device_id=None):
         self.port, self.recorder, self.clock = port, recorder, clock
         self.timeout_s = timeout_s
         self.monitoring = False
         self.prompt_ready = False
-        self.mx_verified = False
+        self.verified_model = None
+        self.adapter_model, self.device_id = adapter_model, device_id
         self.cancel_event = cancel_event
         self.deadline = deadline
         self.cleaning = False
@@ -211,7 +218,7 @@ class Monitor:
 
     def command(self, command, *, require_ok=False):
         self.guard()
-        if command not in ALLOWED or command == "STM":
+        if command not in self.allowed_commands or command == self.monitor_command:
             raise ValueError("command-not-allowed")
         self.prompt_ready = False
         self.write((command + "\r").encode("ascii"))
@@ -224,12 +231,30 @@ class Monitor:
         return b"\n".join(lines).decode("ascii", errors="strict")
 
     def start(self, filter_profile="all", *, listen=True):
+        self.verified_model = None
         identity = {command: self.command(command) for command in ("ATI", "STI", "STDI")}
-        if not re.fullmatch(r"STN225[56] v\d+\.\d+\.\d+", identity["STI"], re.I) or not re.fullmatch(
-            r"OBDLink MX\+ r\d+\.\d+(?:\.\d+)?", identity["STDI"], re.I
-        ):
-            raise RuntimeError("mxplus-hardware-identity-mismatch")
-        self.mx_verified = True
+        # OBDLink FRPM F sections 3.1/8.4 and STNBL D table 15: ID, product and host
+        # transport must agree. A generic ELM/STN banner grants no profile.
+        products = {"2255": ("OBDLink MX+", "bt:"), "2256": ("OBDLink MX+", "bt:"),
+                    "1150": ("OBDLink MX", "bt:"), "1151": ("OBDLink MX", "bt:"),
+                    "1155": ("OBDLink LX", "bt:"), "1130": ("OBDLink SX", "usb:"),
+                    "2230": ("OBDLink EX", "usb:"), "2231": ("OBDLink EX", "usb:"),
+                    "2232": ("OBDLink EX", "usb:")}
+        firmware = re.fullmatch(r"STN([0-9]{4}) v[0-9]+\.[0-9]+\.[0-9]+", identity["STI"], re.I)
+        product = products.get(firmware[1]) if firmware else None
+        allowed = (product and (self.adapter_model == "OBDLink MX+" and product[0] == "OBDLink MX+"
+                   or self.adapter_model == "OBDLink" and product[0] != "OBDLink MX+"))
+        revision = (re.fullmatch(re.escape(product[0]) + r" r([0-9]+)\.[0-9]+(?:\.[0-9]+)?",
+                                 identity["STDI"], re.I) if product else None)
+        # These two product IDs explicitly distinguish MX hardware generations.
+        # Neither bare STN1170 nor MX Wi-Fi is an interchangeable MX Bluetooth.
+        mx_revision = {"1150": "1", "1151": "2"}.get(firmware[1]) if firmware else None
+        if (not allowed or not revision or mx_revision is not None and revision[1] != mx_revision
+                or self.device_id is not None and not self.device_id.startswith(product[1])):
+            raise RuntimeError("mxplus-hardware-identity-mismatch" if self.adapter_model == "OBDLink MX+"
+                               else "obdlink-hardware-identity-mismatch")
+        self.verified_model = product[0]
+        identity["product"] = self.verified_model
         identity["original_protocol"] = self.command("STPR")
         identity["ATRV"] = self.command("ATRV")
         for command in SETUP:
@@ -248,13 +273,13 @@ class Monitor:
         return identity
 
     def begin_monitoring(self):
-        if not self.mx_verified or not self.prompt_ready or self.monitoring:
+        if not self.verified_model or not self.prompt_ready or self.monitoring:
             raise RuntimeError("monitor-start-state-invalid")
         self.prompt_ready = False
         self.guard()
         self.monitoring = True  # cleanup also handles a partially transmitted start
         self.recorder.monitor_started = self.clock()
-        self.write(b"STM\r")
+        self.write((self.monitor_command + "\r").encode("ascii"))
 
     def stop(self):
         self.cleaning = True
@@ -264,8 +289,134 @@ class Monitor:
             self.write(b"\r")
             self.prompt(record_frames=True)
             self.monitoring = False
-        if self.mx_verified and self.prompt_ready:
-            self.command("STPC", require_ok=True)
+        if self.verified_model and self.prompt_ready:
+            self.command(self.close_command, require_ok=True)
+
+
+def parse_elm_frame(line: bytes, *, allow_zero=False):
+    """ELM H1/S1/D0/CAF0: three-digit SFF or four spaced EFF ID bytes."""
+    tokens = line.split()
+    if tokens and re.fullmatch(rb"[0-9A-Fa-f]{3}", tokens[0]):
+        return parse_frame(line, allow_zero=allow_zero)
+    if len(tokens) < 4 or any(not re.fullmatch(rb"[0-9A-Fa-f]{2}", item) for item in tokens[:4]):
+        return None
+    return parse_frame(b" ".join([b"".join(tokens[:4]), *tokens[4:]]), allow_zero=allow_zero)
+
+
+ELM_MONITOR_SETUP = (
+    "ATPC", "ATE0", "ATL0", "ATH1", "ATS1", "ATD0", "ATM0", "ATTP6",
+    "ATCSM1", "ATCAF0", "ATCFC0", "ATFT", "ATCF 00000000", "ATCM 00000000",
+)
+ELM_MONITOR_QUERIES = ("ATI", "ATDPN", "ATRV")
+
+
+class ElmMonitor(Monitor):
+    """ELM327DSL pp17/22/23/29/49–51: fixed500k, no search, no ACKs.
+
+    Firmware banner and successful settings establish a software profile only;
+    cloned hardware, physical silence and receive capacity require device tests.
+    No ST/VT command or raw CAN transmit payload is allowed on this path.
+    """
+    allowed_commands = frozenset((*ELM_MONITOR_SETUP, *ELM_MONITOR_QUERIES, "ATMA"))
+    monitor_command = "ATMA"
+    close_command = "ATPC"
+
+    def start(self, filter_profile="all", *, listen=True):
+        self.verified_model = None
+        if filter_profile != "all" or self.adapter_model != "ELM327":
+            raise RuntimeError("elm-monitor-profile-not-qualified")
+        banner = self.command("ATI")
+        # These are published ELM firmware releases with silent CAN monitoring.
+        # v1.4a/v1.5 were never ELM releases; no guessed future/clone versions.
+        if not re.fullmatch(r"ELM327 v(?:1\.4b|2\.[0-3])", banner):
+            raise RuntimeError("elm-monitor-identity-mismatch")
+        self.verified_model = "ELM327"
+        identity = {"ATI": banner, "product": "ELM327", "ATRV": self.command("ATRV")}
+        for command in ELM_MONITOR_SETUP:
+            self.command(command, require_ok=True)
+        identity["protocol"] = self.command("ATDPN")
+        if identity["protocol"] != "6":
+            raise RuntimeError("elm-monitor-protocol-mismatch")
+        if listen:
+            self.begin_monitoring()
+        return identity
+
+
+VLINKER_MC_VERSIONS = frozenset((58, 60, 62, 64, 66, 68, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90, 92))
+VLINKER_FD_VERSIONS = frozenset((58, 60, 62, 64, 66, 68, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90, 92))
+VLINKER_BM_VERSIONS = frozenset((58, 60, 62, 64, 66, 68, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90, 92))
+VLINKER_MONITOR_SETUP = (
+    "VTPC", "ATE0", "ATL0", "ATH1", "ATS1", "ATD0", "ATM0",
+    "STP 31", "VTDEL_CAN_WM", "ATW0", "ATCSM1", "ATCAF0", "ATCFC0",
+    "VTSWGP GR0", "VTSWGP CRF0", "VTSWGP FC0", "VTFBA", "VTFPA", "VTFCPA", "VTFCTRA",
+    "VTFPA 000,000", "VTFPA 00000000,00000000",
+)
+VLINKER_FS_MONITOR_SETUP = ("VTPC", "VTPMQE FF", "VTWMGP FF", *VLINKER_MONITOR_SETUP[1:])
+# Exact manufacturer product/chip/transport bindings. USB and Bluetooth FS
+# firmware streams are different products; do not infer one from the FS name.
+# USB v2.2.66 introduced the periodic-message API used to clear stale senders.
+VLINKER_PROFILES = {
+    "3311": ("vLinker BM", "bt:", frozenset(f"2.2.{n}" for n in VLINKER_BM_VERSIONS)),
+    "3312": ("vLinker FD", "bt:", frozenset(f"2.2.{n}" for n in VLINKER_FD_VERSIONS)),
+    "3313": ("vLinker MC", "bt:", frozenset(f"2.2.{n}" for n in VLINKER_MC_VERSIONS)),
+    "3322": ("vLinker FS", "usb:", frozenset((
+        "2.2.66", "2.2.68", "2.2.70", "2.2.72", "2.2.74", "2.2.76", "2.2.78",
+        "2.2.80", "2.2.82", "2.2.84", "2.2.86", "2.2.88", "2.2.92", "2.3.02", "2.3.04"))),
+    "3422": ("vLinker FS", "bt:", frozenset((
+        "2.2.90", "2.2.92", "2.2.94", "2.3.02", "2.3.04", "2.3.06", "2.3.08",
+        "2.3.10", "2.3.12", "2.3.16", "2.3.18", "2.3.20", "2.3.22", "2.3.24"))),
+    "3425": ("vLinker MS", "bt:", frozenset((
+        "2.3.08", "2.3.10", "2.3.12", "2.3.16", "2.3.18", "2.3.20", "2.3.22", "2.3.24"))),
+}
+
+
+def parse_vlinker_frame(line: bytes, *, allow_zero=False):
+    """Accept explicit ST/ELM classical CAN headers; never infer an ID size."""
+    parsed = parse_frame(line, allow_zero=allow_zero)
+    return parsed if parsed is not None else parse_elm_frame(line, allow_zero=allow_zero)
+
+
+class VlinkerMonitor(Monitor):
+    """BM/FD/MC/FS/MS: manufacturer logs and MIC331X/MIC3X2X DS §5.5/App B.
+
+    STP selects the documented STN raw CAN preset; ATCSM1 is the MIC silent
+    flag (do not substitute STCMM0). Clear temporary wake messages as well as
+    filters/flow-control pairs. No stored configuration, ECU request or updater.
+    FS/MS clear both periodic-message pools while the protocol is closed. All
+    settings and fresh protocol/bitrate must succeed on every batch, including
+    published older releases; a published identity is not a settings bypass.
+    Product strings establish a software profile, not physical authenticity.
+    """
+    allowed_commands = frozenset((*VLINKER_FS_MONITOR_SETUP, "VTI", "VTVERS", "STPR", "VTPBRD", "ATRV", "VTMFCA"))
+    monitor_command = "VTMFCA"
+    close_command = "VTPC"
+
+    def start(self, filter_profile="all", *, listen=True):
+        self.verified_model = None
+        if (filter_profile != "all" or self.adapter_model != "vLinker"
+                or not isinstance(self.device_id, str) or not self.device_id.startswith(("bt:", "usb:"))):
+            raise RuntimeError("vlinker-monitor-profile-not-qualified")
+        identity = {command: self.command(command) for command in ("VTI", "VTVERS")}
+        firmware = re.fullmatch(r"MIC([0-9]{4}) V[0-9]+\.[0-9]+\.[0-9]+", identity["VTVERS"], re.I)
+        profile = VLINKER_PROFILES.get(firmware[1]) if firmware else None
+        product = re.fullmatch(r"(vLinker (?:BM|FD|MC|FS|MS)) v([0-9]+\.[0-9]+\.[0-9]+)", identity["VTI"], re.I)
+        if (not profile or not product or product[1].lower() != profile[0].lower()
+                or product[2] not in profile[2] or not self.device_id.startswith(profile[1])):
+            raise RuntimeError("vlinker-monitor-identity-mismatch")
+        setup = (VLINKER_MONITOR_SETUP if firmware[1] in ("3311", "3312", "3313")
+                 else VLINKER_FS_MONITOR_SETUP)
+        self.allowed_commands = frozenset((*setup, "VTI", "VTVERS", "STPR", "VTPBRD", "ATRV", "VTMFCA"))
+        self.verified_model = profile[0]
+        identity.update(product=self.verified_model, ATRV=self.command("ATRV"))
+        for command in setup:
+            self.command(command, require_ok=True)
+        identity["protocol"] = self.command("STPR")
+        identity["bitrate"] = self.command("VTPBRD")
+        if identity["protocol"] != "31" or identity["bitrate"] != "500000":
+            raise RuntimeError("vlinker-monitor-protocol-mismatch")
+        if listen:
+            self.begin_monitoring()
+        return identity
 
 
 def capture(device_id: str, directory: Path, *, duration_s=20.0, filter_profile="all", snapshot=None, port=None, clock=time.monotonic, cancel_event=None, progress_sink=None):
@@ -317,7 +468,8 @@ def capture(device_id: str, directory: Path, *, duration_s=20.0, filter_profile=
         else:
             state["com_port"] = "injected"
         state["opened_port"] = True
-        monitor = Monitor(port, recorder, clock=clock, cancel_event=cancel_event, deadline=clock() + duration_s + 30)
+        monitor = Monitor(port, recorder, clock=clock, cancel_event=cancel_event, deadline=clock() + duration_s + 30,
+                          device_id=device_id)
         state["identity"] = monitor.start(filter_profile)
         state["state"] = "receiving"
         save()

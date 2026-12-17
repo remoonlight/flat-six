@@ -119,6 +119,24 @@ class ManufacturerVnciTests(unittest.TestCase):
         self.assertTrue(unsupported['ok']); self.assertEqual(unsupported['samples'], [])
         self.assertEqual(len(unsupported['unavailableParameters']), 2)
 
+    def test_pending_measurements_keep_continuous_cycles_and_do_not_repeat_requests(self):
+        native = native_fixture()
+        original = native.make_events
+        def events(payload, cop):
+            replies = original(payload, cop)
+            return ([FakeNative.reply(b'\x7F\x22\x78', cop)[0]] + replies
+                    if payload == b'\x22\xF1\x00' else replies)
+        native.make_events = events
+        cycles = []
+        result, native = self.run_case(native, on_cycle=cycles.append, request_changes={'cycleCount': 2})
+        self.assertTrue(result['ok'], result.get('error'))
+        self.assertEqual(result['completedCycles'], 2)
+        self.assertEqual([[s['value'] for s in cycle['samples']] for cycle in cycles], [[42, 7], [42, 7]])
+        self.assertEqual(native.sent.count('22F100'), 2)
+        self.assertEqual(native.sent.count('1089'), 1)
+        self.assertTrue(result['transport']['closed'])
+        self.assertEqual(result['transport']['closeErrors'], [])
+
     def test_cancel_after_cycle_preserves_batch_and_native_terminal_close(self):
         stop = threading.Event(); cycles = []
         def completed(doc): cycles.append(doc); stop.set()

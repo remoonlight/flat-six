@@ -24,6 +24,7 @@ function copy(relative) {
   const source = path.join(root, relative), target = path.join(output, relative);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.cpSync(source, target, { recursive: true, filter: file => {
+    if (path.basename(file) === ".DS_Store") return false;
     if (fs.lstatSync(file).isSymbolicLink()) throw new Error("Acceptance kit excludes symlinks");
     return true;
   } });

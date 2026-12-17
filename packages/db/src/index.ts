@@ -1,13 +1,29 @@
+import { randomUUID } from "node:crypto";
+import type {
+  Vehicle, VehicleSettings, ServiceRecord, FaultEntry, FaultLog,
+  DtcEntry, ObdSession, ObdDtc, CodingSnapshot,
+  ServiceRecordInput, FaultLogInput, ObdSessionInput, ObdDtcInput, CodingSnapshotInput, PartNamePatch,
+} from "@porsche981/domain";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 import { ObdStore } from "./obd-store.js";
+import { CodingTesterIdentityStore } from "./coding-tester-identity.js";
+export type {
+  Vehicle, VehicleSettings, ServiceRecord, FaultEntry, FaultLog,
+  DtcEntry, ObdSession, ObdDtc, CodingSnapshot,
+  AftermarketQuote,
+} from "@porsche981/domain";
+export type { CodingTesterIdentity } from "./coding-tester-identity.js";
 import {
   applyMileageSet,
   catalogPriceNoteLooksSafe,
   compactOem,
   computeInterval,
+  parseIntervalKind,
+  type MaintenanceSnapshot,
   isOemPlaceholderName,
+  type AftermarketQuote,
   type BundledPart,
   type IntervalResult,
 } from "@porsche981/domain";
@@ -16,58 +32,20 @@ import {
   loadBundledCatalog,
 } from "./bundled-catalog.js";
 
-export type Vehicle = {
-  id: number;
-  year: number;
-  model: string;
-  trim: string;
-  chassis: string;
-  vin: string | null;
-  current_km: number;
-  avg_km_per_day: number | null;
-  paint_name: string | null;
-  paint_code: string | null;
-  interior: string | null;
-  top: string | null;
-  updated_at: string;
-};
+export type Part = { id: number } & Omit<BundledPart, "seedNameZh">;
 
-export type VehicleSettings = {
-  paint_name: string | null;
-  paint_code: string | null;
-  interior: string | null;
-  top: string | null;
-};
+type IntervalPart = Pick<Part, "id" | "name_zh" | "notes" | "interval_km" | "interval_months">;
 
-export type AftermarketQuote = {
-  brand: string;
-  price: number;
-};
-
-export type Part = {
-  id: number;
-  sku: string;
-  name_zh: string;
-  /** Design911 / 英文原文；可空 */
-  name_en: string | null;
-  oem_number: string | null;
-  system: string;
-  /** `981` | `982` for bulk catalog; null = maintenance subset. */
-  generation: string | null;
-  interval_km: number | null;
-  interval_months: number | null;
-  oem_price: number | null;
-  aftermarket_price: number | null;
-  aftermarket_quotes: AftermarketQuote[] | null;
-  price_note: string | null;
-  price_as_of: string | null;
-  locator_hotspot: string | null;
-  notes: string | null;
-  /** PETKA 图注（多为左/右侧） */
-  petka_note: string | null;
-  /** PETKA PR 代号+解释，如 `447 紧急备用轮胎` */
-  pr_label: string | null;
-};
+function intervalFor(v: Vehicle, part: IntervalPart, last?: ServiceRecord): IntervalResult {
+  return computeInterval({
+    nowKm: v.current_km,
+    replacedAtKm: last?.odometer_km ?? null,
+    replacedAtDate: last?.replaced_at ?? null,
+    intervalKm: part.interval_km,
+    intervalMonths: part.interval_months,
+    avgKmPerDay: v.avg_km_per_day,
+  });
+}
 
 function normalizeAftermarketQuotes(parsed: unknown): AftermarketQuote[] | null {
   if (!Array.isArray(parsed) || parsed.length === 0) return null;
@@ -191,77 +169,6 @@ function mapPartRow(row: Record<string, unknown>): Part {
   };
 }
 
-export type ServiceRecord = {
-  id: number;
-  part_id: number | null;
-  title: string;
-  replaced_at: string;
-  odometer_km: number;
-  brand: string | null;
-  cost: number | null;
-  notes: string | null;
-};
-
-export type CodingSnapshot = {
-  id: number;
-  system: string;
-  function_name: string;
-  sub_function: string | null;
-  before_value: string;
-  after_value: string;
-  note: string | null;
-  odometer_km: number;
-  recorded_at: string;
-};
-
-export type FaultEntry = {
-  id: number;
-  symptom: string;
-  likely_causes: string;
-  checks: string;
-  related_part_sku: string | null;
-};
-
-/** Long-term fault tracking (R5) — separate from read-only fault_kb. */
-export type FaultLog = {
-  id: number;
-  logged_at: string;
-  odometer_km: number;
-  symptom: string;
-  area_hypothesis: string | null;
-  action: string | null;
-  result: string | null;
-  closed: number;
-  related_part_sku: string | null;
-  coding_snapshot_id: number | null;
-};
-
-/** OBD-II DTC knowledge base (Phase 1 — read-only lookup). */
-export type DtcEntry = {
-  code: string;
-  title_zh: string;
-  likely_causes: string;
-  checks: string;
-  related_part_sku: string | null;
-};
-
-/** Manual OBD session (Phase 1 — no adapter). */
-export type ObdSession = {
-  id: number;
-  started_at: string;
-  odometer_km: number | null;
-  adapter: string | null;
-  note: string | null;
-};
-
-export type ObdDtc = {
-  id: number;
-  session_id: number;
-  code: string;
-  status: string;
-  raw_json: string | null;
-};
-
 /** Mileage change audit — setMileage records every write (up or down). */
 export type MileageAudit = {
   id: number;
@@ -312,6 +219,9 @@ CREATE TABLE IF NOT EXISTS parts (
   locator_hotspot TEXT,
   notes TEXT
 );
+
+CREATE INDEX IF NOT EXISTS parts_maintenance ON parts(system, name_zh)
+  WHERE interval_km IS NOT NULL OR interval_months IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS service_records (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -387,31 +297,20 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 `;
 
+type OptionalPartFields = "generation" | "aftermarket_quotes" | "name_en" | "petka_note" | "pr_label";
+type PartDraft = Omit<Part, "id" | OptionalPartFields> & Partial<Pick<Part, OptionalPartFields>>;
+
 export type SeedPayload = {
-  parts: Array<
-    Omit<
-      Part,
-      | "id"
-      | "generation"
-      | "aftermarket_quotes"
-      | "name_en"
-      | "petka_note"
-      | "pr_label"
-    > & {
-      generation?: string | null;
-      aftermarket_quotes?: AftermarketQuote[] | null;
-      name_en?: string | null;
-      petka_note?: string | null;
-      pr_label?: string | null;
-    }
-  >;
+  parts: PartDraft[];
   faults: Array<Omit<FaultEntry, "id">>;
   dtcs?: DtcEntry[];
 };
 
 export class GarageDb {
+  private readonly catalogSession = randomUUID();
   readonly db: DatabaseSync;
   readonly obd: ObdStore;
+  readonly codingTesterIdentity: CodingTesterIdentityStore;
 
   constructor(dbPath: string) {
     const dir = path.dirname(dbPath);
@@ -423,6 +322,7 @@ export class GarageDb {
     this.migrateAftermarketQuotes();
     this.ensureVehicle();
     this.obd = new ObdStore(this.db);
+    this.codingTesterIdentity = new CodingTesterIdentityStore(this.db);
   }
 
   private ensurePartsColumns() {
@@ -548,6 +448,14 @@ export class GarageDb {
     return this.getVehicle();
   }
 
+  catalogSnapshot(knownVersion?: string) {
+    const { local, external } = this.db.prepare(
+      "SELECT total_changes() AS local, data_version AS external FROM pragma_data_version",
+    ).get()!;
+    const version = `${this.catalogSession}:${local}:${external}`;
+    return version === knownVersion ? null : { version, parts: this.listParts() };
+  }
+
   listParts(): Part[] {
     return (
       this.db.prepare("SELECT * FROM parts ORDER BY system, name_zh").all() as Array<
@@ -571,16 +479,7 @@ export class GarageDb {
   }
 
   /** 更新名称/OEM 列；undefined 表示不改该列。 */
-  updatePartNames(
-    sku: string,
-    patch: {
-      name_en?: string | null;
-      name_zh?: string | null;
-      oem_number?: string | null;
-      petka_note?: string | null;
-      pr_label?: string | null;
-    },
-  ): Part | undefined {
+  updatePartNames(sku: string, patch: PartNamePatch): Part | undefined {
     const existing = this.getPartBySku(sku);
     if (!existing) return undefined;
     const name_en =
@@ -611,141 +510,57 @@ export class GarageDb {
     return this.getPartBySku(sku);
   }
 
-  /** Insert or update by sku. Returns whether the row was newly inserted.
-   * Omit `aftermarket_quotes` (undefined) to leave existing quotes untouched (old CSV path).
-   * Omit `generation` (undefined) to leave existing generation untouched. */
-  upsertPart(
-    draft: Omit<
-      Part,
-      | "id"
-      | "aftermarket_quotes"
-      | "generation"
-      | "name_en"
-      | "petka_note"
-      | "pr_label"
-    > & {
-      aftermarket_quotes?: AftermarketQuote[] | null;
-      generation?: string | null;
-      name_en?: string | null;
-      petka_note?: string | null;
-      pr_label?: string | null;
-    },
-  ): { sku: string; inserted: boolean } {
-    const existing = this.getPartBySku(draft.sku);
-    const hasQuotes = draft.aftermarket_quotes !== undefined;
-    const hasGeneration = draft.generation !== undefined;
-    const generation = hasGeneration
-      ? draft.generation?.trim() || null
-      : (existing?.generation ?? null);
-    if (hasQuotes) {
-      const normalized = normalizeAftermarketQuotes(draft.aftermarket_quotes);
-      const amPrice =
-        deriveAftermarketPrice(normalized) ?? draft.aftermarket_price;
-      this.db
-        .prepare(
-          `INSERT INTO parts (
-          sku, name_zh, oem_number, system, generation, interval_km, interval_months,
-          oem_price, aftermarket_price, aftermarket_quotes, price_note, price_as_of, locator_hotspot, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(sku) DO UPDATE SET
-          name_zh = excluded.name_zh,
-          oem_number = excluded.oem_number,
-          system = excluded.system,
-          generation = excluded.generation,
-          interval_km = excluded.interval_km,
-          interval_months = excluded.interval_months,
-          oem_price = excluded.oem_price,
-          aftermarket_price = excluded.aftermarket_price,
-          aftermarket_quotes = excluded.aftermarket_quotes,
-          price_note = excluded.price_note,
-          price_as_of = excluded.price_as_of,
-          locator_hotspot = excluded.locator_hotspot,
-          notes = excluded.notes`,
-        )
-        .run(
-          draft.sku,
-          draft.name_zh,
-          draft.oem_number,
-          draft.system,
-          generation,
-          draft.interval_km,
-          draft.interval_months,
-          draft.oem_price,
-          amPrice,
-          serializeAftermarketQuotes(normalized),
-          draft.price_note,
-          draft.price_as_of,
-          draft.locator_hotspot,
-          draft.notes,
-        );
-    } else {
-      this.db
-        .prepare(
-          `INSERT INTO parts (
-          sku, name_zh, oem_number, system, generation, interval_km, interval_months,
-          oem_price, aftermarket_price, price_note, price_as_of, locator_hotspot, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(sku) DO UPDATE SET
-          name_zh = excluded.name_zh,
-          oem_number = excluded.oem_number,
-          system = excluded.system,
-          generation = excluded.generation,
-          interval_km = excluded.interval_km,
-          interval_months = excluded.interval_months,
-          oem_price = excluded.oem_price,
-          aftermarket_price = excluded.aftermarket_price,
-          price_note = excluded.price_note,
-          price_as_of = excluded.price_as_of,
-          locator_hotspot = excluded.locator_hotspot,
-          notes = excluded.notes`,
-        )
-        .run(
-          draft.sku,
-          draft.name_zh,
-          draft.oem_number,
-          draft.system,
-          generation,
-          draft.interval_km,
-          draft.interval_months,
-          draft.oem_price,
-          draft.aftermarket_price,
-          draft.price_note,
-          draft.price_as_of,
-          draft.locator_hotspot,
-          draft.notes,
-        );
-    }
-    return { sku: draft.sku, inserted: !existing };
+  private partWriter() {
+    const lookup = this.db.prepare("SELECT generation FROM parts WHERE sku = ?");
+    const write = this.db.prepare(
+      `INSERT INTO parts (
+        sku, name_zh, oem_number, system, generation, interval_km, interval_months,
+        oem_price, aftermarket_price, aftermarket_quotes, price_note, price_as_of, locator_hotspot, notes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(sku) DO UPDATE SET
+        name_zh = excluded.name_zh,
+        oem_number = excluded.oem_number,
+        system = excluded.system,
+        generation = excluded.generation,
+        interval_km = excluded.interval_km,
+        interval_months = excluded.interval_months,
+        oem_price = excluded.oem_price,
+        aftermarket_price = excluded.aftermarket_price,
+        aftermarket_quotes = CASE WHEN ? THEN excluded.aftermarket_quotes ELSE parts.aftermarket_quotes END,
+        price_note = excluded.price_note,
+        price_as_of = excluded.price_as_of,
+        locator_hotspot = excluded.locator_hotspot,
+        notes = excluded.notes`,
+    );
+    return (draft: PartDraft) => {
+      const existing = lookup.get(draft.sku);
+      const generation = draft.generation === undefined
+        ? existing?.generation || null
+        : draft.generation?.trim() || null;
+      const quotes = normalizeAftermarketQuotes(draft.aftermarket_quotes);
+      write.run(
+        draft.sku, draft.name_zh, draft.oem_number, draft.system, generation,
+        draft.interval_km, draft.interval_months, draft.oem_price,
+        deriveAftermarketPrice(quotes) ?? draft.aftermarket_price,
+        serializeAftermarketQuotes(quotes), draft.price_note, draft.price_as_of,
+        draft.locator_hotspot, draft.notes, Number(draft.aftermarket_quotes !== undefined),
+      );
+      return { sku: draft.sku, inserted: !existing };
+    };
   }
 
-  upsertParts(
-    drafts: Array<
-      Omit<
-        Part,
-        | "id"
-        | "aftermarket_quotes"
-        | "generation"
-        | "name_en"
-        | "petka_note"
-        | "pr_label"
-      > & {
-        aftermarket_quotes?: AftermarketQuote[] | null;
-        generation?: string | null;
-        name_en?: string | null;
-        petka_note?: string | null;
-        pr_label?: string | null;
-      }
-    >,
-  ): {
-    inserted: number;
-    updated: number;
-  } {
+  upsertPart(draft: PartDraft) {
+    return this.partWriter()(draft);
+  }
+
+  upsertParts(drafts: PartDraft[]) {
+    const write = this.partWriter();
     let inserted = 0;
     let updated = 0;
     this.db.exec("BEGIN");
     try {
       for (const d of drafts) {
-        const r = this.upsertPart(d);
+        const r = write(d);
         if (r.inserted) inserted++;
         else updated++;
       }
@@ -790,15 +605,7 @@ export class GarageDb {
     return this.getPart(id)!;
   }
 
-  addServiceRecord(input: {
-    part_id?: number | null;
-    title: string;
-    replaced_at: string;
-    odometer_km: number;
-    brand?: string | null;
-    cost?: number | null;
-    notes?: string | null;
-  }): ServiceRecord {
+  addServiceRecord(input: ServiceRecordInput): ServiceRecord {
     const info = this.db
       .prepare(
         `INSERT INTO service_records (part_id, title, replaced_at, odometer_km, brand, cost, notes)
@@ -846,18 +653,31 @@ export class GarageDb {
 
   partIntervalStatus(partId: number): IntervalResult | null {
     const part = this.getPart(partId);
-    if (!part) return null;
-    const last = this.latestServiceForPart(partId);
-    const v = this.getVehicle();
-    // No service_record → no_baseline (never invent delivery / purchase date).
-    return computeInterval({
-      nowKm: v.current_km,
-      replacedAtKm: last?.odometer_km ?? null,
-      replacedAtDate: last?.replaced_at ?? null,
-      intervalKm: part.interval_km,
-      intervalMonths: part.interval_months,
-      avgKmPerDay: v.avg_km_per_day,
-    });
+    return part ? intervalFor(this.getVehicle(), part, this.latestServiceForPart(partId)) : null;
+  }
+
+  getMaintenance(): MaintenanceSnapshot {
+    const vehicle = this.getVehicle();
+    const records = this.db.prepare(`
+      SELECT r.*, p.name_zh AS part_name FROM service_records r
+      LEFT JOIN parts p ON p.id = r.part_id
+      ORDER BY r.replaced_at DESC, r.id DESC
+    `).all() as MaintenanceSnapshot["records"];
+    const latest = new Map<number, ServiceRecord>();
+    for (const r of records) {
+      if (r.part_id != null && !latest.has(r.part_id)) latest.set(r.part_id, r);
+    }
+    const rows = this.db.prepare(`
+      SELECT id, name_zh, notes, interval_km, interval_months FROM parts
+      WHERE (interval_km IS NOT NULL OR interval_months IS NOT NULL)
+        AND sku NOT IN ('tire-fl', 'fuel-filter', 'cabin-filter')
+      ORDER BY system, name_zh
+    `).all() as IntervalPart[];
+    const parts = rows.map(p => ({
+      id: p.id, name_zh: p.name_zh, soft: parseIntervalKind(p.notes) === "soft",
+      interval: intervalFor(vehicle, p, latest.get(p.id)),
+    }));
+    return { vehicle, parts, records };
   }
 
   seedIfEmpty(payload: SeedPayload) {
@@ -997,12 +817,7 @@ export class GarageDb {
       .all() as DtcEntry[];
   }
 
-  createObdSession(input: {
-    started_at?: string;
-    odometer_km?: number | null;
-    adapter?: string | null;
-    note?: string | null;
-  }): ObdSession {
+  createObdSession(input: ObdSessionInput): ObdSession {
     const info = this.db
       .prepare(
         `INSERT INTO obd_sessions (started_at, odometer_km, adapter, note)
@@ -1019,12 +834,7 @@ export class GarageDb {
       .get(Number(info.lastInsertRowid)) as ObdSession;
   }
 
-  addObdDtc(input: {
-    session_id: number;
-    code: string;
-    status?: string;
-    raw_json?: string | null;
-  }): ObdDtc {
+  addObdDtc(input: ObdDtcInput): ObdDtc {
     const sessionId = Number(input.session_id);
     const session = this.db
       .prepare("SELECT id FROM obd_sessions WHERE id = ?")
@@ -1067,17 +877,7 @@ export class GarageDb {
     return this.db.prepare("SELECT * FROM fault_kb ORDER BY id").all() as FaultEntry[];
   }
 
-  addFaultLog(input: {
-    logged_at: string;
-    odometer_km: number;
-    symptom: string;
-    area_hypothesis?: string | null;
-    action?: string | null;
-    result?: string | null;
-    closed?: boolean | number;
-    related_part_sku?: string | null;
-    coding_snapshot_id?: number | null;
-  }): FaultLog {
+  addFaultLog(input: FaultLogInput): FaultLog {
     const closed = input.closed ? 1 : 0;
     let codingId: number | null = null;
     if (input.coding_snapshot_id != null) {
@@ -1134,16 +934,7 @@ export class GarageDb {
       .get(id) as FaultLog;
   }
 
-  addCodingSnapshot(input: {
-    system: string;
-    function_name: string;
-    sub_function?: string | null;
-    before_value: string;
-    after_value: string;
-    note?: string | null;
-    odometer_km: number;
-    recorded_at: string;
-  }): CodingSnapshot {
+  addCodingSnapshot(input: CodingSnapshotInput): CodingSnapshot {
     const info = this.db
       .prepare(
         `INSERT INTO coding_snapshots
@@ -1222,8 +1013,10 @@ export class GarageDb {
           petka_note = ?, pr_label = ?
          WHERE sku = ?`,
       );
+      const lookup = this.db.prepare("SELECT * FROM parts WHERE sku = ?");
       for (const b of rows) {
-        const existing = this.getPartBySku(b.sku);
+        const row = lookup.get(b.sku);
+        const existing = row && mapPartRow(row);
         if (!existing) {
           insert.run(
             b.sku,
@@ -1358,23 +1151,13 @@ export class GarageDb {
     epcUnique?: number;
     rowCount: number;
   } {
-    if (this.getMeta(BUNDLED_CATALOG_HASH_KEY) === loaded.sourceHash) {
-      return {
-        skipped: true,
-        inserted: 0,
-        updated: 0,
-        unchanged: 0,
-        hash: loaded.sourceHash,
-        zoneDrafts: loaded.zoneDrafts,
-        bulkDrafts: loaded.bulkDrafts,
-        epcUnique: loaded.epcUnique,
-        rowCount: loaded.rows.length,
-      };
-    }
-    const merged = this.mergeBundledCatalog(loaded.rows, loaded.sourceHash);
+    const skipped = this.getMeta(BUNDLED_CATALOG_HASH_KEY) === loaded.sourceHash;
+    const stats = skipped
+      ? { inserted: 0, updated: 0, unchanged: 0, hash: loaded.sourceHash }
+      : this.mergeBundledCatalog(loaded.rows, loaded.sourceHash);
     return {
-      skipped: false,
-      ...merged,
+      skipped,
+      ...stats,
       zoneDrafts: loaded.zoneDrafts,
       bulkDrafts: loaded.bulkDrafts,
       epcUnique: loaded.epcUnique,

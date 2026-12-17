@@ -1,4 +1,5 @@
 const messages: Record<string, string> = {
+  "manual-retry-required": "本次读取已中断，已有结果保留。请在本页选择重试继续或终止。",
   "coding-batch-target-conflict": "本次修改的设码项相互覆盖，请撤销全部修改后重新选择。",
   "coding-batch-effects-invalid": "设码字段的连续变化不一致，本次核对已停止。请重新读取并核对定义后再修改。",
   "coding-batch-preview-invalid": "设码修改与完整码值不一致，本次核对已停止。请重新读取并核对定义后再修改。",
@@ -179,11 +180,14 @@ export function standardSessionFailure(error: unknown) {
 export function internalReceiveFailure(error: unknown) {
   const code = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const internalMessages: Record<string, string> = {
+    "internal-profile-not-qualified": "当前诊断头与接线的接收适配尚未完成。请返回连接设置，核对诊断头与内网用途后重试。",
     internal_receive_busy: "本批接收尚未停止完成。请等待停止确认后再开始。",
     busy: "当前车辆操作尚未结束。请等待操作结束后重试。",
     not_connected: "诊断头未连接。请返回连接设置，连接后再开始接收。",
     internal_profile_not_qualified: "当前诊断头与接线的接收适配尚未完成。请返回连接设置，选择已支持的诊断头与用途。",
     internal_receive_not_active: "当前没有正在接收的批次。请查看本页状态，需要采集时点击开始。",
+    internal_vehicle_identity_required: "请先在诊断用途中完成车辆识别，再切换到内网接收。",
+    internal_vehicle_source_unqualified: "当前车辆的内网参数适配尚未完成，暂不能开始接收。",
     port_release_pending: "诊断头尚未释放完成。请等待关闭完成后再连接。",
     monitor_close_timeout: "诊断头停止确认超时。请等待状态更新；仍未停止时检查诊断头连接。",
   };

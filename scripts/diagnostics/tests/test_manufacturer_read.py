@@ -141,6 +141,36 @@ class ReadTests(unittest.TestCase):
             self.assertIs(out['transport']['openAttempted'], False)
             self.assertEqual(out['requestCount'], 0)
 
+    def test_complete_coding_preflight_rejects_partial_plan_without_opening(self):
+        for device in ('bt:001122334455', 'vnci:123'):
+            for complete in (False, True):
+                for required in (None, False, True):
+                    with self.subTest(device=device, complete=complete, required=required), tempfile.TemporaryDirectory() as temp:
+                        root = Path(temp); bundle(root)
+                        req = dict(request(), action='manufacturer-read-coding', parameterIds=[], deviceId=device, sourceBound=True)
+                        if required is not None: req['completeOriginalRequired'] = required
+                        plan = {'modelOnly': True}
+                        if complete: plan['completeScopeSource'] = {'modelOnly': True}
+                        # This unit isolates flag handling after the existing
+                        # profile/contract validators; no private source bundle.
+                        with patch.object(read, 'verified_profile', return_value=profile()), \
+                                patch.object(read, 'prepared_read_contract', return_value={'modelOnly': True}), \
+                                patch.object(read, '_coding_profiles', return_value={read.DME_PROFILE: read.READ_PROFILES[read.DME_PROFILE]}), \
+                                patch('scripts.diagnostics.manufacturer_coding.source_coding_plan', return_value=plan), \
+                                patch.object(read, '_client_cycles', side_effect=AssertionError('unexpected read')) as cycles, \
+                                patch('scripts.diagnostics.connection.open_selected_port', side_effect=AssertionError('unexpected port')) as opened, \
+                                patch('scripts.diagnostics.vnci.DpuClient', side_effect=AssertionError('unexpected native')) as native:
+                            out = read.read_manufacturer(req, root=root, check_only=True)
+                        self.assertIs(out['ok'], complete or required is not True, out)
+                        self.assertIs(out['transport']['openAttempted'], False)
+                        self.assertEqual(out['requestCount'], 0)
+                        cycles.assert_not_called(); opened.assert_not_called(); native.assert_not_called()
+                        if not out['ok']:
+                            self.assertEqual(out['error'], 'coding-complete-scope-unqualified')
+                            self.assertNotIn('codingReadPlan', out)
+                        else:
+                            self.assertEqual(out['codingReadPlan'], plan)
+
     def test_successful_mocked_port_reports_attempt_and_actual_close(self):
         out, ports = self.run_session()
         self.assertTrue(out['ok'], out)
@@ -192,6 +222,51 @@ class ReadTests(unittest.TestCase):
     def test_pt3g_remains_explicitly_unqualified(self):
         out = read.read_manufacturer({**request(), 'deviceId': 'pt3g:123'})
         self.assertEqual(out['error'], 'pt3g-vehicle-transport-not-qualified')
+
+    def test_index_and_profile_parse_only_the_bytes_whose_hash_was_checked(self):
+        original_open = Path.open
+        for location in ('index', 'profile'):
+            with self.subTest(location=location), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp); bundle(root)
+                index = json.loads((root / 'index.json').read_text())
+                file = root / index['profiles'][0]['file']
+                changed = json.loads(file.read_text()); changed['checklist'] = ['SYNTHETIC after-read replacement']
+                target = (file if location == 'profile' else root / 'index.json').resolve()
+                if location == 'profile': replacement = changed
+                else:
+                    next_file = root / 'profiles' / ('1' * 64 + '.json'); dump(next_file, changed)
+                    replacement = deepcopy(index)
+                    replacement['profiles'][0].update(file='profiles/' + next_file.name, sha256=sha(next_file))
+                payload = json.dumps(replacement, ensure_ascii=False).encode('utf-8')
+                counts = {'binary': 0, 'text': 0, 'replaced': False}
+                class ReplacingRead:
+                    def __init__(self, handle): self.handle = handle
+                    def __enter__(self): return self
+                    def __exit__(self, *args): return self.handle.__exit__(*args)
+                    def read(self, size=-1):
+                        data = self.handle.read(size)
+                        # The old streaming hash mutates at EOF; a single
+                        # read mutates after returning its immutable bytes.
+                        if not counts['replaced'] and (size == -1 or not data):
+                            counts['replaced'] = True
+                            with original_open(target, 'wb') as output: output.write(payload)
+                        return data
+                def opened(path, *args, **kwargs):
+                    handle = original_open(path, *args, **kwargs)
+                    if path.resolve() != target: return handle
+                    mode = args[0] if args else kwargs.get('mode', 'r')
+                    counts['binary' if 'b' in mode else 'text'] += 1
+                    return ReplacingRead(handle) if mode == 'rb' else handle
+                with patch.object(Path, 'open', opened):
+                    result = read.verified_profile(request(), root)
+                    self.assertEqual(result['checklist'], [])
+                    self.assertEqual(counts, {'binary': 1, 'text': 0, 'replaced': True})
+                    # A later call must verify again, never reuse the first
+                    # parsed object or accept the changed on-disk snapshot.
+                    with self.assertRaisesRegex(ValueError, 'source-hash-mismatch:' + target.name):
+                        read.verified_profile(request(), root)
+                    self.assertEqual(counts['binary'], 2)
+                    self.assertEqual(counts['text'], 0)
 
     def test_stale_or_incomplete_code_catalog_and_index_fail_before_device(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -346,6 +421,28 @@ class ReadTests(unittest.TestCase):
         self.assertFalse(events[0]['simulation']); self.assertTrue(events[0]['vehicleDataCollected'])
         self.assertTrue(ports[0].closed)
         self.assertEqual(out['transport']['rawLog'], [], "ordinary streamed live values do not duplicate raw bytes")
+
+    def test_continuous_read_advances_on_complete_replies_without_extra_cycle_idle(self):
+        event, events = threading.Event(), []
+        def stop_after_three(value):
+            events.append(value)
+            if len(events) == 3:
+                event.set()
+        # Exercise the actual request grouping/decoding and mocked OS port.
+        # An added fixed-cycle wait would regress continuous acquisition.
+        with patch.object(event, 'wait', side_effect=AssertionError('unexpected continuous-cycle idle')):
+            out, ports = self.run_session(req={**request(), 'cycleCount': None},
+                cancel_event=event, on_cycle=stop_after_three)
+        self.assertEqual(out['error'], 'cancelled')
+        self.assertEqual(out['completedCycles'], 3)
+        self.assertEqual(ports[0].ecu_payloads.count('22F100'), 3,
+                         'the two selected fields share one request per cycle')
+        self.assertEqual(ports[0].ecu_payloads.count('1089'), 1)
+        self.assertEqual([sample['value'] for sample in out['samples']], [42, 7] * 3)
+        self.assertEqual(len(events), 3)
+        self.assertTrue(out['transport']['closed'])
+        self.assertTrue(ports[0].closed)
+        self.assertFalse(out['liveVerified'])
 
     def test_explicit_three_choices_requalify_same_device_then_stop_without_more_choices(self):
         for fail_count in (1, 4):

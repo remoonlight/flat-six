@@ -1,5 +1,27 @@
+import { sharedRear, exhaustVacuumKey, exhaustVisible, prepareRearRunning, exhaustFinish, exhaustOwner, rearSuspensionVisible, isExhaust, prepareRearExhaust, syncExhaustTip } from "./rear-axle-981";
+import { batteryChoices, batterySpec, prepareFrontSystems, serviceVisible } from "./front-systems-981";
+import { axleLevelVisible, brakeVisible, columnVisible, prepareFrontAxle, finishFrontAxle } from "./front-axle-981";
+import { prepareRoof } from "./console-roof-981";
+import { prepareMirror } from "./console-mirror-981";
+import { prepareStalks, stalkVisible } from "./console-stalk-981";
+import { prepareSteer, steerAllowed, steerUrl } from "./console-steer-981";
+import { prepareCluster } from "./console-cluster-981";
+import { controlVisible, prepareControls } from "./console-controls-981";
+import { prepareTrim, trimAllowed } from "./console-trim-981";
+import { gpsRefs, gpsVisible, prepareDashboard } from "./console-dashboard-981";
+import { prepareAshtray } from "./console-ashtray-981";
+import { pocketVisible, prepareStorage, splitFootCovers } from "./console-storage-981";
+import { prepareShift, selectorUrl } from "./console-shift-981";
+import { prepareMedia } from "./console-media-981";
+import { cabinBackdrop, pedalVisible, centerDetails, allDoorOwner, centerOwner, timer } from "./console-981";
+import { doorExterior, doorPartVisible, doorLayers, doorOverlay, fitDoorDetails, leftDoorUrl, prepareDoors } from "./door-981";
+import { isDoorPane, fitOutlets, badgeVisible, stockBodyLink, prepareRear, rearBucket, rearExteriorRef, rearKey, rearLining, rearCamera, rearCameraPort, rearElectrics } from "./rear-981";
+import { prepareLampRegions, type LampHit, type LampRegion } from "./front-lamp-regions";
+import { prepareCooling } from "./cooling-981";
+import { type FrontFit, darkTailLamps, defaultFrontFit, hasFrontDrl, lampRegionAvailable, frontPartVisible, electronicKeys, rearPark, frontKeys, frontPrefix, editEquipment, equipmentChoices, allowsComfortSeat, guardAllowed, modelEquipment, consolePadAllowed, slushAvailable, wheels, wheelCode, wheelAllowed, wheelPrLabel, isWheel, wideWheel, type WheelKey, tireWidth, visiblePlate, ensurePlate, split, prepareStandardFront } from "./exterior-981";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { createCapMap, fitRimStyle } from "./wheel-981";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -9,7 +31,8 @@ import {
   disposeVehicleSurfaceMaps,
   SOFT_TOP_PBR,
 } from "./vehicle-surface-materials";
-import { applyReviewedInteriorMaterials, restoreReviewedInteriorMesh, disposeReviewedInteriorMaps, reviewedInteriorZone } from "./reviewed-interior-materials";
+import { prepareVisors, barShell, barFinish, flapOwner, windVisible, engineCarpet, rearTrimColour, foldedRoof, separateHeadliner, rebuildCabinLiners, rebuildLuggage, luggageFittingVisible } from "./interior-liner-981";
+import { prepareSeatHardware, splitSeatCovers, splitSeatShoulders, prepareSeatLocks, prepareSeatBelts, prepareBeltCaps, prepareSills, trimFinish, splitHeaderTrim, fitHeaderCentre, splitBarTrim, splitFloorMats, isFloorMat, matFinish, floorColour, hasFloorNet, isFloorNet, prepareFloorNet, applyReviewedInteriorMaterials, restoreReviewedInteriorMesh, disposeReviewedInteriorMaps, interiorMeshTab, interiorTab, reviewedInteriorZone } from "./reviewed-interior-materials";
 import { applyReviewedXrayMaterials, restoreReviewedXrayMesh, disposeReviewedXrayMaps } from "./reviewed-xray-materials";
 import type {
   ModelOemLink,
@@ -21,8 +44,43 @@ import type {
 } from "../api";
 
 const EMPTY_INTERIOR_LINKS: readonly ModelOemLink[] = [];
-type ReviewedInterior = { interior: string | null | undefined; links: readonly ModelOemLink[];
+type ReviewedInterior = { fit: FrontFit; interior: string | null | undefined; links: readonly ModelOemLink[];
   paint?: { hex: string; pbr: { metalness: number; roughness: number } } };
+
+export function isFlowStructure(id?: string | null): id is "cabin" | "air" | "lines" | "vacuum" | "wiring" {
+  return id === "cabin" || id === "air" || id === "lines" || id === "vacuum" || id === "wiring";
+}
+
+const lineMeshes:Record<string,ReadonlySet<string>>={
+  "pm-cooling":new Set(["3_017","4","5","5_R","7","7_R"].map(n=>"tripo_part_"+n)),
+  "pm-360-000":new Set(["1_1055","10_1055","11_1045","12","12_1045","2","2_1055","3","4_1045",
+    "5","5_1045","5_1055","6","6_1055","7","8_1045"].map(n=>"tripo_part_"+n)),
+  "pm-201-020":new Set(["tripo_part_3","tripo_part_4"]),
+  "pm-fuel":new Set(["tripo_part_2_201","tripo_part_4","tripo_part_9"]),
+  "pm-intake":new Set(["tripo_part_1","tripo_part_3","tripo_part_4","tripo_part_6","tripo_part_9"]),
+  "pm-engine":new Set(["tripo_part_3"]),
+};
+
+export function xrayMeshSection(id:string,name:string) {
+  if (id==="pm-604-000") return name==="tripo_part_3" || /^Service981__vacuum(Center|Rear|Pump|Rigid|OilSeal|DriveSeal)$/.test(name) ? "vacuum" : "mechanical";
+  if (id==="pm-suspension") {
+    if (name==="Axle981__steeringHarness" || /^Brake981__harness[LR]$/.test(name)) return "wiring";
+    if (/^Column981__(screw|lockScrew|frameNuts)$/.test(name) || /^Axle981__pipe(Clip|Bolt|Carrier(?:Bolt)?|Tab(?:Bolt|Nut))[LR]$/.test(name)) return "mechanical";
+    if (name==="tripo_part_2_4036" || name==="tripo_part_4_4036") return "electronics";
+    if (/^(?:Rear)?Brake981__(pipe|hose|feed|bridge|center|underbody)[LR]$/.test(name) || /^Brake981__master[89]$/.test(name)) return "lines";
+    if (/^(RearBrake981__(wear|parkMotor)[LR]|RearHub981__speed[LR]|RearSusp981__(level[LR]|chassisControl|parkingControl)|Axle981__(speed|bodyAccel|levelSensor)[LR]|Brake981__(hydraulic|wear[LR]))$/.test(name)) return "electronics";
+  }
+  if (id==="pm-fuel") {
+    if(/^Service981__fuel(Coupling|Pressure|Purge)$/.test(name))return "lines";
+    if(name.startsWith("Service981__fuelRear"))return "electronics";
+    if(name.startsWith("Service981__fuelDistributor"))return /(?:Lower|Upper)$/.test(name)?"wiring":"electronics";
+    if(name.startsWith("Service981__fuel"))return /^Service981__fuel(Sender|Nvld|PumpControl|Battery(Fuse(Box|60A|60B|80))?)$/.test(name)?"electronics":"mechanical";
+    const control=exhaustVacuumKey(name);
+    if (control) return control==="changeover" ? "electronics" : control==="holder" ? "mechanical" : "vacuum";
+  }
+  if (isExhaust(id,name)) return /^Exhaust981__(upstream|downstream)[LR]$/.test(name) ? "electronics" : "mechanical";
+  if (lineMeshes[id]?.has(name)) return "lines";
+}
 
 export type GarageViewMode = "exterior" | "interior" | "xray";
 export type GarageStructureId =
@@ -32,7 +90,9 @@ export type GarageStructureId =
   | "air"
   | "lines"
   | "vacuum"
-  | "wiring";
+  | "wiring"
+  | "cooling"
+  | "electronics";
 
 /** X-ray 微调：视口三轴 Gizmo 模式（对齐常见 DCC / Tripo 快捷）。 */
 export type GizmoMode = "translate" | "rotate" | "scale";
@@ -60,84 +120,9 @@ export const VIEW_PRESETS: ReadonlyArray<{
   { id: "iso", labelZh: "透视" },
 ];
 
-/** 外观分栏。开盖角对齐 CMS Porsche991 config.txt `doorAngle=70`。 */
-export type ExteriorZoneId =
-  | "all"
-  | "front-bumper"
-  | "front-trunk"
-  | "soft-top"
-  | "rear-trunk"
-  | "rear-bumper";
+type ExteriorZoneId = "all" | "front-bumper" | "rear-bumper";
 
-/** CMS `[1_other] doorAngle` — 车门/前盖/后盖统一开角。 */
-export const CMS_DOOR_ANGLE_DEG = 70;
-
-type ExteriorZoneDef = {
-  id: ExteriorZoneId;
-  labelZh: string;
-  labelEn: string;
-  /** 命中则高亮；null = 全部 */
-  match: RegExp | null;
-  /** 前舱/后舱开盖；hinge rear=盖板后缘（前备箱），front=盖板前缘（后盖） */
-  lid?: { match: RegExp; hinge: "front" | "rear"; angleDeg: number };
-};
-
-export const EXTERIOR_ZONES: readonly ExteriorZoneDef[] = [
-  { id: "all", labelZh: "全部", labelEn: "ALL", match: null },
-  {
-    id: "front-bumper",
-    labelZh: "前保险杠",
-    labelEn: "FRONT BUMPER",
-    match: /SM_FrontKit|Exterior__front-bumper__/i,
-  },
-  {
-    id: "front-trunk",
-    labelZh: "前舱",
-    labelEn: "FRONT TRUNK",
-    match: /SM_Hood|SM_FrontKit|Exterior__front-trunk__/i,
-    lid: {
-      match: /SM_Hood|GEO_Hood_SUB0/i,
-      hinge: "rear",
-      angleDeg: CMS_DOOR_ANGLE_DEG,
-    },
-  },
-  {
-    id: "soft-top",
-    labelZh: "顶蓬机构",
-    labelEn: "SOFT TOP",
-    match: /SM_SoftTop|Exterior__soft-top__/i,
-  },
-  {
-    id: "rear-trunk",
-    labelZh: "后舱",
-    labelEn: "REAR DECK",
-    // ponytail: flat-six boxster-real 无独立后盖 mesh（CMS 有 trunk/engine_cover）；
-    // 后舱仅聚焦后部套件；有 SM_Hood 以外的 deck/trunk 名时再开盖。
-    match: /SM_RearKit|SM_Base|Exterior__rear-trunk__/i,
-    lid: {
-      match: /SM_(Trunk|Engine_?Cover|Deck|RearHood)/i,
-      hinge: "front",
-      angleDeg: CMS_DOOR_ANGLE_DEG,
-    },
-  },
-  {
-    id: "rear-bumper",
-    labelZh: "后保险杠",
-    labelEn: "REAR BUMPER",
-    match: /SM_RearKit|Exterior__rear-bumper__/i,
-  },
-];
-
-/**
- * 内饰分栏支持主模型的 Cabin__区域__ 名称，兼容旧模型材质子块。
- */
-export type InteriorZoneId =
-  | "all"
-  | "door-trim"
-  | "dashboard"
-  | "console"
-  | "seats"
-  | "liner";
+export type InteriorZoneId = import("@porsche981/domain").GarageInteriorZoneId;
 
 type InteriorZoneDef = {
   id: InteriorZoneId;
@@ -158,23 +143,16 @@ export const INTERIOR_ZONES: readonly InteriorZoneDef[] = [
   },
   {
     id: "door-trim",
-    labelZh: "车门饰板",
-    labelEn: "DOOR TRIM",
+    labelZh: "车门",
+    labelEn: "DOORS",
     match: /Details_INT|^Cabin__door-trim__/i,
     look: { target: [0.55, 0.4, 0.05], eye: [0.05, 0.5, -0.55] },
-  },
-  {
-    id: "dashboard",
-    labelZh: "仪表板",
-    labelEn: "DASHBOARD",
-    match: /Details_MAT|^Cabin__dashboard__/i,
-    look: { target: [0, 0.55, 0.55], eye: [0, 0.5, -0.35] },
   },
   {
     id: "console",
     labelZh: "中控台",
     labelEn: "CONSOLE",
-    match: /Details_MAT|^Cabin__console__/i,
+    match: /Details_MAT|^Cabin__(?:dashboard|console)__/i,
     look: { target: [0, 0.28, 0.2], eye: [0, 0.75, -0.55] },
   },
   {
@@ -213,11 +191,21 @@ export type LocatorGlbViewerProps = {
   garageStructure?: GarageStructureId;
   garageFlows?: ReadonlyArray<GarageFlowSystem> | null;
   /** 外观分栏；仅 garageViewMode=exterior 时生效 */
+  standardFront?: boolean;
+  frontFit?: FrontFit;
+  batteryPr?: string;
+  onBatteryPrChange?: (pr:string) => void;
+  xyb?: boolean;
+  onXybChange?: (enabled:boolean) => void;
+  orvr?: boolean;
+  onOrvrChange?: (enabled:boolean) => void;
+  onFrontFitChange?: (fit: FrontFit) => void;
   exteriorZone?: ExteriorZoneId;
   /** 内饰分栏；仅 garageViewMode=interior 时生效 */
   interiorZone?: InteriorZoneId;
   readGlb: (rel: string) => Promise<Uint8Array>;
   selectedMeshName: string | null;
+  selectedLampRegion?: LampHit;
   linkedMeshNames?: ReadonlySet<string>;
   selectedAssemblyId?: string | null;
   /**
@@ -238,18 +226,20 @@ export type LocatorGlbViewerProps = {
   /** Full vehicle upholstery/two-tone setting and explicit cabin OEM associations. */
   interiorSpec?: string | null;
   interiorModelLinks?: readonly ModelOemLink[];
+  removedLinkIds?: readonly string[];
   /** Hide soft-top / convertible roof meshes (interior view). */
   hideSoftTop?: boolean;
   /** Extra cabin fill light (interior view). */
   interiorFillLight?: boolean;
   /** After X-ray layers load: mesh names keyed by load-layer id (incl. body). */
-  onMeshesReady?: (byAssembly: Record<string, string[]>) => void;
+  onMeshesReady?: (byAssembly: Record<string, string[]>, rearLampLenses: ReadonlyMap<string, string>, lampRows?: ReadonlyMap<string, LampRegion[]>) => void;
   /** 多装配同时高亮（点 OEM → 多模型）。 */
   linkedAssemblyIds?: ReadonlySet<string> | null;
   onPickMesh: (
     meshName: string,
     meshPath: string,
     assemblyId: string | null,
+    lamp?: LampHit,
   ) => void;
   /** 点到空白（无 mesh）时取消选中；未传则忽略。 */
   onPickEmpty?: () => void;
@@ -291,8 +281,386 @@ function namedPartRoot(obj: THREE.Object3D): THREE.Object3D | null {
 }
 
 function meshLabel(obj: THREE.Object3D): string {
-  return namedPartRoot(obj)?.userData.garagePartName ||
+  if (obj.userData.rearSection) return obj.name;
+  return obj.userData.hingeRef || obj.userData.exteriorGrille || namedPartRoot(obj)?.userData.garagePartName ||
     obj.name || `unnamed:${obj.type}:${obj.uuid.slice(0, 8)}`;
+}
+
+export const towLayers = new Map<string, { peer: string; rim: boolean }>();
+for (const [end, kit, first, second] of [["front", "Front", "006", "007"], ["rear", "Rear", "012", "013"]]) {
+  const name = (id: string) => `Exterior__${end}-bumper__SM_${kit}Kit_0000003_MAT_718_Car_Paint_Base_00076_0__part_${id}__Car_Paint`;
+  towLayers.set(name(first), { peer: name(second), rim: true });
+  towLayers.set(name(second), { peer: name(first), rim: false });
+}
+
+export const tireLayers = new Map<string, { label: string; peer: string; owner: string; title?: string }>();
+for (const [corner, mesh] of [
+  ["右前", "W2__1529b39_dds_0"], ["左前", "W2__1529b39_dds_0001"],
+  ["右后", "TopLevelGroupObject_182__c5ebe6d_dds_0"], ["左后", "WTopLevelGroupObject_128__1529b39_dds_0"],
+]) {
+  const label = corner + "轮胎", owner = "Exterior__other__" + label, tread = "Exterior__other__" + mesh;
+  tireLayers.set(owner, { label: label + " · 外侧壁", peer: tread, owner, title: label });
+  tireLayers.set(tread, { label: label + " · 胎面与内侧壁", peer: owner, owner });
+}
+
+export function wheelMeshes(front: boolean, left: boolean) {
+  const side = left ? "L" : "R", rotor = front ? "001_BD_HR_R003" : "002_BD_W_F003";
+  const clamp = !front && !left ? "002_BD_W_F002" : rotor;
+  return {
+    cap: "Exterior__other__" + (left ? "左" : "右") + (front ? "前" : "后") + "轮毂盖",
+    rim: "Exterior__other__SM_Hub_L_0000_Morph" + (front ? "003_W" : "002_HR") + "_R" + (left ? "003" : "004") + "_MAT_Hub_0",
+    disc: "Exterior__other__SM_Disk_" + side + "_0000_Morph" + rotor + "_MAT_Disk_0",
+    caliper: "Exterior__other__SM_Brake_" + (front ? "F" : "R") + side + "_0000_Morph" + clamp + "_MAT_Tire_Brake132_0",
+  };
+}
+
+const bodyRearBrakes=new Set([true,false].flatMap(left=>{
+  const {disc,caliper}=wheelMeshes(false,left);
+  return [disc,caliper];
+}));
+const bodyFrontBrakes=new Set([true,false].flatMap(left=>{
+  const {disc,caliper}=wheelMeshes(true,left);
+  return [disc,caliper];
+}));
+
+function splitWheelCaps(root: THREE.Group, spyder: boolean) {
+  const p = new THREE.Vector3();
+  for (const front of [true, false]) for (const left of [true, false]) {
+    const names = wheelMeshes(front, left), rim = root.getObjectByName(names.rim);
+    if (!(rim instanceof THREE.Mesh) || !rim.geometry.index) continue;
+    const hub = rim.getWorldPosition(new THREE.Vector3());
+    const { index, attributes } = rim.geometry;
+    let center = -1;
+    for (let i = 0; i < attributes.position.count; i++) {
+      p.fromBufferAttribute(attributes.position, i).applyMatrix4(rim.matrixWorld);
+      if (Math.hypot(p.y - hub.y, p.z - hub.z) < 0.005) { center = i; break; }
+    }
+    if (center < 0) continue;
+    const face: number[] = [], rest: number[] = [];
+    for (let i = 0; i < index.count; i += 3) {
+      const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+      (a === center || b === center || c === center ? face : rest).push(a, b, c);
+    }
+    if (face.length !== 60 || new Set(face).size !== 21) continue;
+    const geometry = new THREE.BufferGeometry();
+    for (const key of ["position", "normal"]) if (attributes[key]) {
+      const a = attributes[key];
+      geometry.setAttribute(key, new THREE.Float32BufferAttribute(face.flatMap(i => [a.getX(i), a.getY(i), a.getZ(i)]), 3));
+    }
+    rim.geometry.setIndex(rest);
+    const cap = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+      color: 0x121315, metalness: 0.35, roughness: spyder ? 0.54 : 0.22,
+    }));
+    cap.name = names.cap;
+    cap.userData.preserveGarageMaterial = true;
+    rim.add(cap);
+  }
+}
+
+function fitBrake(disc: THREE.Mesh, caliper: THREE.Mesh, rim: THREE.Mesh, side: number, mount: number,
+  rear: boolean, spyder: boolean, frontSizes: ((base: boolean) => void)[]) {
+  const hub = rim.getWorldPosition(new THREE.Vector3()), p = new THREE.Vector3();
+  const seat = rim.geometry.attributes.position, anchors = [];
+  for (let i = 0; i < seat.count; i++) {
+    p.fromBufferAttribute(seat, i).applyMatrix4(rim.matrixWorld);
+    const r = Math.hypot(p.y - hub.y, p.z - hub.z);
+    if (rear ? Math.abs(side * (p.x - hub.x) - 0.1142) < 0.001 && Math.abs(r - 0.0797) < 0.001
+             : r < 0.085 && side * (mount - p.x) > 0 && Math.abs(mount - p.x) < 0.007) anchors.push(i);
+  }
+  if (anchors.length !== 14 || disc.geometry.attributes.position.count !== (rear ? 194 : 202) || !caliper.geometry.index) return;
+  const inverse = rim.matrixWorld.clone().invert();
+  for (const i of anchors) {
+    p.fromBufferAttribute(seat, i).applyMatrix4(rim.matrixWorld).setX(mount).applyMatrix4(inverse);
+    seat.setXYZ(i, p.x, p.y, p.z);
+  }
+  seat.needsUpdate = true;
+  const radius = spyder ? (rear ? 0.165 : 0.170) : (rear ? 0.1495 : 0.165);
+  const half = spyder ? (rear ? 0.014 : 0.017) : (rear ? 0.010 : 0.014);
+  const scale = radius / (rear ? 0.159024 : 0.192579), datum = rear ? 0.0875 : 0;
+  const hat = half + (rear ? 0.020 * scale : 0.020), middle = mount - side * hat;
+  for (const m of [disc, caliper]) {
+    m.updateWorldMatrix(true, false);
+    const transform = new THREE.Matrix4().makeRotationY(-Math.PI / 2).scale(p.setScalar(scale));
+    transform.setPosition(middle - side * datum * scale, hub.y, hub.z);
+    if (m === disc) {
+      const pos = disc.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const z = -side * pos.getZ(i) - datum;
+        pos.setZ(i, -side * (datum + (z > 0.025 ? hat : z > (rear ? 0.0025 : 0) ? half : -half) / scale));
+      }
+    }
+    m.geometry.applyMatrix4(m.matrixWorld.clone().invert().multiply(transform));
+  }
+  split(caliper, "caliper", [["port", p => p.x - middle + half + 0.0002, p => middle + half + 0.0002 - p.x,
+    ...[-30, -15, 0, 15, 30, 45, 60].map(deg => {
+      const a = deg * Math.PI / 180, y = Math.sin(a), z = Math.cos(a) * (rear ? 1 : -1);
+      return (v: THREE.Vector3) => radius + 0.0005 - (v.y - hub.y) * y - (v.z - hub.z) * z;
+    })]]);
+  if (!rear && !spyder) for (const m of [disc, caliper]) {
+    const full = m.geometry, world = m.matrixWorld.clone();
+    let small: THREE.BufferGeometry | undefined;
+    frontSizes.push(base => {
+      if (base && !small) {
+        const ratio = 315 / 330;
+        const resize = new THREE.Matrix4().makeScale(1, ratio, ratio)
+          .setPosition(0, hub.y * (1 - ratio), hub.z * (1 - ratio));
+        small = full.clone().applyMatrix4(world.clone().invert().multiply(resize).multiply(world));
+      }
+      const next = base ? small! : full;
+      if (m.geometry === next) return;
+      m.geometry.dispose();
+      m.geometry = next;
+    });
+  }
+}
+
+// Resize from the fitted 20-inch mesh, never from the previous selection.
+// The shared bead moves with the rim; the tread follows the nominal tire OD.
+function wheelSizer(mesh: THREE.Mesh, hub: THREE.Vector3, axis: number, side: number, rear: boolean) {
+  const g = mesh.geometry, world = mesh.matrixWorld.clone(), inverse = world.clone().invert();
+  const pos = g.getAttribute("position"), normal = g.getAttribute("normal");
+  let original: typeof pos | undefined, normals: typeof normal | undefined;
+  const section = tireWidth(rear) / 1000, outer = 0.254 + section * 0.35;
+  const v = new THREE.Vector3();
+  return (key: WheelKey) => {
+    const { inch, aspect } = wheels[key];
+    const wide = wideWheel(key);
+    original ??= pos.clone();
+    normals ??= normal.clone();
+    if (inch === 20 && !wide) {
+      pos.array.set(original.array);
+      normal.array.set(normals.array);
+      normal.needsUpdate = true;
+    } else {
+      const delta = (inch - 20) * 0.0127;
+      const tread = delta + section * (aspect - 35) / 100;
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(original, i).applyMatrix4(world).sub(hub);
+        const r = Math.hypot(v.y, v.z);
+        const shoulder = THREE.MathUtils.clamp((r - 0.270) / (outer - 0.270), 0, 1);
+        const scale = r ? 1 + THREE.MathUtils.lerp(delta, tread, shoulder) / r : 1;
+        const face = Math.sign(v.x + hub.x - axis);
+        if (rear && inch === 18) v.x -= side * 0.002 + face * 0.00635 * (1 - shoulder);
+        if (wide) v.x += face * 0.00635 * (1 - shoulder) - (rear ? side * 0.005 : 0);
+        v.y *= scale;
+        v.z *= scale;
+        v.add(hub).applyMatrix4(inverse);
+        pos.setXYZ(i, v.x, v.y, v.z);
+      }
+      g.computeVertexNormals();
+    }
+    pos.needsUpdate = true;
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+  };
+}
+
+function fitWheelSections(root: THREE.Group, spyder: boolean, invalidate: () => void) {
+  const capMap = createCapMap(invalidate);
+  const resize: ReturnType<typeof wheelSizer>[] = [];
+  const style: ReturnType<typeof fitRimStyle>[] = [];
+  const layers = new Map<string, THREE.Mesh[]>(), frontSizes: ((base: boolean) => void)[] = [];
+  root.traverse(m => {
+    if (!(m instanceof THREE.Mesh)) return;
+    const key = meshLabel(m), owner = tireLayers.get(key)?.owner;
+    if (owner) layers.set(owner, [...(layers.get(owner) ?? []), m]);
+    else if (/^Exterior__other__SM_(Hub_L|Disk_[LR]|Brake_[FR][LR])_/.test(key)) {
+      m.rotation.copy(m.userData.baseLocal.rotation);
+      layers.set(key, [m]);
+    }
+  });
+  for (const [owner, wheel] of layers) {
+    if (wheel.length !== 3) continue;
+    const rear = owner.endsWith("后轮胎"), side = owner.includes("左") ? 1 : -1;
+    const names = wheelMeshes(!rear, side > 0);
+    const rim = layers.get(names.rim)?.[0];
+    if (!rim) continue;
+    rim.updateWorldMatrix(true, false);
+    const box = new THREE.Box3(), outer = wheel.find(m => meshLabel(m) === owner);
+    let tread, wall;
+    for (const m of wheel) {
+      m.updateWorldMatrix(true, false);
+      const bounds = new THREE.Box3().setFromObject(m, true);
+      box.union(bounds);
+      if (bounds.max.x - bounds.min.x > 0.2) tread = m;
+      else if (m !== outer) wall = m;
+    }
+    const width = box.max.x - box.min.x, center = box.getCenter(new THREE.Vector3());
+    if (Math.abs(width - (rear ? 0.321 : 0.235)) > 0.005 || side * center.x < 0.7) continue;
+    if (!tread || !wall || !outer) continue;
+    const section = tireWidth(rear) / 1000, shift = rear ? width - section : 0;
+    const p = new THREE.Vector3();
+    const inside = (v: THREE.Vector3) => side * (v.x - center.x) < 0;
+    const hub = rim.getWorldPosition(new THREE.Vector3());
+    const lipOuter: THREE.Vector3[] = [];
+    const read = (m: THREE.Mesh) => {
+      const pos = m.geometry.attributes.position;
+      const points: THREE.Vector3[] = [];
+      for (let i = 0; i < pos.count; i++) {
+        p.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+        if (m !== rim || inside(p)) points[i] = p.clone();
+        else if (Math.hypot(p.y - hub.y, p.z - hub.z) > 0.260) {
+          const i = Math.round(Math.atan2(p.z - hub.z, p.y - hub.y) * 20 / Math.PI);
+          lipOuter[(i + 40) % 40] = p.clone();
+        }
+      }
+      return points;
+    };
+    const radius = (v: THREE.Vector3) => Math.hypot(v.y - center.y, v.z - center.z);
+    const angle = (v: THREE.Vector3) => (Math.atan2(v.z - center.z, v.y - center.y) + 2 * Math.PI + Math.PI / 20) % (2 * Math.PI);
+    const slot = (v: THREE.Vector3) => Math.floor(angle(v) * 20 / Math.PI);
+    const rubber = read(tread), metal = read(rim), flank = read(outer);
+    const lip = metal.filter(v => radius(v) > 0.25).sort((a, b) => angle(a) - angle(b));
+    const shoulder: THREE.Vector3[] = [], edge: THREE.Vector3[] = [];
+    for (const v of rubber) {
+      const i = slot(v);
+      if (inside(v) && (!shoulder[i] || side * (v.x - shoulder[i].x) < 0)) shoulder[i] = v;
+    }
+    if (!rear) for (const v of flank) if (radius(v) > 0.334) edge[slot(v)] = v;
+    if (lip.length !== 20 || shoulder.filter(Boolean).length !== 40 || (!rear && edge.filter(Boolean).length !== 40)) continue;
+    const disc = layers.get(names.disc)?.[0], caliper = layers.get(names.caliper)?.[0];
+    const axis = center.x + side * shift / 2;
+    const offset = rear ? (spyder ? 0.047 : 0.045) : 0.057;
+    if (disc && caliper) fitBrake(disc, caliper, rim, side, axis + side * offset, rear, spyder, frontSizes);
+    const inches = rear ? (spyder ? 10.5 : 9.5) : 8.5;
+    const inner = axis - side * inches * 0.0127;
+    const barrel = inner - lip[0].x;
+    const seat = lipOuter.filter(Boolean).length === 40;
+    const target = 0.254 + section * 0.35;
+    const scale = target / Math.max(...rubber.map(radius));
+    for (const [m, vertices] of [[tread, rubber], [rim, metal], [outer, flank]] as const) {
+      if (m === rim && !spyder && !rear) continue;
+      const pos = m.geometry.attributes.position, inverse = m.matrixWorld.clone().invert();
+      vertices.forEach((v, i) => {
+        if (m === rim) {
+          v.x = spyder ? inner : v.x + barrel;
+        } else if (m === outer && seat && radius(v) < 0.280) {
+          const flange = lipOuter[(slot(v) + 39) % 40];
+          if (radius(v) < 0.250) v.copy(flange);
+          else {
+            const stretch = 0.278 / Math.hypot(v.y - hub.y, v.z - hub.z);
+            v.y = hub.y + (v.y - hub.y) * stretch;
+            v.z = hub.z + (v.z - hub.z) * stretch;
+          }
+        } else {
+          if (m === tread) {
+            if (rear && inside(v)) v.x += side * shift;
+            else if (!rear && v.distanceToSquared(edge[slot(v)]) < 0.004 ** 2) v.copy(edge[slot(v)]);
+          }
+          const blend = THREE.MathUtils.smoothstep(radius(v), 0.270, 0.325);
+          v.y += blend * (hub.y - center.y + (v.y - center.y) * (scale - 1));
+          v.z += blend * (hub.z - center.z + (v.z - center.z) * (scale - 1));
+        }
+        p.copy(v).applyMatrix4(inverse);
+        pos.setXYZ(i, p.x, p.y, p.z);
+      });
+      pos.needsUpdate = true;
+      m.geometry.computeBoundingBox();
+      m.geometry.computeBoundingSphere();
+    }
+    const points = [...shoulder, ...lip], indices = [], inverse = wall.matrixWorld.clone().invert();
+    const uv = points.flatMap(v => [0.5 + v.y - center.y, 0.5 + v.z - center.z]);
+    for (const v of points) v.applyMatrix4(inverse);
+    for (let i = 0; i < 40; i += 2) {
+      const a = 40 + i / 2, b = 40 + (i / 2 + 1) % 20;
+      indices.push(a, i, i + 1, a, i + 1, b, b, i + 1, (i + 2) % 40);
+    }
+    wall.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    wall.geometry.setIndex(side > 0 ? indices.reverse() : indices);
+    wall.geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    wall.geometry.computeVertexNormals();
+    if (!spyder) for (const m of wheel) resize.push(wheelSizer(m, hub, axis, side, rear));
+    const cap = rim.getObjectByName(names.cap);
+    if (cap instanceof THREE.Mesh) style.push(fitRimStyle(rim, cap, hub, side, rear, axis + side * offset));
+  }
+  let current: WheelKey | undefined;
+  return (fit: FrontFit) => {
+    frontSizes.forEach(set => set(fit.blade === "008" && !(fit.version === "boxster-sport" && fit.inlet === "011")));
+    const key = wheelCode(fit) ?? "423";
+    if (current === key) return;
+    const previous = current ?? "423";
+    if (wheels[previous].inch !== wheels[key].inch || wideWheel(previous) !== wideWheel(key)) {
+      resize.forEach(set => set(key));
+    }
+    const enamel = capMap(key);
+    style.forEach(set => set(key, enamel));
+    current = key;
+  };
+}
+
+// PET 905-005: the standard red unit has two banks of red prisms above a
+// narrow clear reversing strip. Keep the lens, pick target and seam unchanged.
+function fitTailLamp(mesh: THREE.Mesh) {
+  const g = mesh.geometry, p = g.getAttribute("position");
+  if (p.count !== 1629 || g.index?.count !== 4308 || !(mesh.material instanceof THREE.MeshStandardMaterial)) return;
+  const mat = mesh.material;
+  const { normalMap, metalness, roughness, envMapIntensity } = mat;
+  const physical = mat instanceof THREE.MeshPhysicalMaterial ? mat : null;
+  const specular = physical?.specularIntensity ?? 1;
+  const rgb = new THREE.BufferAttribute(new Float32Array(p.count*3),3);
+  g.setAttribute("color",rgb);
+  mat.vertexColors = true;
+  mat.needsUpdate = true;
+  // Light030 has mirrored part names and a different vertex order per side.
+  // Use the installed side, not the suffix. The right housing comes first
+  // in the buffer (+93 vertices before the matching reflector banks).
+  const point = new THREE.Vector3();
+  const left = point.fromBufferAttribute(p,0).applyMatrix4(mesh.matrixWorld).x > 0;
+  const red = new Float32Array(p.count*3), smoke = new Float32Array(p.count*3);
+  for (let i=0; i<p.count; i++) {
+    point.fromBufferAttribute(p,i).applyMatrix4(mesh.matrixWorld);
+    const y = point.y, x = Math.abs(point.x);
+    const shade = y < .657 ? .36 : y > .681 + Math.max(0,x-.55)*.225 ? .48 : .07;
+    smoke.fill(shade,3*i,3*i+3);
+    const k = left ? i : i-93;
+    const reflector = (k>=964 && k<978) || (k>=1060 && k<1320);
+    const surround = k>=1429 && k<1536;
+    const clear = (k>=860 && k<964) || (k>=992 && k<1037) ||
+      (left ? (i>=292 && i<311) || (i>=811 && i<852)
+            : (i>=599 && i<622) || (i>=908 && i<945));
+    if (clear) {
+      const transmission = k>=860 && k<964 ? .66 : 1;
+      red.fill(transmission,3*i,3*i+3);
+    } else {
+      red[3*i] = reflector ? .39 : surround ? .66 : .84;
+      red[3*i+1] = reflector ? .002 : .018;
+      red[3*i+2] = reflector ? .006 : .036;
+    }
+  }
+  let last: boolean | undefined;
+  return (fit: FrontFit) => {
+    const dark = darkTailLamps(fit);
+    if (dark === last) return;
+    last = dark;
+    rgb.array.set(dark ? smoke : red);
+    rgb.needsUpdate = true;
+    // The chrome donor's brushed normal map washes out the red cells head-on.
+    mat.normalMap = dark ? normalMap : null;
+    mat.metalness = dark ? metalness : .02;
+    mat.roughness = dark ? roughness : .54;
+    mat.envMapIntensity = dark ? envMapIntensity : .42;
+    if (physical) physical.specularIntensity = dark ? specular : .045;
+    mat.needsUpdate = true;
+  };
+}
+
+
+function pairRearLamps(root: THREE.Group, pairs: Map<string, string>): ReadonlyMap<string, string> {
+  const lenses = new Map<string, string>();
+  const prefix = "Exterior__rear-bumper__SM_RearKit_0000003_MAT_";
+  for (const [part, layer, side] of [["001", "left", -1], ["002", "right", 1]] as const) {
+    const lens = root.getObjectByName(prefix + "Glass067_0__part_" + part);
+    const lamp = root.getObjectByName(prefix + "Light030_0__" + layer + "_rear_light");
+    if (!(lens instanceof THREE.Mesh) || !(lamp instanceof THREE.Mesh)) continue;
+    const a = new THREE.Box3().setFromObject(lens, true);
+    const b = new THREE.Box3().setFromObject(lamp, true);
+    if (side * a.min.x <= 0 || side * a.max.x <= 0 || a.max.z >= 0 ||
+      !(a.min.distanceTo(b.min) < 0.005 && a.max.distanceTo(b.max) < 0.005)) continue;
+    pairs.set(meshLabel(lens), meshLabel(lamp));
+    pairs.set(meshLabel(lamp), meshLabel(lens));
+    lenses.set(meshLabel(lamp), meshLabel(lens));
+  }
+  return lenses;
 }
 
 function parseHotspot(s: string): THREE.Vector3 {
@@ -383,53 +751,31 @@ export function isBodyInteriorMeshName(name: string): boolean {
 
 /** Wheels / tires / brakes must never take body paint. */
 function isRollingStockMeshName(name: string): boolean {
-  return /tire|opon|rubber|rim|felga|wheel|brake|disk|hub|rotor|caliper|tire_brake/i.test(
+  if (/^Exterior__other__981__rim[LR]__Car_Paint$/.test(name)) return false;
+  return /tire|opon|rubber|rim|felga|wheel|brake|disk|hub|rotor|caliper/i.test(
     name,
   );
+}
+
+function materialsOf(mesh: THREE.Mesh): THREE.Material[] {
+  const m = mesh.material;
+  return Array.isArray(m) ? m : m ? [m] : [];
 }
 
 function tintGhostMesh(
   mesh: THREE.Mesh,
   hex: string,
   bases: Map<string, ShadeBase>,
-  /** Vehicle settings: always overwrite albedo (ignore texture preserve lerp). */
-  forceFull = false,
-  /** Keep albedo map — multiply tint (interior partial recolour). */
-  keepMap = false,
-  /** Body paint finish (omit for soft-top / interior). */
   pbr?: { metalness: number; roughness: number } | null,
 ) {
-  const color = new THREE.Color(hex);
-  const mats = Array.isArray(mesh.material)
-    ? mesh.material
-    : mesh.material
-      ? [mesh.material]
-      : [];
-  const next: THREE.Material[] = [];
-  let changed = false;
-  for (const raw of mats) {
-    let mat = raw as THREE.MeshStandardMaterial;
-    if (!mat || !("color" in mat)) {
-      next.push(raw as THREE.Material);
-      continue;
-    }
-    const base = bases.get(mesh.uuid);
-    if (!forceFull && base?.preserve) {
-      mat.color.copy(base.color).lerp(color, 0.65);
-    } else {
-      // Clone so shared GLB materials stay intact.
-      if (forceFull && "map" in mat && mat.map) {
-        mat = mat.clone();
-        if (!keepMap) mat.map = null;
-        changed = true;
-      }
-      mat.color.copy(color);
-    }
-    if (pbr && "metalness" in mat) {
+  const base = bases.get(mesh.uuid);
+  for (const mat of materialsOf(mesh)) {
+    if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+    mat.color.set(hex);
+    if (pbr) {
       mat.metalness = pbr.metalness;
       mat.roughness = pbr.roughness;
     }
-    mat.needsUpdate = true;
     if (base) {
       base.color.copy(mat.color);
       if (pbr) {
@@ -437,10 +783,6 @@ function tintGhostMesh(
         base.roughness = pbr.roughness;
       }
     }
-    next.push(mat);
-  }
-  if (changed) {
-    mesh.material = next.length === 1 ? next[0]! : next;
   }
 }
 
@@ -460,24 +802,26 @@ function applyGhostVehiclePaint(
     if (ghostOnly && !mesh.userData?.ghost) return;
     const name = meshLabel(mesh);
     // Colour targets are separate from cabin classification and roof visibility.
-    const softTopColour = isSoftTopMeshName(name) ||
-      name === "Cabin__liner__718__GEO_Chassis_SUB5";
-    const bodyPaintColour = isBodyPaintMeshName(name) ||
-      name === "Cabin__liner__718__GEO_EXT_ROLLCAGE";
-    if ((mesh.userData.preserveGarageMaterial || mesh.parent?.userData.preserveGarageMaterial) &&
-        !softTopColour && !bodyPaintColour) return;
+    if (mesh.userData.raisedLiner) {
+      applyVehicleSurfaceMaterial(mesh, "fabric", bases);
+      tintGhostMesh(mesh, "#29292b", bases, SOFT_TOP_PBR);
+      return;
+    }
+    const softTopColour = isSoftTopMeshName(name) || name === foldedRoof;
+    const bodyPaintColour = isBodyPaintMeshName(name);
+    if (!(softTopHex && softTopColour || bodyPaintHex && bodyPaintColour)) return;
     if (isGlassMeshName(name) || isGlassMeshName(mesh.name)) return;
     if (isRollingStockMeshName(name) || isRollingStockMeshName(mesh.name)) {
       return;
     }
     if (softTopHex && softTopColour) {
       applyVehicleSurfaceMaterial(mesh, "fabric", bases);
-      tintGhostMesh(mesh, softTopHex, bases, true, false, SOFT_TOP_PBR);
+      tintGhostMesh(mesh, softTopHex, bases, SOFT_TOP_PBR);
       return;
     }
     if (bodyPaintHex && bodyPaintColour) {
       applyVehicleSurfaceMaterial(mesh, "paint", bases, bodyPaintPbr ?? { metalness: 0, roughness: 0.3 });
-      tintGhostMesh(mesh, bodyPaintHex, bases, true, false, bodyPaintPbr);
+      tintGhostMesh(mesh, bodyPaintHex, bases, bodyPaintPbr);
     }
   });
 }
@@ -488,7 +832,6 @@ function isGlassMeshName(name: string): boolean {
   );
 }
 
-/** Clear, near-neutral glass (no blue cast). */
 function applyGlassMaterials(root: THREE.Object3D, bases: Map<string, ShadeBase>): void {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
@@ -496,14 +839,8 @@ function applyGlassMaterials(root: THREE.Object3D, bases: Map<string, ShadeBase>
     if (mesh.userData.preserveGarageMaterial || mesh.parent?.userData.preserveGarageMaterial) return;
     const name = meshLabel(mesh);
     if (!isGlassMeshName(name) && !isGlassMeshName(mesh.name)) return;
-    const old = mesh.material;
-    if (Array.isArray(old)) {
-      for (const m of old) m.dispose();
-    } else if (old) {
-      old.dispose();
-    }
+    for (const m of materialsOf(mesh)) m.dispose();
     mesh.material = new THREE.MeshPhysicalMaterial({
-      // Near-clear glass — no blue tint (was 0xa8c4d8).
       color: 0xf4f6f7,
       metalness: 0,
       roughness: 0.02,
@@ -530,7 +867,7 @@ function applyInteriorLeatherTint(
   reviewed?: ReviewedInterior,
 ) {
   if (reviewed) {
-    applyReviewedInteriorMaterials(root, reviewed.interior, reviewed.links, bases, reviewed.paint);
+    applyReviewedInteriorMaterials(root, reviewed.interior, reviewed.links, bases, reviewed.paint, reviewed.fit);
     applyReviewedXrayMaterials(root, reviewed.links, bases);
   }
   if (!interiorHex) return;
@@ -542,24 +879,21 @@ function applyInteriorLeatherTint(
     if (!isInteriorLeatherMeshName(name) && !isInteriorLeatherMeshName(mesh.name)) {
       return;
     }
-    // Partial recolour: keep albedo map (color × texture), do not flood-fill.
-    tintGhostMesh(mesh, interiorHex, bases, true, true);
+    tintGhostMesh(mesh, interiorHex, bases);
   });
 }
 
-function disposeObject(root: THREE.Object3D) {
+function disposeObject(root: THREE.Object3D, retired?: Set<THREE.Material>) {
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh) {
       restoreReviewedInteriorMesh(mesh);
       restoreReviewedXrayMesh(mesh);
       mesh.geometry?.dispose();
-      const mats = Array.isArray(mesh.material)
-        ? mesh.material
-        : mesh.material
-          ? [mesh.material]
-          : [];
-      for (const m of mats) m.dispose();
+      for (const m of materialsOf(mesh)) {
+        if (retired) retired.add(m);
+        else m.dispose();
+      }
     }
   });
 }
@@ -614,12 +948,9 @@ function shadeLoadedModel(root: THREE.Object3D, bases: Map<string, ShadeBase>) {
     const existingOne = Array.isArray(existing) ? existing[0] : existing;
     if (existingOne && (materialHasTexture(existingOne as THREE.Material) ||
         mesh.userData.preserveGarageMaterial || mesh.parent?.userData.preserveGarageMaterial)) {
-      // glTF shares materials between parts. Focus and selection must stay per mesh.
-      const originals = Array.isArray(existing) ? existing : [existing];
-      const mats = originals.map((m) => m.clone());
-      originals.forEach((m) => replaced.add(m));
-      mesh.material = Array.isArray(existing) ? mats : mats[0]!;
-      for (const raw of mats) {
+      const clone = (m: THREE.Material) => { replaced.add(m); return m.clone(); };
+      mesh.material = Array.isArray(existing) ? existing.map(clone) : clone(existing);
+      for (const raw of materialsOf(mesh)) {
         const m = raw as THREE.MeshStandardMaterial;
         if ("emissive" in m) {
           bases.set(mesh.uuid, {
@@ -653,11 +984,7 @@ function shadeLoadedModel(root: THREE.Object3D, bases: Map<string, ShadeBase>) {
       vertexColors: hasColor,
       side: THREE.DoubleSide,
     });
-    if (Array.isArray(mesh.material)) {
-      for (const m of mesh.material) m.dispose();
-    } else if (mesh.material) {
-      mesh.material.dispose();
-    }
+    for (const m of materialsOf(mesh)) m.dispose();
     mesh.material = mat;
     bases.set(mesh.uuid, {
       color: color.clone(),
@@ -672,83 +999,20 @@ function shadeLoadedModel(root: THREE.Object3D, bases: Map<string, ShadeBase>) {
   replaced.forEach((m) => m.dispose());
 }
 
-function applyGhostOpacity(root: THREE.Object3D, opacity: number) {
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const mats = Array.isArray(mesh.material)
-      ? mesh.material
-      : mesh.material
-        ? [mesh.material]
-        : [];
-    for (const raw of mats) {
-      const mat = raw as THREE.MeshStandardMaterial;
-      if (!mat) continue;
-      mat.transparent = true;
-      mat.opacity = opacity;
-      mat.depthWrite = false;
-      mat.needsUpdate = true;
-    }
-  });
+function surface(mat: THREE.Material, alpha: number, transparent: boolean, depthWrite: boolean) {
+  if (mat.transparent !== transparent) {
+    mat.transparent = transparent;
+    mat.needsUpdate = true;
+  }
+  mat.opacity = alpha;
+  mat.depthWrite = depthWrite;
 }
 
-/** 外观实色 ↔ 透视幽灵；依赖 shade 时写入的 bases.opacity。 */
-function setShellOpacity(
-  root: THREE.Object3D,
-  bases: Map<string, ShadeBase>,
-  ghost: boolean,
-  ghostOpacity: number,
-) {
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const base = bases.get(mesh.uuid);
-    const mats = Array.isArray(mesh.material)
-      ? mesh.material
-      : mesh.material
-        ? [mesh.material]
-        : [];
-    for (const raw of mats) {
-      const mat = raw as THREE.MeshStandardMaterial;
-      if (!mat) continue;
-      if (ghost) {
-        mat.transparent = true;
-        mat.opacity = ghostOpacity;
-        mat.depthWrite = false;
-      } else {
-        mat.transparent = Boolean(base?.transparent);
-        mat.opacity = base?.opacity ?? 1;
-        mat.depthWrite = !(mat as THREE.MeshPhysicalMaterial).transmission;
-      }
-      mat.needsUpdate = true;
-    }
-  });
-}
-
-function setGroupDimmed(root: THREE.Object3D, dimmed: boolean) {
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const mats = Array.isArray(mesh.material)
-      ? mesh.material
-      : mesh.material
-        ? [mesh.material]
-        : [];
-    for (const raw of mats) {
-      const mat = raw as THREE.MeshStandardMaterial;
-      if (!mat) continue;
-      if (dimmed) {
-        mat.transparent = true;
-        mat.opacity = Math.min(mat.opacity ?? 1, 0.22);
-        mat.depthWrite = false;
-      } else {
-        mat.opacity = 1;
-        mat.transparent = false;
-        mat.depthWrite = true;
-      }
-      mat.needsUpdate = true;
-    }
-  });
+function shell(mesh: THREE.Mesh, base: ShadeBase | undefined, alpha: number | null, glass = true) {
+  for (const mat of materialsOf(mesh)) {
+    if (mat) surface(mat, alpha ?? base?.opacity ?? 1, alpha != null || !!base?.transparent,
+      alpha == null && (!glass || !(mat as THREE.MeshPhysicalMaterial).transmission));
+  }
 }
 
 function objectMatches(obj: THREE.Object3D, re: RegExp): boolean {
@@ -760,89 +1024,15 @@ function objectMatches(obj: THREE.Object3D, re: RegExp): boolean {
   return false;
 }
 
-type LidRest = {
-  position: THREE.Vector3;
-  quaternion: THREE.Quaternion;
-  scale: THREE.Vector3;
-};
-
-function ensureLidRest(obj: THREE.Object3D): LidRest {
-  if (!obj.userData.lidRest) {
-    obj.userData.lidRest = {
-      position: obj.position.clone(),
-      quaternion: obj.quaternion.clone(),
-      scale: obj.scale.clone(),
-    } satisfies LidRest;
-  }
-  return obj.userData.lidRest as LidRest;
-}
-
-/** 按 CMS doorAngle 绕盖板铰链开合（车坐标 +Z 车头，+Y 上）。 */
-function applyCmsLidOpen(
-  obj: THREE.Object3D,
-  hinge: "front" | "rear",
-  angleDeg: number,
-  open: boolean,
-) {
-  const rest = ensureLidRest(obj);
-  obj.position.copy(rest.position);
-  obj.quaternion.copy(rest.quaternion);
-  obj.scale.copy(rest.scale);
-  if (!open || !angleDeg) return;
-
-  obj.updateWorldMatrix(true, false);
-  const box = new THREE.Box3().setFromObject(obj);
-  if (box.isEmpty()) return;
-  const hingeWorld = new THREE.Vector3(
-    (box.min.x + box.max.x) * 0.5,
-    box.min.y,
-    hinge === "rear" ? box.min.z : box.max.z,
-  );
-  const parent = obj.parent;
-  if (!parent) return;
-  const hingeLocal = parent.worldToLocal(hingeWorld.clone());
-  // 前盖铰链在后缘：+Rx 抬起车头侧；后盖铰链在前缘：−Rx 抬起车尾侧
-  const signed =
-    hinge === "rear"
-      ? THREE.MathUtils.degToRad(angleDeg)
-      : -THREE.MathUtils.degToRad(angleDeg);
-  const q = new THREE.Quaternion().setFromAxisAngle(
-    new THREE.Vector3(1, 0, 0),
-    signed,
-  );
-  const pos = obj.position.clone().sub(hingeLocal);
-  pos.applyQuaternion(q);
-  obj.position.copy(hingeLocal).add(pos);
-  obj.quaternion.premultiply(q);
-}
-
-function resetAllLids(root: THREE.Object3D) {
-  root.traverse((o) => {
-    const rest = o.userData.lidRest as LidRest | undefined;
-    if (!rest) return;
-    o.position.copy(rest.position);
-    o.quaternion.copy(rest.quaternion);
-    o.scale.copy(rest.scale);
-  });
-}
-
 /** 分栏点选：非焦点当空气（不进 Raycaster intersects）。 */
 const ZONE_PICK_NO_RAYCAST: THREE.Mesh["raycast"] = () => {};
 
-function clearZonePickMarks(root: THREE.Object3D) {
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
+function markZonePick(mesh: THREE.Mesh, focus?: boolean) {
+  if (focus === undefined) {
     delete mesh.userData.zoneFocus;
     delete mesh.userData.pickIgnore;
-    if (mesh.raycast === ZONE_PICK_NO_RAYCAST) {
-      mesh.raycast = THREE.Mesh.prototype.raycast;
-    }
-  });
-}
-
-function markZonePick(mesh: THREE.Mesh, focus: boolean) {
-  if (focus) {
+    if (mesh.raycast === ZONE_PICK_NO_RAYCAST) mesh.raycast = THREE.Mesh.prototype.raycast;
+  } else if (focus) {
     mesh.userData.zoneFocus = true;
     delete mesh.userData.pickIgnore;
     mesh.raycast = THREE.Mesh.prototype.raycast;
@@ -853,54 +1043,6 @@ function markZonePick(mesh: THREE.Mesh, focus: boolean) {
   }
 }
 
-function applyExteriorZoneFocus(
-  bodyRoot: THREE.Object3D,
-  zone: ExteriorZoneDef | undefined,
-  bases: Map<string, ShadeBase>,
-) {
-  resetAllLids(bodyRoot);
-  const match = zone?.match ?? null;
-  const focusRoots: THREE.Object3D[] = [];
-
-  bodyRoot.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const hit = !match || objectMatches(mesh, match);
-    if (hit) focusRoots.push(mesh);
-    markZonePick(mesh, hit);
-    // 恢复实色后再按需变暗
-    const base = bases.get(mesh.uuid);
-    const mats = Array.isArray(mesh.material)
-      ? mesh.material
-      : mesh.material
-        ? [mesh.material]
-        : [];
-    for (const raw of mats) {
-      const mat = raw as THREE.MeshStandardMaterial;
-      if (!mat) continue;
-      mat.transparent = Boolean(base?.transparent);
-      mat.opacity = hit ? (base?.opacity ?? 1) : 0.12;
-      mat.depthWrite = hit;
-      if (!hit) mat.transparent = true;
-      mat.needsUpdate = true;
-    }
-  });
-
-  if (zone?.lid) {
-    const lids: THREE.Object3D[] = [];
-    bodyRoot.traverse((o) => {
-      if (/_MAT_/i.test(o.name)) return;
-      if (zone.lid!.match.test(o.name)) lids.push(o);
-    });
-    for (const lid of lids) {
-      applyCmsLidOpen(lid, zone.lid.hinge, zone.lid.angleDeg, true);
-    }
-  }
-
-  return focusRoots;
-}
-
-/** 内饰分栏：车身为透明结构；焦点内饰恢复源材质透明度。 */
 function applyInteriorZoneFocus(
   bodyRoot: THREE.Object3D,
   zone: InteriorZoneDef,
@@ -908,7 +1050,6 @@ function applyInteriorZoneFocus(
   links: readonly ModelOemLink[],
 ) {
   const match = zone.match ?? /SM_Interior|^Cabin__/i;
-  const focusRoots: THREE.Object3D[] = [];
   const shellOpacity = 0.14;
 
   bodyRoot.traverse((o) => {
@@ -929,35 +1070,11 @@ function applyInteriorZoneFocus(
     const underInterior =
       !paint && objectMatches(mesh, /SM_Interior|^Cabin__/i);
     // 顶篷永不进内饰点选（含「全部」）
-    const reviewedZone = reviewedInteriorZone(meshLabel(mesh), links);
+    const reviewedZone = interiorMeshTab(meshLabel(mesh), links);
     const hit = underInterior && (zone.id === "all" || (reviewedZone ? reviewedZone === zone.id : objectMatches(mesh, match)));
-    if (hit) focusRoots.push(mesh);
     // 含「全部」：外板等非舱内一律点穿；仅 SM_Interior（及分栏 match）可点
     markZonePick(mesh, hit);
-    const base = bases.get(mesh.uuid);
-    const mats = Array.isArray(mesh.material)
-      ? mesh.material
-      : mesh.material
-        ? [mesh.material]
-        : [];
-    for (const raw of mats) {
-      const mat = raw as THREE.MeshStandardMaterial;
-      if (!mat) continue;
-      mat.transparent = hit ? Boolean(base?.transparent) : true;
-      mat.opacity = hit ? (base?.opacity ?? 1) : shellOpacity;
-      mat.depthWrite = hit && !(mat as THREE.MeshPhysicalMaterial).transmission;
-      mat.needsUpdate = true;
-    }
-  });
-
-  return focusRoots;
-}
-
-function restoreBodyMeshVisibility(bodyRoot: THREE.Object3D) {
-  bodyRoot.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.visible = true;
+    shell(mesh, bases.get(mesh.uuid), hit ? null : shellOpacity);
   });
 }
 
@@ -1047,12 +1164,12 @@ type BasePlacement = {
   scale: THREE.Vector3;
 };
 
+function placement(obj: THREE.Object3D): BasePlacement {
+  return { position: obj.position.clone(), rotation: obj.rotation.clone(), scale: obj.scale.clone() };
+}
+
 function storeBasePlacement(root: THREE.Object3D) {
-  root.userData.basePlacement = {
-    position: root.position.clone(),
-    rotation: root.rotation.clone(),
-    scale: root.scale.clone(),
-  } satisfies BasePlacement;
+  root.userData.basePlacement = placement(root);
 }
 
 function restoreBasePlacement(root: THREE.Object3D): boolean {
@@ -1158,45 +1275,71 @@ function placeAssembly(
   applyManualTransform(root, assembly.transform);
 }
 
-async function loadGlbScene(
-  rel: string,
-  readGlb: (rel: string) => Promise<Uint8Array>,
-): Promise<{ scene: THREE.Group; objectUrl: string }> {
+async function parseScene(rel: string, readGlb: LocatorGlbViewerProps["readGlb"]) {
   const bytes = await readGlb(rel);
-  const u8 =
-    bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes as ArrayBuffer);
-  // Copy to a clean ArrayBuffer — SharedArrayBuffer / subarray breaks GLTFLoader.
-  const ab = u8.buffer.slice(
-    u8.byteOffset,
-    u8.byteOffset + u8.byteLength,
-  ) as ArrayBuffer;
-  // parse() avoids blob: texture URLs (loadAsync+createObjectURL 易崩/白屏)
-  const scene = await new Promise<THREE.Group>((resolve, reject) => {
-    new GLTFLoader().parse(
-      ab,
-      "",
-      (gltf) => resolve(gltf.scene),
-      (err) =>
-        reject(err instanceof Error ? err : new Error(String(err))),
-    );
-  });
-  return { scene, objectUrl: "" };
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes as ArrayBuffer);
+  const ab = u8.buffer instanceof ArrayBuffer && !u8.byteOffset && u8.byteLength === u8.buffer.byteLength
+    ? u8.buffer : new Uint8Array(u8).buffer;
+  const { scene } = await new GLTFLoader().parseAsync(ab, "");
+  return scene;
 }
 
-/**
- * CMS / X-ray GLB viewer: orbit + click-to-pick mesh.
- * Single mode frames+centers one model; X-ray keeps flat-six car coordinates.
- */
-function storeMeshBaseLocal(root: THREE.Object3D) {
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if ((!mesh.isMesh && !mesh.userData.garagePartName) || mesh.userData.baseLocal) return;
-    mesh.userData.baseLocal = {
-      position: mesh.position.clone(),
-      rotation: mesh.rotation.clone(),
-      scale: mesh.scale.clone(),
-    };
-  });
+const boxsterPanels = new URL("../assets/boxster-981-ordinary.glb", import.meta.url).href;
+
+function sceneSources(readGlb: LocatorGlbViewerProps["readGlb"], reuse: boolean) {
+  const pending = new Map<string, Promise<THREE.Group>>();
+  const cached = (rel: string) => pending.get(rel) ?? pending.set(rel, read(rel)).get(rel)!;
+  const textures = new Set<THREE.Texture>();
+  const retired = new Set<THREE.Material>();
+  function release() {
+    retired.forEach(m => m.dispose());
+    retired.clear();
+  }
+  let closed = false;
+  async function read(rel: string) {
+    const scene = rel === boxsterPanels || rel === leftDoorUrl || rel === selectorUrl || rel === steerUrl
+      ? (await new GLTFLoader().loadAsync(rel)).scene
+      : await parseScene(rel, readGlb);
+    const materials = new Set<THREE.Material>();
+    scene.traverse(o => {
+      if (o instanceof THREE.Mesh) for (const mat of materialsOf(o)) materials.add(mat);
+    });
+    for (const mat of materials) for (const value of Object.values(mat)) {
+      if (!(value instanceof THREE.Texture)) continue;
+      if (closed) value.dispose();
+      else textures.add(value);
+    }
+    return scene;
+  }
+  return {
+    release,
+    prefetch: (rel: string) => { void cached(rel).catch(() => {}); },
+    plates: [] as THREE.BufferGeometry[],
+    retire(root: THREE.Group, switching: boolean) {
+      release();
+      disposeObject(root, !closed && switching ? retired : undefined);
+    },
+    async load(rel: string, editable: boolean) {
+      if (!reuse) return read(rel);
+      const scene = (await cached(rel).catch(error => { pending.delete(rel); throw error; })).clone(true);
+      if (editable) scene.traverse(o => {
+        if (o instanceof THREE.Mesh) o.geometry = o.geometry.clone();
+      });
+      return scene;
+    },
+    dispose() {
+      closed = true;
+      release();
+      pending.clear();
+      textures.forEach(texture => texture.dispose());
+      textures.clear();
+    },
+  };
+}
+
+function bindAssembly(o: THREE.Object3D, id: string) {
+  o.userData.assemblyId = id;
+  if (o instanceof THREE.Mesh || o.userData.garagePartName) o.userData.baseLocal ??= placement(o);
 }
 
 function meshStateLayerId(assembly: {
@@ -1225,20 +1368,13 @@ function applyMeshStateToWrap(
     if (!mesh.isMesh && !mesh.userData.garagePartName) return;
     const part = namedPartRoot(mesh);
     if (part && part !== mesh) return;
-    if (!mesh.userData.baseLocal) {
-      mesh.userData.baseLocal = {
-        position: mesh.position.clone(),
-        rotation: mesh.rotation.clone(),
-        scale: mesh.scale.clone(),
-      };
-    }
-    const bl = mesh.userData.baseLocal as BasePlacement;
+    const bl: BasePlacement = mesh.userData.baseLocal ??= placement(mesh);
     mesh.position.copy(bl.position);
     mesh.rotation.copy(bl.rotation);
     mesh.scale.copy(bl.scale);
     const name = meshLabel(mesh);
     const entry = meshLayer?.meshes?.[name];
-    applyManualTransform(mesh, entry?.transform ?? null);
+    if (!mesh.userData.coolingDatum) applyManualTransform(mesh, entry?.transform ?? null);
     if (hideSet.has(mesh.name) || hideSet.has(name)) {
       mesh.visible = false;
       return;
@@ -1257,15 +1393,11 @@ type LayerEntry = {
 type Runtime = {
   pickRoot: THREE.Object3D;
   bases: Map<string, ShadeBase>;
-  applyHighlights: () => void;
+  applyHighlights: (selectionOnly?: boolean) => void;
   layerEntries: Map<string, LayerEntry>;
   bodyWrap: THREE.Group | null;
-  /** Single-model adjustable root (TRS from previewTransforms[singleAssetId]). */
-  singleWrap: THREE.Group | null;
-  singleAssetId: string | null;
-  flowRoot: THREE.Group | null;
+  invalidate: () => void;
   ghostBodyTf: XrayTransform | null;
-  ghostOpacity: number;
   reapplyTransforms: (
     preview: Readonly<Record<string, XrayTransform>> | null | undefined,
     meshState?: XrayMeshState | null,
@@ -1276,12 +1408,6 @@ type Runtime = {
     exteriorZone: ExteriorZoneId,
     interiorZone: InteriorZoneId,
   ) => void;
-  /** 车库透视：不拆 WebGL，按需灌机械层 */
-  loadGarageMech?: (
-    onProgress?: (done: number, total: number) => void,
-  ) => Promise<void>;
-  unloadGarageMech?: () => void;
-  frameFocus: (objects: THREE.Object3D[]) => void;
   frameLook: (
     target: [number, number, number],
     eye: [number, number, number],
@@ -1296,12 +1422,187 @@ type Runtime = {
   gizmoDragging: () => boolean;
 };
 
+const orvrOption = { code: "664", name: "ORVR 加油油气回收" };
+
+function FrontConfiguration({ fit, selected, onChange, orvr, onOrvrChange, xyb, onXybChange, batteryPr, onBatteryPrChange }: {
+  batteryPr: string;
+  onBatteryPrChange?: (pr:string) => void;
+  xyb: boolean;
+  onXybChange?: (enabled:boolean) => void;
+  orvr: boolean;
+  onOrvrChange?: (enabled:boolean) => void;
+  fit: FrontFit;
+  selected: string | null;
+  onChange: (fit: FrontFit) => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [inch, setInch] = useState<number | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const arrow = useRef<HTMLButtonElement>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  function cancelClose() {
+    window.clearTimeout(closeTimer.current);
+  }
+  function collapse() {
+    cancelClose();
+    setEditing(null);
+    setExpanded(false);
+  }
+  function reveal() {
+    cancelClose();
+    setExpanded(true);
+  }
+  useEffect(() => cancelClose, []);
+  const rows = modelEquipment(fit, selected);
+  const batteries=onBatteryPrChange?batteryChoices(fit.version==="spyder"):[];
+  const current=onBatteryPrChange?batterySpec(fit.version==="spyder",batteryPr):undefined;
+  if(current)rows.push(current);
+  const extras = [
+    { ...orvrOption, enabled: orvr, change: onOrvrChange },
+    { code: "XYB", name: "铝质外观燃油箱盖", enabled: xyb, change: onXybChange },
+  ].filter(option => option.change);
+  for (const option of extras) if (option.enabled) rows.push(option);
+  const fixedWheel = equipmentChoices.some(({ code }) =>
+    Object.hasOwn(wheels, code) && wheelAllowed(fit, code) && code !== wheelCode(fit)
+  ) ? null : wheelCode(fit);
+  const fixed = (code: string) => code === fixedWheel || code === "250" || code === "480";
+  const toggler = useRef<HTMLButtonElement | null>(null);
+  function toggle(code: string, button: HTMLButtonElement) {
+    setInch(null);
+    toggler.current = button;
+    setEditing(editing === code ? null : code);
+  }
+  useEffect(() => {
+    if (editing !== null) panel.current?.querySelector<HTMLButtonElement>(".front981-options button")?.focus({ preventScroll: true });
+  }, [editing]);
+  const wheelMenu = editing && isWheel(editing);
+  const options = current && editing===current.code ? batteries : [...equipmentChoices, ...extras.filter(option => !option.enabled)];
+  const choices = options.filter(({ code }) => (wheelMenu || !rows.some(row => row.code === code)) &&
+    (code !== "113" && code !== "484" || (fit.northAmerica && editing !== "553")) &&
+    guardAllowed(fit,code) && steerAllowed(fit,code) && trimAllowed(fit,code) && consolePadAllowed(fit,code) && (code !== "XHG" || fit.version !== "spyder") &&
+    (code !== "XLU" && code !== "074" || fit.version === "spyder") &&
+    (code !== "086" || fit.version !== "spyder") &&
+    (code !== "XLM" || fit.version === "spyder") && (code !== "XLN" || fit.version !== "spyder") &&
+    (code !== "P06" || allowsComfortSeat(fit)) &&
+    (code !== "541" && code !== "583" || fit.version !== "spyder") &&
+    (code !== "IY1" && code !== "IY2" || fit.version !== "spyder" && (fit.year === 2014 || fit.year === 2015)) &&
+    (code !== "788" || slushAvailable(fit)) && wheelAllowed(fit, code) &&
+    !(code === "XLF" && (fit.version === "spyder" || (fit.version === "boxster-sport" && fit.inlet === "011"))) &&
+    (!wheelMenu || (isWheel(code) && (!inch || wheels[code].inch === inch))) &&
+    !((fit.version === "spyder" || fit.blackPack) && (code === "546" || code === "547")) &&
+    !(fit.version === "spyder" && ["648", "656", "551", "255", "257", "258", "259", "260", "261", "625", "153", "456", "635", "636", "638", "075", "601", "603", "-601,-603,-620"].includes(code)) &&
+    !(fit.version !== "spyder" && (code === "800" || code === "7X9" || code === "581")) &&
+    !(fit.version === "boxster-sport" && fit.inlet === "XAT" && code === "605"));
+
+  useEffect(() => {
+    if (!expanded) return;
+    const close = (e: PointerEvent) => {
+      if (!panel.current?.contains(e.target as Node)) collapse();
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [expanded]);
+
+  function apply(remove: string | null, add: string | null) {
+    setEditing(null);
+    if(current && remove===current.code){
+      onBatteryPrChange?.(add??"195");
+      return;
+    }
+    for (const { code, change } of extras) {
+      if (remove !== code && add !== code) continue;
+      change?.(add === code);
+      if (remove === code) remove = null;
+      if (add === code) add = null;
+    }
+    if (!remove && !add) return;
+    onChange(editEquipment(fit, remove, add));
+  }
+
+  return (
+    <div className="front981-config" data-expanded={expanded} ref={panel}
+      onPointerEnter={event => { if (event.pointerType !== "touch") reveal(); }}
+      onPointerLeave={event => {
+        // Bridge the gap to the separate options menu, without trapping mouse focus.
+        if (event.pointerType === "touch") return;
+        cancelClose();
+        closeTimer.current = window.setTimeout(collapse, 280);
+      }}
+      onKeyDown={event => {
+        cancelClose();
+        if (event.key !== "Escape") return;
+        if (editing !== null) {
+          setEditing(null);
+          toggler.current?.focus({ preventScroll: true });
+        } else {
+          collapse();
+          arrow.current?.focus({ preventScroll: true });
+        }
+      }}
+      onBlur={event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) collapse();
+      }}>
+      <button type="button" className="front981-arrow" ref={arrow}
+        aria-label="车辆配置" aria-expanded={expanded}
+        onClick={expanded ? collapse : reveal}>
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="m3.5 6 4.5 4.5 4.5-4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {fit.version === "boxster" && !fit.blade && <p className="muted" data-front-style="boxster">普通版前包围 · 008/009 未选</p>}
+      <ul aria-label="车辆配置" aria-live="polite">
+        {rows.map(({ code, name }) => (
+          <li key={code} data-code={code}>
+            <button type="button" className="front981-edit" disabled={fixed(code)}
+              aria-label={fixed(code) ? `${code} ${name}（固定）` : `修改 ${code} ${name}`}
+              aria-expanded={editing === code} onClick={event => toggle(code, event.currentTarget)}>
+              <b>{code === "-601,-603,-620" ? "无" : wheelPrLabel(code)}</b> <span>{name}</span>
+            </button>
+            {!fixed(code) && code!=="195" && <button type="button" className="front981-remove" aria-label={`删除 ${code} ${name}`}
+              onClick={() => apply(code, null)}>−</button>}
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="front981-add" aria-label="添加配置" aria-expanded={editing === ""}
+        onClick={event => toggle("", event.currentTarget)}>+</button>
+      {editing !== null && (
+        <div className="front981-options" role="group" aria-label={editing ? "修改配置" : "新增配置"}>
+          {wheelMenu && <div role="group" aria-label="按轮胎尺寸筛选轮毂" style={{ display: "flex" }}>
+            {[18, 19, 20].map(size => {
+              const available = equipmentChoices.some(({ code }) =>
+                isWheel(code) && wheels[code].inch === size && wheelAllowed(fit, code));
+              return available && <button type="button" key={size} aria-pressed={inch === size}
+                style={{ display: "block", background: inch === size ? "#eee" : undefined }}
+                onClick={() => setInch(inch === size ? null : size)}>{size} 寸</button>;
+            })}
+          </div>}
+          {choices.map(({ code, name }) => (
+            <button type="button" key={code} data-value={code} aria-current={code === editing || undefined} onClick={() => apply(editing || null, code)}>
+              <b>{code === "-601,-603,-620" ? "无" : wheelPrLabel(code)}</b> <span>{name}{code === editing && " ✓"}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function LocatorGlbViewer({
   glbRel = null,
   singleAssetId = null,
   layers = null,
   ghostBody = null,
   showGhostBody = true,
+  standardFront = false,
+  frontFit = defaultFrontFit,
+  batteryPr = "195",
+  onBatteryPrChange,
+  xyb = false,
+  onXybChange,
+  orvr = false,
+  onOrvrChange,
+  onFrontFitChange,
   garageViewMode = null,
   garageStructure = "all",
   garageFlows = null,
@@ -1309,6 +1610,7 @@ export function LocatorGlbViewer({
   interiorZone = "all",
   readGlb,
   selectedMeshName,
+  selectedLampRegion,
   linkedMeshNames,
   selectedAssemblyId = null,
   previewTransforms = null,
@@ -1319,6 +1621,7 @@ export function LocatorGlbViewer({
   interiorHex = null,
   interiorSpec = null,
   interiorModelLinks = EMPTY_INTERIOR_LINKS,
+  removedLinkIds,
   hideSoftTop = false,
   interiorFillLight = false,
   onMeshesReady,
@@ -1338,52 +1641,31 @@ export function LocatorGlbViewer({
     total: number;
   } | null>(null);
   const [viewerError, setViewerError] = useState<string | null>(null);
-  const pickRef = useRef(onPickMesh);
-  pickRef.current = onPickMesh;
-  const pickEmptyRef = useRef(onPickEmpty);
-  pickEmptyRef.current = onPickEmpty;
-  const meshesReadyRef = useRef(onMeshesReady);
-  meshesReadyRef.current = onMeshesReady;
-  const gizmoChangeRef = useRef(onGizmoTransformChange);
-  gizmoChangeRef.current = onGizmoTransformChange;
-  const gizmoEnabledRef = useRef(gizmoEnabled);
-  gizmoEnabledRef.current = gizmoEnabled;
-  const selectedRef = useRef(selectedMeshName);
-  selectedRef.current = selectedMeshName;
-  const linkedRef = useRef(linkedMeshNames);
-  linkedRef.current = linkedMeshNames;
-  const selectedAsmRef = useRef(selectedAssemblyId);
-  selectedAsmRef.current = selectedAssemblyId;
-  const linkedAsmRef = useRef(linkedAssemblyIds);
-  linkedAsmRef.current = linkedAssemblyIds;
-  const previewRef = useRef(previewTransforms);
-  previewRef.current = previewTransforms;
-  const meshStateRef = useRef(previewMeshState);
-  meshStateRef.current = previewMeshState;
-  const bodyPaintRef = useRef(bodyPaintHex);
-  bodyPaintRef.current = bodyPaintHex;
-  const bodyPaintPbrRef = useRef(bodyPaintPbr);
-  bodyPaintPbrRef.current = bodyPaintPbr;
-  const softTopRef = useRef(softTopHex);
-  softTopRef.current = softTopHex;
-  const interiorRef = useRef(interiorHex);
-  interiorRef.current = interiorHex;
-  const reviewedInteriorRef = useRef<ReviewedInterior>({ interior: interiorSpec, links: interiorModelLinks });
-  reviewedInteriorRef.current = { interior: interiorSpec, links: interiorModelLinks,
-    paint: bodyPaintHex ? { hex: bodyPaintHex, pbr: bodyPaintPbr ?? { metalness: 0, roughness: 0.3 } } : undefined };
-  const hideSoftTopRef = useRef(hideSoftTop);
-  hideSoftTopRef.current = hideSoftTop;
-  const fillLightRef = useRef(interiorFillLight);
-  fillLightRef.current = interiorFillLight;
-  const garageModeRef = useRef(garageViewMode);
-  garageModeRef.current = garageViewMode;
-  const garageStructureRef = useRef(garageStructure);
-  garageStructureRef.current = garageStructure;
-  const exteriorZoneRef = useRef(exteriorZone);
-  exteriorZoneRef.current = exteriorZone;
-  const interiorZoneRef = useRef(interiorZone);
-  interiorZoneRef.current = interiorZone;
+  const frontVersion = frontFit.version;
+  const retainedView = useRef<{ target: THREE.Vector3; eye: THREE.Vector3 } | null>(null);
+  const snapshot = {
+    pick: onPickMesh, pickEmpty: onPickEmpty, meshesReady: onMeshesReady, gizmoChange: onGizmoTransformChange,
+    gizmoConfig: { enabled: gizmoEnabled, assemblyId: gizmoAssemblyId, meshName: gizmoMeshName, mode: gizmoMode },
+    lamp: selectedLampRegion, selected: selectedMeshName, linked: linkedMeshNames,
+    selectedAsm: selectedAssemblyId, linkedAsm: linkedAssemblyIds, preview: previewTransforms, meshState: previewMeshState,
+    bodyPaint: bodyPaintHex, bodyPaintPbr, softTop: softTopHex, interior: interiorHex, hideSoftTop, fillLight: interiorFillLight,
+    garageMode: garageViewMode, fit: frontFit, orvr, xyb, batteryPr, garageStructure, exteriorZone, interiorZone,
+    removedLinkIds,
+    reviewedInterior: { fit: frontFit, interior: interiorSpec, links: interiorModelLinks,
+      paint: bodyPaintHex ? { hex: bodyPaintHex, pbr: bodyPaintPbr ?? { metalness: 0, roughness: 0.3 } } : undefined },
+  };
+  const live = useRef(snapshot);
+  live.current = snapshot;
+  function tint(root: THREE.Object3D, bases: Map<string, ShadeBase>, ghost = false) {
+    const { bodyPaint, softTop, bodyPaintPbr, interior, reviewedInterior } = live.current;
+    applyGhostVehiclePaint(root, bodyPaint, softTop, bases, ghost, bodyPaintPbr);
+    applyInteriorLeatherTint(root, interior, bases, reviewedInterior);
+  }
   const runtimeRef = useRef<Runtime | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const stageRef = useRef<{
+    scene: THREE.Scene; camera: THREE.PerspectiveCamera; environment?: THREE.WebGLRenderTarget;
+  } | null>(null);
 
   const garageUnified = garageViewMode != null;
   // layers!=null → X-ray 模式（可为空：仅幽灵壳）；车库统一场景强制 X-ray 加载路径
@@ -1399,49 +1681,63 @@ export function LocatorGlbViewer({
     ? (layers ?? [])
         .map(
           (l) =>
-            `${l.id}:${l.glbRel}:${l.hotspot3d}:${l.carSpace}:${l.worldScale}:${l.bilateral ? 1 : 0}`,
+            `${l.id}:${l.glbRel}:${l.present}:${l.revision}:${l.bytes}:${l.hotspot3d}:${l.carSpace}:${l.worldScale}:${l.bilateral ? 1 : 0}`,
         )
         .join("|")
     : "";
   const ghostKey =
     showGhostBody && ghostBody?.present
-      ? `${ghostBody.rel}:${ghostBody.opacity}`
+      ? `${ghostBody.rel}:${ghostBody.revision}:${ghostBody.bytes}:${ghostBody.opacity}`
       : "";
   const flowsKey = garageFlows?.map((f) => f.id).join("|") ?? "";
 
+  const sources = useRef<ReturnType<typeof sceneSources> | null>(null);
+  useEffect(() => {
+    const store = sceneSources(readGlb, garageUnified && standardFront);
+    sources.current = store;
+    return () => { store.dispose(); sources.current = null; };
+  }, [readGlb, garageUnified, standardFront, ghostKey, layersKey, glbRel, singleAssetId, hasContent]);
+
   useEffect(() => {
     const host = hostRef.current;
+    if (garageUnified) live.current.meshesReady?.({}, new Map());
     if (!host || !hasContent) return;
 
     let disposed = false;
-    const objectUrls: string[] = [];
     const bases = new Map<string, ShadeBase>();
+    const store = sources.current!;
     const worldRoot = new THREE.Group();
     worldRoot.name = "locatorWorld";
 
-    const scene = new THREE.Scene();
+    const stage: NonNullable<typeof stageRef.current> = stageRef.current ??= {
+      scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(45, 1, 0.01, 200),
+    };
+    const { scene, camera } = stage;
     scene.background = new THREE.Color(0x2a2826);
     scene.add(worldRoot);
 
-    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 200);
+    camera.near = 0.01;
+    camera.far = 200;
     camera.position.set(1.2, 0.9, 1.6);
 
-    const presentMechCount =
-      layers?.filter((l) => l.present).length ?? 0;
-    /** 多于 2 层时主循环不灌满，改走渐进 loadGarageMech（含 Locator / 微调窗） */
-    const deferManyMech = presentMechCount > 2;
+    const present = layers?.filter(l => l.present) ?? [];
+    const deferManyMech = present.length > 2;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = rendererRef.current ??= new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
-    const room = new RoomEnvironment();
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const environment = pmrem.fromScene(room);
-    scene.environment = environment.texture;
-    room.dispose();
-    pmrem.dispose();
+    function lightEnvironment() {
+      const room = new RoomEnvironment();
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const target = pmrem.fromScene(room);
+      scene.environment = target.texture;
+      room.dispose();
+      pmrem.dispose();
+      return target;
+    }
+    stage.environment ??= lightEnvironment();
     host.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -1457,7 +1753,7 @@ export function LocatorGlbViewer({
     transformControls.addEventListener("objectChange", () => {
       const obj = transformControls.object;
       if (!obj || !gizmoAssembly) return;
-      gizmoChangeRef.current?.(
+      live.current.gizmoChange?.(
         gizmoAssembly,
         readManualTransform(obj),
         gizmoMesh,
@@ -1478,12 +1774,55 @@ export function LocatorGlbViewer({
     const rim = new THREE.DirectionalLight(0xffe6c8, 0.35);
     rim.position.set(0.2, 1.5, -2.5);
     scene.add(rim);
-    // ponytail: cabin fill — one point light; ceiling ≈ intensity 0.9
-    const cabinFill = new THREE.PointLight(0xfff2e0, fillLightRef.current ? 0.9 : 0, 8, 2);
+    const cabinFill = new THREE.PointLight(0xfff2e0, live.current.fillLight ? 0.9 : 0, 8, 2);
     cabinFill.position.set(0, 0.55, 0.1);
     cabinFill.name = "cabinFill";
     scene.add(cabinFill);
 
+    const partitions = new WeakMap<THREE.BufferGeometry, {
+      points: THREE.BufferAttribute; version: number; index: THREE.BufferAttribute | null; revision: number; bounds: THREE.Box3[];
+    }>();
+    const localRay = new THREE.Ray(), inverse = new THREE.Matrix4(), vertex = new THREE.Vector3();
+    function collectHits(mesh: THREE.Mesh, hits: THREE.Intersection[]) {
+      if (!mesh.layers.test(raycaster.layers)) return;
+      const g: THREE.BufferGeometry = mesh.geometry, points = g.attributes.position, index = g.index;
+      const count = index?.count ?? points?.count;
+      if (count < 12000 || !(points instanceof THREE.BufferAttribute) || !g.boundingBox ||
+          mesh.raycast !== THREE.Mesh.prototype.raycast || mesh.morphTargetInfluences || Array.isArray(mesh.material) ||
+          g.drawRange.start !== 0 || g.drawRange.count !== Infinity) {
+        mesh.raycast(raycaster, hits);
+        return;
+      }
+      localRay.copy(raycaster.ray).applyMatrix4(inverse.copy(mesh.matrixWorld).invert());
+      if (!localRay.intersectsBox(g.boundingBox)) return;
+      const stride = 192, revision = index?.version ?? 0;
+      let cache = partitions.get(g);
+      if (!cache || cache.points !== points || cache.version !== points.version || cache.index !== index || cache.revision !== revision) {
+        const bounds: THREE.Box3[] = [];
+        for (let start = 0; start < count; start += stride) {
+          const box = new THREE.Box3();
+          for (let j = start, end = Math.min(start + stride, count); j < end; j++) {
+            box.expandByPoint(vertex.fromBufferAttribute(points, index ? index.getX(j) : j));
+          }
+          bounds.push(box);
+        }
+        partitions.set(g, cache = { points, version: points.version, index, revision, bounds });
+      }
+      try {
+        for (let i = 0; i < cache.bounds.length; i++) {
+          if (!localRay.intersectsBox(cache.bounds[i])) continue;
+          g.setDrawRange(i * stride, stride);
+          mesh.raycast(raycaster, hits);
+        }
+      } finally {
+        g.setDrawRange(0, Infinity);
+      }
+    }
+    for (const light of scene.children) {
+      if (light instanceof THREE.Light) {
+        for (const layer of doorLayers) light.layers.enable(layer);
+      }
+    }
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
 
@@ -1493,47 +1832,375 @@ export function LocatorGlbViewer({
     const loadFlows =
       Boolean(garageFlows?.length) && !garageUnified && !deferManyMech;
 
-    function applyHighlights() {
-      const selected = selectedRef.current;
-      const linked = linkedRef.current;
-      const selAsm = selectedAsmRef.current;
-      const linkedAsms = linkedAsmRef.current;
-      worldRoot.traverse((o) => {
+    let lampRegions: ReturnType<typeof prepareLampRegions>;
+    const rearLamps = new Map<string, string>();
+    const exteriorPeer = (name: string) => rearLamps.get(name) ?? tireLayers.get(name)?.peer ?? towLayers.get(name)?.peer;
+    const rearFinishes: Array<(fit: FrontFit) => void> = [];
+    let rearLampLenses: ReadonlyMap<string, string> = new Map();
+    let lampFocus: LampHit | undefined;
+    const exteriorMeshes = new Map<string, THREE.Mesh[]>();
+    let lastBody: THREE.Mesh[] | undefined;
+    const bumperGroups = new Map<string, THREE.Mesh[]>();
+    let lastBumper: string | undefined, lastZone: ExteriorZoneId | false | undefined;
+    let lastLamp: string | null = null, lastFit: FrontFit | undefined;
+    function electronicEnd() {
+      const key = live.current.selected?.slice(frontPrefix.length);
+      if (key === "bayFanL" || key === "bayFanR") return key;
+      return key === "rearCamera" || key === "rearPlug" ? "camera" : key?.startsWith("rear") ? "rear" : "front";
+    }
+    function paintTrim(mat: THREE.MeshStandardMaterial, painted: boolean, color: number, roughness: number, metalness = 0.04) {
+      const { bodyPaint, bodyPaintPbr } = live.current;
+      mat.map = null;
+      mat.color.set(painted ? bodyPaint ?? 0x838689 : color);
+      mat.roughness = painted ? bodyPaintPbr?.roughness ?? 0.48 : roughness;
+      mat.metalness = painted ? bodyPaintPbr?.metalness ?? 0.04 : metalness;
+    }
+    let cluster: ReturnType<typeof prepareCluster>;
+    let trim: ReturnType<typeof prepareTrim> | undefined;
+    let updateStorage: ReturnType<typeof prepareStorage>;
+    let updateShift: ReturnType<typeof prepareShift>;
+    let updateMedia: ReturnType<typeof prepareMedia>;
+    let advanceDoor: ReturnType<typeof prepareDoors> | undefined;
+    const viewingDoor = () => !!advanceDoor && live.current.garageMode === "interior" && live.current.interiorZone === "door-trim";
+
+    function applyHighlights(selectionOnly = false) {
+      updateMedia?.(live.current.fit);
+      updateShift?.(live.current.fit);
+      updateStorage?.(live.current.fit);
+      trim?.update(live.current.fit);
+      cluster?.update(live.current.fit);
+      const doorView = viewingDoor();
+      const cabinAll = !!advanceDoor && live.current.garageMode === "interior" && live.current.interiorZone === "all";
+      invalidate();
+      const { selected, selectedAsm: selAsm, linked, linkedAsm: linkedAsms, fit, garageMode, garageStructure, exteriorZone, lamp: region } = live.current;
+      const mechanical=garageMode==="xray" && garageStructure==="mechanical";
+      const showAll=garageMode==="xray" && garageStructure==="all";
+      const mechanicalView = garageMode === "xray" && garageStructure !== "cooling";
+      if (mechanicalView || (garageMode === "exterior" && exteriorZone === "all")) {
+        fitExhaust?.(fit);
+        fitRearHubs?.(fit, bodyWrap);
+      }
+      if (mechanicalView) {
+        sizeBrakes?.(fit);
+        fitServoVacuum?.(fit.version==="spyder");
+        fitRearDrive?.(fit);
+      }
+      const units = garageMode === "xray" && garageStructure === "electronics";
+      if (selectionOnly && selected && units) {
+        const end = electronicEnd();
+        if (framed !== end) frameWorld(worldRoot);
+        framed = end;
+      }
+      const exterior = garageMode === "exterior" && exteriorZone;
+      const frontSet = standardFront && exterior === "front-bumper" ? frontKeys(fit) : null;
+      const shared = exterior === "all" ? sharedExteriorLayers() : [];
+      const wholePart = selAsm === "body" && exterior === "all" && selected;
+      const lamp = wholePart && lampRegions?.choices.has(selected) ? lampRegions : null;
+      const previousFocus = lampFocus;
+      lampFocus = lamp && region && /^(mount|hood|beam|turn|high|flash|vent|project|ballast|level|servo|lead)/.test(region) ? region : undefined;
+      const isolated = wholePart && !linked?.size && !linkedAsms?.size;
+      const sameFit = selectionOnly && lastFit === fit && lastZone === exterior;
+      const empty = !selected && !selAsm && !linked?.size && !linkedAsms?.size;
+      const bumper = standardFront && (frontSet || exterior === "rear-bumper");
+      const bumperKey = bumper && (empty || (selAsm === "body" && !linked?.size && !linkedAsms?.size &&
+        selected?.startsWith(frontSet ? frontPrefix : "Rear981__"))) ? selected ?? "" : undefined;
+      const previous = lastBumper;
+      const partial = sameFit && bumperKey !== undefined && previous !== undefined;
+      lastBumper = bumperKey;
+      lastZone = exterior;
+      if (!partial) bumperGroups.clear();
+      const prior = lastBody;
+      const current = isolated && !lamp ? exteriorMeshes.get(rearBucket(selected)) :
+        empty && exterior === "all" ? [] : undefined;
+      const local = sameFit && isolated && lamp && lastLamp === selected && !!previousFocus === !!lampFocus;
+      lastBody = current;
+      lastLamp = isolated && lamp ? selected : null;
+      lastFit = fit;
+      const highlight = (o: THREE.Object3D) => {
         const mesh = o as THREE.Mesh;
         if (!mesh.isMesh) return;
         const base = bases.get(mesh.uuid);
         if (!base) return;
-        const name = meshLabel(mesh);
+        const body = standardFront && mesh.userData.assemblyId === "body";
+        const front = body && exterior === "front-bumper";
+        const electronics = body && (units || showAll);
+        const whole = body && exterior === "all";
+        if ((whole && shared.some(group => group.replaced.includes(mesh.name))) ||
+            (body && garageMode === "interior" && isDoorPane(mesh.name))) {
+          mesh.visible = false;
+          markZonePick(mesh, false);
+          return;
+        }
+        // The folded and raised roofs are two states, never two stacked hoods.
+        if (body && mesh.name === foldedRoof) {
+          mesh.visible = garageMode !== "exterior" && !(garageMode === "interior" &&
+            (live.current.interiorZone === "liner" || selected === engineCarpet));
+          if (!mesh.visible) markZonePick(mesh, false);
+          else if (garageMode === "interior") markZonePick(mesh, live.current.interiorZone === "all");
+        }
+        if (mesh.userData.raisedLiner) {
+          mesh.visible = garageMode === "exterior";
+          markZonePick(mesh, false);
+        }
+        if (mesh.userData.badge && garageMode !== "interior") {
+          mesh.visible = badgeVisible(mesh.name, fit);
+          if (mesh.visible) mesh.userData.centerBadge?.(fit);
+        }
+        if (mesh.userData.wholeOnly) {
+          mesh.visible = whole;
+          if (whole) mesh.userData.foldDrive?.(fit.mirrorMode);
+        }
+        if(body && (mechanical || showAll) &&
+            ((sizeBrakes && bodyFrontBrakes.has(mesh.name)) || (fitRearHubs && bodyRearBrakes.has(mesh.name))) &&
+            layerEntries.get("pm-suspension")?.wrap.visible)mesh.visible=false;
+        if (mesh.userData.axleBrace && garageMode === "xray" && layerEntries.get("pm-suspension")?.wrap.visible)
+          mesh.visible = false;
+        const unit = electronics && mesh.userData.lampControl;
+        const hiddenPart = mesh.userData.lampService;
+        if (mesh.userData.lampSeal || hiddenPart) {
+          mesh.visible = !!(whole || unit) && lampRegionAvailable(hiddenPart ?? mesh.userData.lampSeal, fit);
+          markZonePick(mesh, mesh.visible);
+        }
+        if (whole && (lampFocus || previousFocus)) shell(mesh, base, lampFocus && hiddenPart !== lampFocus ? 0.065 : null);
+        if (whole && mesh.userData.coveredHandle) shell(mesh, base, fit.keyless && selected === mesh.userData.coveredHandle ? 0.08 : null);
+        const target = mesh.userData.front981 as string | undefined;
+        const key = target?.slice(frontPrefix.length);
+        const coolerSupport = body && frontVersion === "spyder" && garageMode === "xray" &&
+          (garageStructure === "cooling" || showAll) && (key === "radFrame" || key === "pivot");
+        const aft = key?.startsWith("rear");
+        const fan = key === "bayFanL" || key === "bayFanR";
+        const electronic = key != null && (fan || aft || electronicKeys.has(key));
+        const installedElectronic = (fan && whole) || (key === "accSensor" && fit.acc && (front || whole)) ||
+          (front && (key === "sideBulb" || key === "sideSocket")) ||
+          (mesh.userData.frontTip === true && fit.park && (front || (whole && key === "sensorInner")));
+        const lampContext = electronics && (
+          ((key === "drlL" || key === "drlR") && frontPartVisible(mesh, key, fit) && selected === frontPrefix + "drlModule" + key.slice(-1)) ||
+          ((key === "repeaterL" || key === "repeaterR") &&
+            (selected === frontPrefix + "sideBulb" || selected === frontPrefix + "sideSocket"))
+        );
+        const active = electronics ? electronic || !!unit : body && key != null && !!frontSet?.has(key);
+        const rear = body && exterior === "rear-bumper";
+        const rearName = rear ? rearKey(mesh.name, fit) : null;
+        const raw = meshLabel(mesh);
+        const cabinDoor = cabinAll && body && (mesh.userData.door981 || doorExterior(mesh.name) && mesh.name);
+        const doorRef = cabinDoor ? allDoorOwner(raw,live.current.reviewedInterior.links,live.current.removedLinkIds) ?? cabinDoor :
+          doorView && body && mesh.userData.door981;
+        const owner = body ? centerOwner(raw,live.current.reviewedInterior.links,fit,live.current.removedLinkIds) :
+          standardFront && mesh.userData.assemblyId==="pm-fuel" ? exhaustOwner(raw,live.current.reviewedInterior.links,live.current.removedLinkIds) : raw;
+        const variant = body ? pocketVisible(raw,fit) ?? controlVisible(raw,fit) ?? stalkVisible(raw,fit) ?? pedalVisible(raw,fit) ??
+          (mesh.userData.bankRoof ? fit.version !== "spyder" : undefined) ??
+          mesh.userData.roofVisible?.(fit) ?? mesh.userData.mirrorVisible?.(fit) ?? mesh.userData.stalkVisible?.(fit) ?? mesh.userData.steerVisible?.(fit) : undefined;
+        if (body && (mesh.userData.shiftPDK !== undefined || variant !== undefined)) {
+          mesh.visible = variant ?? (mesh.userData.shiftPDK === (fit.version !== "spyder"));
+          markZonePick(mesh, mesh.visible && garageMode === "interior" && (cabinAll || live.current.interiorZone === "console"));
+        }
+        mesh.userData.placeSwitch?.(!!fit.chrono);
+        if (mesh.userData.chronoIndexCount) {
+          mesh.geometry.setDrawRange(0,fit.chrono ? mesh.userData.chronoIndexCount : Infinity);
+        }
+        if (body && (owner === timer || mesh.userData.chronoSurround || mesh.userData.centerDetail)) {
+          mesh.visible = owner === timer || mesh.userData.chronoSurround ? !!fit.chrono : !fit.chrono;
+          markZonePick(mesh, mesh.visible && garageMode === "interior" && (cabinAll || live.current.interiorZone === "console"));
+        }
+        const floorMat = body && isFloorMat(raw);
+        const trimVisible = body ? (flapOwner(raw) ? fit.version !== "spyder" : gpsVisible(raw,fit) ?? windVisible(raw,fit)) : undefined;
+        if (trimVisible !== undefined || floorMat || (body && isFloorNet(raw))) {
+          mesh.visible = trimVisible ?? (floorMat ? !!fit.floorMats : hasFloorNet(fit));
+          markZonePick(mesh, mesh.visible && garageMode === "interior" && (cabinAll || live.current.interiorZone === "liner"));
+        }
+        const trimTint = body && (floorColour(raw,fit) ?? rearTrimColour(raw,fit));
+        if (body && cabinBackdrop(raw)) markZonePick(mesh, false);
+        const name = doorRef || (whole ? rearExteriorRef(meshLabel(mesh), fit) : rearName ?? (active && target ? target : owner));
+        const grille = whole && !!mesh.userData.exteriorGrille;
+        if (mesh.userData.frontBlank) {
+          const back = mesh.userData.grilleBack;
+          mesh.visible = units
+            ? !!lampRegions?.choices.has(mesh.name) && lampRegionAvailable("ballastL",fit)
+            : !front && !(whole && (back === "side" || back === "centre" && (frontVersion === "boxster" || fit.middle)));
+          if (!mesh.visible) markZonePick(mesh, false);
+        }
+        const patch = mesh.userData.frontPatch as "washer" | "park" | undefined;
+        if (patch) {
+          mesh.visible = !fit[patch] || !(front || (whole && patch === "park"));
+          if (whole && patch === "park") markZonePick(mesh, mesh.visible);
+        }
+        if (electronic) {
+          mesh.visible = aft ? electronics && rearPark(fit) &&
+            (fit.camera || key === "rearPdc" || key === "rearSeal") : installedElectronic || (electronics && (!key?.startsWith("drl") || frontPartVisible(mesh, key, fit)));
+          markZonePick(mesh, electronics && mesh.visible);
+        } else if (mesh.userData.frontSupplement) {
+          const plate = key?.startsWith("plate");
+          mesh.visible = coolerSupport || lampContext || ((grille || (front && !mesh.userData.underShield)) && frontPartVisible(mesh, key ?? "", fit) && (!plate || visiblePlate(fit, selected) === key));
+          if (plate && mesh.visible) ensurePlate(mesh, store.plates);
+          markZonePick(mesh, (active || grille) && mesh.visible);
+        }
+        if (front && !mesh.userData.frontSupplement && key?.startsWith("washer")) mesh.visible = fit.washer;
+        let drlKeys: (string | null)[] | undefined;
+        if (frontVersion === "boxster-sport" && lampRegions?.choices.has(mesh.name)) {
+          if (front && hasFrontDrl(fit) && Array.isArray(mesh.material)) {
+            drlKeys = mesh.userData.frontDrlKeys ??= mesh.material.map(mat => {
+              const zone = lampRegions?.get(mat);
+              const id = zone === "lowerL" ? "drlL" : zone === "lowerR" ? "drlR" : null;
+              return id && frontKeys(fit).has(id) ? frontPrefix + id : null;
+            });
+          } else delete mesh.userData.frontDrlKeys;
+        }
+        if (!partial && bumper && body) {
+          const group = rear ? rearName : drlKeys?.some(Boolean) ? "drl" : target;
+          if (group) {
+            const bucket = bumperGroups.get(group);
+            if (bucket) bucket.push(mesh);
+            else bumperGroups.set(group, [mesh]);
+          }
+        }
+        if (front || electronics) markZonePick(mesh, (active || !!drlKeys?.some(Boolean)) && mesh.visible);
         const asmId = (mesh.userData?.assemblyId as string | undefined) ?? null;
         const isGhost = Boolean(mesh.userData?.ghost);
         const asmLinked = Boolean(asmId && linkedAsms?.has(asmId));
-        // mesh 名命中，或仅选中装配时整层高亮，或 OEM 反查的多装配
+        const peer = whole ? exteriorPeer(name) : undefined;
         const isSel =
           (selected != null &&
-            name === selected &&
+            (name === selected || peer === selected) &&
             (!selAsm || asmId === selAsm)) ||
           (selected == null && selAsm != null && asmId === selAsm) ||
           (selected == null && !selAsm && asmLinked);
+        if (rear) {
+          markZonePick(mesh, !!rearName && mesh.visible);
+          shell(mesh, base, !rearName ? 0.055 : selected?.startsWith("Rear981__") && !isSel ? 0.18 :
+            !isSel && rearName.startsWith("Rear981__film") ? 0.16 : null, false);
+        }
+        if (mesh.userData.replacedDoorMesh) {
+          mesh.visible = false;
+          markZonePick(mesh, false);
+          return;
+        }
+        if (mesh.userData.doorDetail) {
+          mesh.visible = doorView || cabinAll || !!mesh.userData.hingeRef ||
+            (garageMode === "interior" && mesh.userData.part === "striker");
+          mesh.userData.doorPaint?.();
+        }
+        if (body && (doorView || cabinDoor || cabinAll && mesh.userData.doorRetired)) {
+          if (mesh.userData.doorRetired) mesh.visible = false;
+          if (doorRef) {
+            mesh.visible = !mesh.userData.doorRetired && doorPartVisible(mesh.userData.door981 ?? doorRef, fit) &&
+              (mesh.userData.spyderOnly === undefined || mesh.userData.spyderOnly === (fit.version === "spyder"));
+            mesh.userData.foldDrive?.(fit.mirrorMode);
+          }
+          markZonePick(mesh, !!doorRef && mesh.visible);
+          shell(mesh, base, doorRef ? null : 0.14);
+        }
+        if (mesh.userData.door981) {
+          mesh.userData.finish981?.(doorView || cabinAll,fit);
+          // Keep the trim in the opaque pass: its stacked surfaces must occlude one another.
+          const reveal = !!doorRef && isSel && !doorOverlay(doorRef);
+          mesh.renderOrder = reveal ? 5 : 0;
+          for (const mat of materialsOf(mesh)) {
+            mat.depthTest = !reveal;
+            if (reveal) surface(mat, 1, true, false);
+          }
+        }
         const isLinked =
-          (linked?.has(name) ?? false) || (asmLinked && !isSel);
-        const mats = Array.isArray(mesh.material)
-          ? mesh.material
-          : mesh.material
-            ? [mesh.material]
-            : [];
-        for (const raw of mats) {
-          const mat = raw as THREE.MeshStandardMaterial;
-          if (!mat || !("emissive" in mat)) continue;
-          // 幽灵壳不还原漆色，但仍必须清/写 emissive，否则换选后旧高亮残留
+          (linked?.has(name) || (peer && linked?.has(peer))) || (asmLinked && !isSel);
+        const mats = materialsOf(mesh);
+        for (let i = 0; i < mats.length; i++) {
+          const mat = mats[i] as THREE.MeshStandardMaterial;
+          if (!mat) continue;
+          if (!("emissive" in mat)) {
+            if (front || electronics) surface(mat, electronics ? GARAGE_XRAY_BODY_OPACITY : base.opacity ?? 1,
+              electronics || !!base.transparent, !electronics);
+            continue;
+          }
+          const { map, transparent, vertexColors } = mat;
+          const drlKey = drlKeys?.[i];
+          const selectedPart = unit ? selected === frontPrefix + unit : drlKey ? selected === drlKey : isSel;
           if (!base.preserve && !isGhost) {
             mat.color.copy(base.color);
             mat.metalness = base.metalness;
             mat.roughness = base.roughness;
             mat.vertexColors = base.vertexColors;
           }
-          if (isSel) {
+          if (mesh.userData.frontAxle) finishFrontAxle(mat,i,mesh,fit);
+          if (standardFront && asmId && isExhaust(asmId,raw)) exhaustFinish(mat,raw,fit);
+          if (mesh.userData.badge) {
+            const gts = frontVersion === "boxster-sport" && fit.inlet === "011";
+            if (selectedPart || gts || frontVersion === "spyder") paintTrim(mat, false, 0x141416, gts && fit.blackPack ? 0.16 : 0.46);
+            else paintTrim(mat, false, 0xdde0e4, 0.29, 0.78);
+          }
+          if (mesh.userData.screenBand) mat.vertexColors = fit.glass === "567";
+          if (mesh.userData.doorTrim) paintTrim(mat, false, fit.blackPack ? 0x101113 : 0x1a1a1a, fit.blackPack ? 0.18 : 0.57);
+          if (mesh.userData.intakeBlade) paintTrim(mat, !fit.blackPack, 0x101113, 0.2);
+          if (mesh.userData.rearSkirt) paintTrim(mat, frontVersion === "boxster-sport" && fit.inlet === "XAT", 0x222324, 0.62, 0);
+          if (key && /^(upper|lower)[LR]$/.test(key)) {
+            if (front || grille) {
+              if (!("frontMap" in mat.userData)) mat.userData.frontMap = mat.map;
+              paintTrim(mat, fit.blade === "008", 0x161719, 0.46);
+            } else {
+              if ("frontMap" in mat.userData) mat.map = mat.userData.frontMap;
+              mat.color.copy(base.color);
+              mat.roughness = base.roughness;
+              mat.metalness = base.metalness;
+            }
+          }
+          if (frontVersion === "boxster-sport" && key && /^(spoiler|spoilerTrim|centre|frame[LR]|insert[LR])$/.test(key)) {
+            const painted = key === "spoiler" ? fit.paintedSpoiler : key === "spoilerTrim" && !fit.blackPack && fit.paintedTrim;
+            const gloss = fit.blackPack && key !== "spoiler" && (!key.startsWith("insert") || fit.park);
+            paintTrim(mat, painted, gloss ? 0x101113 : 0x191a1c, gloss ? 0.2 : 0.54);
+          }
+          if (front || electronics || coolerSupport || installedElectronic) {
+            const contextOnly = !active && !installedElectronic && !drlKey;
+            const dim = contextOnly || (selected?.startsWith(frontPrefix) && !selectedPart);
+            mat.opacity = lampContext ? 0.14 : contextOnly ? (target && (front || coolerSupport) ? 0.12 : 0.055) : dim ? 0.18 : 1;
+            const lens = mesh.userData.repeaterLens === true;
+            const amber = frontVersion === "spyder" ? fit.spyderMarkerUS : fit.amberLens;
+            if (mesh.userData.amberColor !== undefined) {
+              if (amber) mat.color.setHex(mesh.userData.amberColor);
+              else mat.color.copy(base.color);
+            }
+            if (lens && !dim) mat.opacity = amber ? 0.48 : 0.24;
+            mat.transparent = Boolean(dim) || lens;
+            mat.depthWrite = !dim && !lens;
+          }
+          if (mesh.userData.concealedCover || mesh.userData.underShield) {
+            const reveal = selectedPart && whole && selected === name;
+            mesh.renderOrder = reveal ? 1 : 0;
+            mat.depthTest = !reveal;
+            surface(mat, 1, reveal, !reveal);
+          }
+          if (body && raw===gpsRefs[3]) {
+            const inLiner=garageMode==="interior" && (cabinAll || live.current.interiorZone==="liner");
+            const reveal=inLiner && selected===raw && mesh.visible;
+            mesh.renderOrder=reveal?5:0;
+            mat.depthTest=!reveal;
+            if(inLiner)surface(mat,1,reveal,!reveal);
+          }
+          if (trimTint) {
+            mat.color.set(trimTint);
+            trimFinish(raw,mat,fit,bases);
+            if (mat instanceof THREE.MeshPhysicalMaterial) mat.sheenColor.copy(mat.color);
+            if (mat.userData.garageInteriorSurface) mat.userData.garageInteriorSurface.hex = trimTint;
+          }
+          if (body && barShell(raw)) {
+            const finish=barFinish(fit);
+            if (finish==="547") paintTrim(mat,false,0xb5b7ba,.33,.76);
+            else if (finish==="011" || finish==="089") paintTrim(mat,false,0x141416,.24);
+            else paintTrim(mat,finish==="546",0x1a1a1c,.58,0);
+            if (mat.userData.garageInteriorSurface) mat.userData.garageInteriorSurface.hex="#"+mat.color.getHexString();
+          }
+          if (floorMat) matFinish(raw,mat,fit);
+          mesh.userData.mediaFinish?.(mat);
+          mesh.userData.shiftFinish?.(mat,fit);
+          mesh.userData.trimFinish?.(mat,fit,live.current.bodyPaint);
+          mesh.userData.dashboardFinish?.(mat,fit);
+          mesh.userData.controlFinish?.(mat);
+          mesh.userData.clusterFinish?.(mat,fit);
+          mesh.userData.steerFinish?.(mat,fit);
+          mesh.userData.stalkFinish?.(mat,fit);
+          mesh.userData.mirrorFinish?.(mat);
+          mesh.userData.roofFinish?.(mat,fit);
+          mesh.userData.storageFinish?.(mat,fit,live.current.bodyPaint);
+          if (lamp && region ? lamp.get(mat) === region : selectedPart) {
             mat.emissive.setHex(0xb45028);
-            mat.emissiveIntensity = isGhost ? 0.65 : 0.45;
+            mat.emissiveIntensity = doorOverlay(doorRef) ? 0.35 : hiddenPart ? 0.35 : isGhost ? 0.65 : 0.45;
           } else if (isLinked) {
             mat.emissive.setHex(0x3a6b4a);
             mat.emissiveIntensity = isGhost ? 0.35 : 0.22;
@@ -1541,28 +2208,50 @@ export function LocatorGlbViewer({
             mat.emissive.setHex(0x000000);
             mat.emissiveIntensity = 0;
           }
-          mat.needsUpdate = true;
+          if (mat.map !== map || mat.transparent !== transparent || mat.vertexColors !== vertexColors) mat.needsUpdate = true;
         }
-      });
+      };
+      if (partial) {
+        const plates = visiblePlate(fit, previous) !== visiblePlate(fit, bumperKey);
+        for (const [group, meshes] of bumperGroups) {
+          if (!previous || !bumperKey || group === previous || group === bumperKey || group === "drl" ||
+              (plates && group.startsWith(frontPrefix + "plate"))) meshes.forEach(highlight);
+        }
+        return;
+      }
+      if (sameFit && current && prior) {
+        prior.forEach(highlight);
+        if (current !== prior) current.forEach(highlight);
+        return;
+      }
+      if (local) return lamp.meshes.forEach(highlight);
+      worldRoot.traverse(highlight);
       applyFocusDim();
+      syncCooling();
     }
 
     const layerEntries = new Map<string, LayerEntry>();
     let bodyWrap: THREE.Group | null = null;
+    let sizeWheelsAndDiscs: ReturnType<typeof fitWheelSections> | undefined;
+    let sizeBrakes:ReturnType<typeof prepareFrontAxle>;
+    let fitFrontRims: (() => void) | undefined;
     let singleWrap: THREE.Group | null = null;
+    let fitServoVacuum: ReturnType<typeof prepareFrontSystems>;
+    let fitRearHubs: ReturnType<typeof prepareRearRunning>;
+    let fitRearDrive: ReturnType<typeof prepareRearRunning>;
+    let fitExhaust: ReturnType<typeof prepareRearExhaust>;
     let flowRoot: THREE.Group | null = null;
-    const ghostOpacity = ghostBody?.opacity ?? 0.08;
 
     function applyFocusDim(structureOverride?: GarageStructureId) {
-      const selected = selectedRef.current;
-      const selAsm = selectedAsmRef.current;
-      const structure = structureOverride ?? garageStructureRef.current;
-      const flowStructure =
-        structure === "cabin" ||
-        structure === "air" ||
-        structure === "lines" ||
-        structure === "vacuum" ||
-        structure === "wiring";
+      const shared = live.current.garageMode === "exterior" && live.current.exteriorZone === "all"
+        ? sharedExteriorLayers() : [];
+      const selected = live.current.selected;
+      const selAsm = live.current.selectedAsm;
+      const structure = structureOverride ?? live.current.garageStructure;
+      const panel=selAsm==="pm-fuel" && selected?.startsWith("Service981__fuelDistributor")
+        ?selected.slice("Service981__fuelDistributor".length):null;
+      const openPanel=panel!==null && !/^(Cover|Lower|Upper)$/.test(panel);
+      const openGuide=panel==="" || /^Fuse2[0-5]$/.test(panel??"");
       const focusAsm =
         selected &&
         selAsm &&
@@ -1571,19 +2260,113 @@ export function LocatorGlbViewer({
           ? selAsm
           : null;
       for (const [id, entry] of layerEntries) {
+        if (id === "pm-cooling" && standardFront && entry.assembly.glbRel === "petka-models/merged/cooling.glb" &&
+            (live.current.garageMode === "exterior" || (live.current.garageMode === "xray" && structure === "cooling"))) continue;
+        const sharedLayer = shared.find(group => group.id === id);
+        if (sharedLayer) entry.wrap.visible = true;
         const layerStruct = entry.assembly.garageStructure ?? "mechanical";
-        if (focusAsm) {
-          setGroupDimmed(entry.wrap, id !== focusAsm);
-        } else if (structure === "all") {
-          setGroupDimmed(entry.wrap, false);
-        } else if (structure === "mechanical") {
-          setGroupDimmed(entry.wrap, layerStruct !== "mechanical");
-        } else if (flowStructure) {
-          setGroupDimmed(entry.wrap, layerStruct !== structure);
-        } else {
-          setGroupDimmed(entry.wrap, false);
-        }
+        const {garageMode,fit,meshState}=live.current;
+        const layer=meshState?.layers?.[meshStateLayerId(entry.assembly)];
+        entry.wrap.traverse(o=>{
+          if (!(o instanceof THREE.Mesh)) return;
+          const name=meshLabel(o);
+          const section=xrayMeshSection(id,name);
+          const owner=section ?? layerStruct;
+          if (sharedLayer) {
+            o.visible = sharedLayer.meshes.includes(name);
+            markZonePick(o, o.visible);
+            if (o.visible) for (const mat of materialsOf(o)) surface(mat,1,false,true);
+            return;
+          }
+          if (garageMode==="xray" && !entry.assembly.interiorZone) {
+            const scoped=!!section || name.startsWith("RearBrake981__") || name.startsWith("RearSusp981__") || o.userData.frontAxle==="brake" || structure==="electronics";
+            if (name==="Service981__fuelBatteryTray") {
+              o.userData.fitBattery?.(fit.version==="spyder",live.current.batteryPr);
+            } else if (name==="Service981__fuelBatteryFuseBox") {
+              const open=selAsm===id && selected?.startsWith("Service981__fuelBatteryFuse");
+              const groups=o.geometry.groups;
+              o.geometry.setDrawRange(0,open?groups[groups.length-1].start:Infinity);
+            }
+            if (o.userData.orvrRoutes) {
+              const route=o.geometry.groups[live.current.orvr ? 1 : 0];
+              o.geometry.setDrawRange(route.start,route.count);
+            }
+            o.visible=(!standardFront || serviceVisible(id,name,live.current.orvr,fit.version==="spyder",live.current.xyb,fit.pasm)) &&
+              !(openPanel && name==="Service981__fuelDistributorCover") &&
+              !(openGuide && name==="Service981__fuelDistributorUpper") &&
+              (id!=="pm-fuel" || exhaustVisible(name,fit)) &&
+              (!scoped || structure==="all" || structure===owner) &&
+              (structure==="all" || section===structure || (layer?.visible!==false && layer?.meshes?.[name]?.visible!==false)) &&
+              !entry.assembly.hideInUnified?.includes(name) &&
+              (id!=="pm-suspension" || (columnVisible(name,fit) && brakeVisible(name,fit) && axleLevelVisible(name,fit) && rearSuspensionVisible(name,fit)));
+            markZonePick(o,entry.wrap.visible && o.visible ? undefined : false);
+          }
+          const dimmed=focusAsm ? id!==focusAsm || (structure!=="all" && owner!==structure) :
+            (isFlowStructure(structure) || structure==="mechanical") && owner!==structure;
+          for (const mat of materialsOf(o))
+            if (mat) surface(mat,dimmed ? Math.min(mat.opacity ?? 1,0.22) : 1,dimmed,!dimmed);
+        });
       }
+      if (standardFront && bodyWrap && (shared.some(g => g.id === "pm-fuel") ||
+          live.current.garageMode==="xray" && (structure==="mechanical" || structure==="all"))) {
+        const fuel=layerEntries.get("pm-fuel");
+        if (fuel?.assembly.glbRel==="petka-models/merged/fuel.glb") syncExhaustTip(bodyWrap,fuel.wrap);
+      }
+    }
+
+    function syncCooling() {
+      const entry = layerEntries.get("pm-cooling");
+      if (!standardFront || entry?.assembly.glbRel !== "petka-models/merged/cooling.glb") return;
+      const front = live.current.garageMode === "exterior" && live.current.exteriorZone === "front-bumper";
+      const xray = live.current.garageMode === "xray";
+      const focus = xray && live.current.garageStructure === "cooling";
+      const all = xray && live.current.garageStructure === "all";
+      const behindGrille = live.current.garageMode === "exterior" && live.current.exteriorZone === "all";
+      const probe = xray && live.current.garageStructure === "electronics" && live.current.selected === frontPrefix + "temp";
+      const ms = live.current.meshState?.layers;
+      const state = ms?.[meshStateLayerId(entry.assembly)];
+      entry.wrap.visible = (all || ms?.["pm-cooling"]?.visible !== false) &&
+        (front || behindGrille || probe || (xray && live.current.garageStructure !== "electronics"));
+      entry.wrap.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const key = o.userData.coolingKey as string | undefined;
+        const sideIntake = behindGrille && !!key && /^(inlet|condenser|condenserSeal)[LR]$/.test(key);
+        const name = meshLabel(o);
+        o.visible = (!xray || all || live.current.garageStructure==="lines" || xrayMeshSection("pm-cooling",name)!=="lines") &&
+          (!o.userData.coolingInlet || o.userData.coolingInlet === live.current.fit.inlet) &&
+          !(frontVersion === "spyder" && key === "middleMount") &&
+          (!behindGrille || sideIntake || key === "middleCore" || key === "middleSeal") &&
+          (!probe || key === "inletR") && (live.current.fit.middle || !key?.startsWith("middle")) &&
+          (all || state?.meshes?.[name]?.visible !== false) && !entry.assembly.hideInUnified?.includes(name);
+        const supplement = o.name.startsWith("Cooling981__");
+        markZonePick(o, entry.wrap.visible && o.visible && (focus ? !!key : !front && !behindGrille && (!supplement || (all && !!key))));
+        if (o.userData.coolingDatum && !o.material.vertexColors && o.geometry.hasAttribute("color")) {
+          o.material.vertexColors = true;
+          o.material.needsUpdate = true;
+        }
+        if (all && key && live.current.selected===frontPrefix+key) {
+          for (const mat of materialsOf(o)) if (mat instanceof THREE.MeshStandardMaterial) {
+            mat.emissive.setHex(0xb45028);
+            mat.emissiveIntensity=0.65;
+          }
+        }
+        if (!focus && !front && !probe && !(behindGrille && o.visible)) return;
+        const selected = live.current.selected;
+        const hit = focus && key && selected === frontPrefix + key;
+        const alpha = probe ? 0.17 : behindGrille ? 1 : front ? (supplement ? 0.28 : 0.14)
+          : hit ? 1 : !key || selected?.startsWith(frontPrefix) ? 0.16 : 1;
+        for (const mat of Array.isArray(o.material) ? o.material : [o.material]) {
+          surface(mat, alpha, alpha < 1, alpha === 1);
+          if ((key?.startsWith("condenser") || key === "middleCore" || key === "middleSeal") && mat.color) {
+            const color = bases.get(o.uuid)?.color;
+            if (color) mat.color.copy(color).multiplyScalar(behindGrille ? (sideIntake ? 0.26 : 0.12) : 1);
+          }
+          if (mat.emissive) {
+            mat.emissive.setHex(hit ? 0xb45028 : 0);
+            mat.emissiveIntensity = hit ? 0.65 : 0;
+          }
+        }
+      });
     }
 
     function reapplyTransforms(
@@ -1591,7 +2374,8 @@ export function LocatorGlbViewer({
       meshState?: XrayMeshState | null,
     ) {
       if (gizmoDragging) return;
-      const ms = meshState ?? meshStateRef.current;
+      invalidate();
+      const ms = meshState ?? live.current.meshState;
       for (const [id, entry] of layerEntries) {
         const t = preview?.[id] ?? entry.assembly.transform;
         const targets = entry.sides?.length ? entry.sides : [entry.wrap];
@@ -1621,6 +2405,7 @@ export function LocatorGlbViewer({
           entry.assembly.hideInUnified || [],
           entry.assembly.id,
         );
+        if (entry.assembly.id==="pm-suspension" || entry.assembly.id==="pm-807-000" || entry.assembly.id==="pm-807-005") setGroupPick(entry.wrap,entry.wrap.visible);
       }
       if (bodyWrap) {
         resetLocalTransform(bodyWrap);
@@ -1629,163 +2414,161 @@ export function LocatorGlbViewer({
           preview?.body ?? runtimeRef.current?.ghostBodyTf ?? null,
         );
         applyMeshStateToWrap(bodyWrap, "body", ms, []);
+        fitFrontRims?.();
+        if (standardFront) applyHighlights();
       }
       if (singleWrap && singleAssetId) {
-        if (restoreBasePlacement(singleWrap)) {
-          applyManualTransform(singleWrap, preview?.[singleAssetId] ?? null);
-        } else {
+        if (!restoreBasePlacement(singleWrap)) {
           resetLocalTransform(singleWrap);
-          applyManualTransform(singleWrap, preview?.[singleAssetId] ?? null);
         }
+        applyManualTransform(singleWrap, preview?.[singleAssetId] ?? null);
         applyMeshStateToWrap(singleWrap, singleAssetId, ms, []);
       }
     }
 
-    function frameFocus(objects: THREE.Object3D[]) {
-      const box = new THREE.Box3();
-      for (const o of objects) {
-        if (o.visible) box.expandByObject(o);
-      }
-      if (box.isEmpty()) {
-        frameWorld(worldRoot);
-        return;
-      }
-      const size = box.getSize(new THREE.Vector3());
-      const center = box.getCenter(new THREE.Vector3());
-      const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-      controls.target.copy(center);
-      camera.position.set(
-        center.x + maxDim * 1.2,
-        center.y + maxDim * 0.7,
-        center.z + maxDim * 1.4,
-      );
-      camera.near = maxDim / 200;
-      camera.far = maxDim * 50;
+    function frameLook(target: THREE.Vector3Tuple, eye: THREE.Vector3Tuple, near = 0.05, far = 80) {
+      controls.target.fromArray(target);
+      camera.position.fromArray(eye);
+      camera.near = near;
+      camera.far = far;
       camera.updateProjectionMatrix();
       controls.update();
-    }
-
-    function frameLook(
-      target: [number, number, number],
-      eye: [number, number, number],
-    ) {
-      controls.target.set(target[0], target[1], target[2]);
-      camera.position.set(eye[0], eye[1], eye[2]);
-      camera.near = 0.05;
-      camera.far = 80;
-      camera.updateProjectionMatrix();
-      controls.update();
+      invalidate();
     }
 
     /** 车库透视：车身幽灵半透（seed opacity=1 是外观实色，不能直接用）。 */
     const GARAGE_XRAY_BODY_OPACITY = 0.14;
 
-    function markBodyUnpickable(root: THREE.Object3D) {
-      root.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        markZonePick(mesh, false);
+    function setGroupPick(root: THREE.Object3D, enabled: boolean) {
+      root.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return;
+        if (o.userData.luggageFitting || o.userData.axleLevel) {
+          const saved=live.current.meshState?.layers?.[o.userData.assemblyId]?.meshes?.[o.name];
+          const visible=o.userData.axleLevel ? axleLevelVisible : luggageFittingVisible;
+          o.visible=saved?.visible!==false && visible(o.name,live.current.fit);
+          markZonePick(o,enabled && o.visible ? undefined : false);
+        } else markZonePick(o, enabled ? undefined : false);
       });
     }
 
+    let lining: ReturnType<typeof rearLining>;
+    let rearUnits: ReturnType<typeof rearElectrics>, cameraPort: ReturnType<typeof rearCameraPort>;
+    let framed = "all", inExterior = false;
     function applyGarageVisibility(
       mode: GarageViewMode,
       structure: GarageStructureId,
       extZoneId: ExteriorZoneId = "all",
       intZoneId: InteriorZoneId = "all",
     ) {
+      invalidate();
       const xrayOn = mode === "xray";
-      const extZone =
-        EXTERIOR_ZONES.find((z) => z.id === extZoneId) ?? EXTERIOR_ZONES[0];
       const intZone =
         INTERIOR_ZONES.find((z) => z.id === intZoneId) ?? INTERIOR_ZONES[0];
 
       if (bodyWrap) {
-        bodyWrap.visible = true;
-        if (!xrayOn) {
-          restoreBodyMeshVisibility(bodyWrap);
-          setShellOpacity(bodyWrap, bases, false, 1);
-          resetAllLids(bodyWrap);
-          clearZonePickMarks(bodyWrap);
-          // ponytail: 切换外观/内饰/透视与分栏不改相机，保留用户当前视角
-          if (mode === "exterior" && extZone && extZone.id !== "all") {
-            applyExteriorZoneFocus(bodyWrap, extZone, bases);
-          } else if (mode === "interior") {
-            applyInteriorZoneFocus(bodyWrap, intZone, bases, reviewedInteriorRef.current.links);
-          }
-        } else {
-          // 透视：车身半透幽灵，射线点穿（不可点）
-          restoreBodyMeshVisibility(bodyWrap);
-          resetAllLids(bodyWrap);
-          setShellOpacity(bodyWrap, bases, true, GARAGE_XRAY_BODY_OPACITY);
-          markBodyUnpickable(bodyWrap);
+        sizeWheelsAndDiscs?.(live.current.fit);
+        const showLining = standardFront && mode === "exterior" && extZoneId === "rear-bumper";
+        if (showLining && !lining) {
+          lining = rearLining(bodyWrap, frontVersion);
+          if (lining) shadeLoadedModel(lining.group, bases);
         }
+        lining?.show(showLining, live.current.fit);
+        const showUnits = standardFront && xrayOn && structure === "electronics" && rearPark(live.current.fit);
+        if (showUnits && !rearUnits) {
+          rearUnits = rearElectrics(bodyWrap, frontVersion === "boxster-sport");
+          if (rearUnits) shadeLoadedModel(rearUnits.group, bases);
+        }
+        rearUnits?.show(showUnits);
+        const port = (showLining || showUnits) && rearCamera(live.current.fit);
+        if (port && !cameraPort) cameraPort = rearCameraPort(bodyWrap);
+        cameraPort?.(port);
+        const sportFocus = extZoneId === "front-bumper" && frontVersion === "boxster-sport";
+        const checkDrl = (mode === "exterior" && (extZoneId === "all" || sportFocus)) ||
+          (xrayOn && structure === "electronics" && frontVersion === "boxster-sport");
+        const originalDrl = !(mode === "exterior" && frontVersion === "spyder") &&
+          !(xrayOn && structure === "electronics" && frontVersion !== "boxster-sport");
+        for (const apply of rearFinishes) apply(live.current.fit);
+        lampRegions?.showLamps(originalDrl && (!checkDrl || hasFrontDrl(live.current.fit)), live.current.fit);
+        bodyWrap.visible = true;
+        const focusedBody = showLining || (standardFront && (
+          (mode === "exterior" && extZoneId === "front-bumper") || (xrayOn && structure === "electronics")
+        ));
+        bodyWrap.traverse(o => {
+          if (!(o instanceof THREE.Mesh)) return;
+          o.visible = true;
+          if (focusedBody) return;
+          shell(o, bases.get(o.uuid), xrayOn ? GARAGE_XRAY_BODY_OPACITY : null);
+          markZonePick(o, xrayOn ? false : undefined);
+        });
+        if (mode === "interior") applyInteriorZoneFocus(bodyWrap, intZone, bases, live.current.reviewedInterior.links);
+      }
+      const custom = standardFront && bodyWrap;
+      if (custom) {
+        const focused = (mode === "exterior" && extZoneId === "front-bumper") ||
+          (mode === "xray" && (structure === "electronics" || structure === "cooling"));
+        const view = xrayOn && structure === "electronics" ? electronicEnd() : focused ? "front" : mode === "exterior" && extZoneId === "rear-bumper" ? "rear" : "all";
+        // A bumper is a visibility filter. Keep the orbit pivot, eye and
+        // projection intact when switching ends or clearing the filter.
+        if (view !== framed && !(mode === "exterior" && inExterior)) frameWorld(worldRoot);
+        inExterior = mode === "exterior";
+        framed = view;
       }
       for (const entry of layerEntries.values()) {
-        const iz = entry.assembly.interiorZone as InteriorZoneId | null | undefined;
-        if (xrayOn) {
-          // interiorZone 件仅顶栏内饰，不进车库透视
-          if (iz) {
-            entry.wrap.visible = false;
-            markBodyUnpickable(entry.wrap);
-          } else {
-            entry.wrap.visible = true;
-            clearZonePickMarks(entry.wrap);
-          }
-        } else if (mode === "interior" && iz) {
-          entry.wrap.visible = intZoneId === "all" || intZoneId === iz;
-          if (entry.wrap.visible) clearZonePickMarks(entry.wrap);
-          else markBodyUnpickable(entry.wrap);
-        } else {
-          entry.wrap.visible = false;
-          markBodyUnpickable(entry.wrap);
-        }
+        const iz = interiorTab(entry.assembly.interiorZone);
+        entry.wrap.visible = xrayOn ? !iz && (structure !== "electronics" || entry.assembly.id==="pm-suspension" || entry.assembly.id==="pm-fuel") && structure !== "cooling"
+          : mode === "interior" && !!iz && (intZoneId === "all" || intZoneId === iz);
+        setGroupPick(entry.wrap, entry.wrap.visible);
       }
-      if (xrayOn) applyFocusDim(structure);
+      if (custom) applyHighlights();
+      else if (xrayOn) applyFocusDim(structure);
       if (flowRoot) {
-        const showFlows = xrayOn && structure !== "mechanical";
+        const showFlows = xrayOn && structure !== "mechanical" && structure !== "electronics" && structure !== "cooling";
         flowRoot.visible = showFlows;
         for (const child of flowRoot.children) {
           const fl = child.userData.flowLayer as string;
           child.visible =
             showFlows && (structure === "all" || structure === fl);
         }
-        if (showFlows) clearZonePickMarks(flowRoot);
-        else markBodyUnpickable(flowRoot);
+        setGroupPick(flowRoot, showFlows);
       }
-      // restore / zone focus 会把 mesh.visible 拉回 true；再套一次顶篷显隐
-      applySoftTopVisibility(worldRoot, hideSoftTopRef.current);
+      applySoftTopVisibility(worldRoot, live.current.hideSoftTop);
     }
 
-    let mechLoadGen = 0;
 
-    async function addMechLayer(layer: XrayAssembly): Promise<boolean> {
-      if (!layer.present || layerEntries.has(layer.id)) return false;
+    async function addMechLayer(layer: XrayAssembly) {
+      if (layerEntries.has(layer.id)) return;
       let glbScene: THREE.Group;
-      let objectUrl: string;
+      const drive = standardFront && layer.id==="pm-302-000" && layer.glbRel==="petka-models/merged/driveline.glb";
+      const serviceLayer = standardFront && (layer.glbRel === "petka-models/merged/fuel.glb" ||
+        layer.glbRel === "petka-models/201-020.glb" || layer.glbRel === "petka-models/604-000.glb");
       try {
-        ({ scene: glbScene, objectUrl } = await loadGlbScene(
-          layer.glbRel,
-          readGlb,
-        ));
+        glbScene = await store.load(layer.glbRel, drive || serviceLayer || layer.id === "pm-suspension" || layer.id === "pm-cooling" || layer.interiorZone === "liner");
       } catch (e) {
-        console.error("glb_load_fail", layer.id, layer.glbRel, e);
-        return false;
+        if (!disposed) console.error("glb_load_fail", layer.id, layer.glbRel, e);
+        return;
       }
-      if (disposed) {
-        disposeObject(glbScene);
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        return false;
+      if (disposed) return disposeObject(glbScene);
+      if (drive) fitRearDrive=prepareRearRunning(glbScene,true,live.current.fit);
+      if (serviceLayer) {
+        const update=prepareFrontSystems(glbScene,layer.id,live.current.fit.version==="spyder");
+        if (update) fitServoVacuum=update;
       }
-      if (objectUrl) objectUrls.push(objectUrl);
+      if (serviceLayer && layer.id==="pm-fuel") {
+        const {fit,reviewedInterior,removedLinkIds,meshState}=live.current;
+        const id="mesh:pm-fuel:tripo_part_10";
+        const linked=reviewedInterior.links.some(link=>link.id===id)||!!removedLinkIds?.includes(id);
+        fitExhaust=prepareRearExhaust(glbScene,fit,linked,meshState?.layers[layer.id]?.meshes.tripo_part_10);
+      }
+      if (standardFront && layer.id === "pm-suspension" && layer.glbRel === "petka-models/merged/suspension.glb") {
+        sizeBrakes=prepareFrontAxle(glbScene,live.current.fit);
+        fitRearHubs=prepareRearRunning(glbScene,false,live.current.fit);
+      }
+      if (standardFront && layer.id === "pm-cooling" && layer.glbRel === "petka-models/merged/cooling.glb")
+        prepareCooling(glbScene, frontVersion);
+      if (layer.interiorZone === "liner") rebuildLuggage(glbScene, layer.id, standardFront);
       shadeLoadedModel(glbScene, bases);
       applyGlassMaterials(glbScene, bases);
-      glbScene.traverse((o) => {
-        o.userData.assemblyId = layer.id;
-      });
-      storeMeshBaseLocal(glbScene);
-
-      const preview = previewRef.current;
+      const preview = live.current.preview;
       const t = preview?.[layer.id] ?? layer.transform;
       const parent = new THREE.Group();
       parent.name = `assembly:${layer.id}`;
@@ -1793,22 +2576,12 @@ export function LocatorGlbViewer({
 
       const sides: THREE.Group[] = [];
       const sideList: (-1 | 0 | 1)[] = layer.bilateral ? [-1, 1] : [0];
-      for (let i = 0; i < sideList.length; i++) {
-        const side = sideList[i]!;
-        const piece =
-          i === 0 ? glbScene : (glbScene.clone(true) as THREE.Group);
-        if (i > 0) {
-          shadeLoadedModel(piece, bases);
-          piece.traverse((o) => {
-            o.userData.assemblyId = layer.id;
-          });
-          storeMeshBaseLocal(piece);
-        }
+      for (const side of sideList) {
+        const piece = side === 1 ? glbScene.clone(true) : glbScene;
+        if (side === 1) shadeLoadedModel(piece, bases);
+        piece.traverse(o => bindAssembly(o, layer.id));
         const wrap = new THREE.Group();
-        wrap.name =
-          side === 0
-            ? `assembly:${layer.id}`
-            : `assembly:${layer.id}:${side < 0 ? "L" : "R"}`;
+        wrap.name = side === 0 ? parent.name : parent.name + (side < 0 ? ":L" : ":R");
         wrap.userData.assemblyId = layer.id;
         wrap.userData.placementSide = side;
         wrap.add(piece);
@@ -1823,113 +2596,95 @@ export function LocatorGlbViewer({
       applyMeshStateToWrap(
         parent,
         meshStateLayerId(layer),
-        meshStateRef.current,
+        live.current.meshState,
         layer.hideInUnified || [],
         layer.id,
       );
       if (layer.id === "interior") {
-        applyInteriorLeatherTint(parent, interiorRef.current, bases, reviewedInteriorRef.current);
+        applyInteriorLeatherTint(parent, live.current.interior, bases, live.current.reviewedInterior);
       }
-      applyReviewedXrayMaterials(parent, reviewedInteriorRef.current?.links ?? [], bases);
-      layerEntries.set(layer.id, {
-        wrap: parent,
-        assembly: layer,
-        sides,
-      });
+      applyReviewedXrayMaterials(parent, live.current.reviewedInterior.links, bases);
+      layerEntries.set(layer.id, { wrap: parent, assembly: layer, sides });
       worldRoot.add(parent);
-      // 外观/内饰预加载机械层时立刻不可点（不等整批 load 结束）
-      if (
-        garageUnified &&
-        (garageModeRef.current ?? "exterior") !== "xray"
-      ) {
+      if (garageUnified && live.current.garageMode !== "xray") {
         parent.visible = false;
-        markBodyUnpickable(parent);
-      }
-      return true;
+        setGroupPick(parent, false);
+      } else invalidate();
     }
 
-    async function loadGarageMech(
-      onProgress?: (done: number, total: number) => void,
-    ) {
-      if (!layers?.length) return;
-      const gen = ++mechLoadGen;
-      const present = layers.filter((l) => l.present);
-      const total = present.length;
-      let done = present.filter((l) => layerEntries.has(l.id)).length;
-      onProgress?.(done, total);
-      for (const layer of present) {
-        if (disposed || gen !== mechLoadGen) return;
-        if (layerEntries.has(layer.id)) continue;
-        await addMechLayer(layer);
-        done += 1;
-        onProgress?.(done, total);
-        // 让出主线程，避免连续解码把页面卡白
-        await new Promise((r) => setTimeout(r, 0));
+    function collectNames(root: THREE.Object3D, excludeCooling = false): string[] {
+      const names = new Set<string>();
+      root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || mesh.userData.bankRoof || mesh.userData.roofVisible || mesh.userData.mirrorVisible || mesh.userData.stalkVisible || mesh.userData.steerVisible || mesh.userData.shiftPDK || mesh.userData.centerDetail || mesh.userData.doorDetail || mesh.userData.raisedLiner || mesh.name.startsWith("Rear981__") || mesh.name.startsWith("RearElectrics__")) return;
+        if (!excludeCooling || !mesh.name.startsWith("Cooling981__")) {
+          names.add(meshLabel(mesh));
+        }
+      });
+      return [...names].sort();
+    }
+
+    let sharedCache: typeof sharedRear = [];
+    let sharedLayerCount = -1;
+    function sharedExteriorLayers() {
+      if (!standardFront || !bodyWrap) return [];
+      if (layerEntries.size === sharedLayerCount) return sharedCache;
+      sharedLayerCount = layerEntries.size;
+      const body = bodyWrap;
+      return sharedCache = sharedRear.filter(group => {
+        const entry = layerEntries.get(group.id);
+        if (!entry || !(group.id === "pm-fuel" ? fitExhaust : fitRearHubs)) return false;
+        const donor = body.getObjectByName(group.replaced[0]);
+        if (!(donor instanceof THREE.Mesh)) return false;
+        if (group.id === "pm-fuel" ? !donor.geometry.index : !donor.userData.axleBrace) return false;
+        return group.meshes.every(n => entry.wrap.getObjectByName(n) instanceof THREE.Mesh);
+      });
+    }
+
+    function publishMeshes() {
+      const byAsm: Record<string, string[]> = {};
+      for (const [id, entry] of layerEntries) {
+        byAsm[id] = collectNames(entry.wrap, true);
       }
-      if (disposed || gen !== mechLoadGen) return;
+      if (bodyWrap) {
+        const replaced = new Set(sharedExteriorLayers().flatMap(g => g.replaced));
+        byAsm.body = collectNames(bodyWrap).filter(n => !replaced.has(n));
+      }
+      if (!disposed) live.current.meshesReady?.(byAsm, rearLampLenses, lampRegions?.choices);
+    }
+
+    async function loadGarageMech(progress: boolean) {
+      const body = garageUnified && bodyWrap ? 1 : 0;
+      const total = present.length + body;
+      let done = body;
+      let deadline = performance.now() + 12;
+      if (progress && !body) setLoadProgress({ done, total });
+      for (const layer of present) {
+        if (disposed) return;
+        await addMechLayer(layer);
+        if (disposed) return;
+        if (progress) setLoadProgress({ done: ++done, total });
+        if (performance.now() >= deadline && layer !== present[present.length - 1]) {
+          await new Promise(r => setTimeout(r, 0));
+          deadline = performance.now() + 12;
+        }
+      }
+      if (disposed || !progress) return;
 
       if (garageFlows?.length && !flowRoot) {
         flowRoot = buildFlowRoot(garageFlows);
         worldRoot.add(flowRoot);
-        if (runtimeRef.current) runtimeRef.current.flowRoot = flowRoot;
       }
 
-      const byAsm: Record<string, string[]> = {};
-      for (const [id, entry] of layerEntries) {
-        const names: string[] = [];
-        const seen = new Set<string>();
-        entry.wrap.traverse((o) => {
-          const m = o as THREE.Mesh;
-          if (!m.isMesh) return;
-          const n = meshLabel(m);
-          if (seen.has(n)) return;
-          seen.add(n);
-          names.push(n);
-        });
-        names.sort();
-        byAsm[id] = names;
-      }
-      if (bodyWrap) {
-        const names: string[] = [];
-        const seen = new Set<string>();
-        bodyWrap.traverse((o) => {
-          const m = o as THREE.Mesh;
-          if (!m.isMesh) return;
-          const n = meshLabel(m);
-          if (seen.has(n)) return;
-          seen.add(n);
-          names.push(n);
-        });
-        names.sort();
-        byAsm.body = names;
-      }
-      meshesReadyRef.current?.(byAsm);
-      // 车库统一场景：切透视加载机械层时不重框，保持用户当前视角/页面构图
-      if (!garageUnified) {
-        frameWorld(worldRoot);
-      }
-      applyHighlights();
+      publishMeshes();
+      if (!garageUnified) frameWorld(worldRoot);
+      if (!standardFront || !bodyWrap) applyHighlights();
       applyGarageVisibility(
-        garageModeRef.current ?? "xray",
-        garageStructureRef.current,
-        exteriorZoneRef.current,
-        interiorZoneRef.current,
+        live.current.garageMode ?? "xray",
+        live.current.garageStructure,
+        live.current.exteriorZone,
+        live.current.interiorZone,
       );
-    }
-
-    function unloadGarageMech() {
-      mechLoadGen += 1;
-      for (const [id, entry] of [...layerEntries.entries()]) {
-        worldRoot.remove(entry.wrap);
-        disposeObject(entry.wrap);
-        layerEntries.delete(id);
-      }
-      if (flowRoot) {
-        worldRoot.remove(flowRoot);
-        disposeObject(flowRoot);
-        flowRoot = null;
-        if (runtimeRef.current) runtimeRef.current.flowRoot = null;
-      }
     }
 
     function attachGizmo(
@@ -1937,11 +2692,12 @@ export function LocatorGlbViewer({
       meshName: string | null,
       mode: GizmoMode,
     ) {
+      if (transformControls.enabled || live.current.gizmoConfig.enabled || worldAxes.visible) invalidate();
       transformControls.detach();
       transformControls.enabled = false;
       gizmoAssembly = null;
       gizmoMesh = null;
-      if (!gizmoEnabledRef.current || !assemblyId) {
+      if (!live.current.gizmoConfig.enabled || !assemblyId) {
         worldAxes.visible = false;
         return;
       }
@@ -1985,39 +2741,12 @@ export function LocatorGlbViewer({
         ? new THREE.Vector3(2, 1, 4)
         : box.getSize(new THREE.Vector3());
       const dist = Math.max(size.x, size.y, size.z, 0.5) * 1.6;
-      const eye = center.clone();
-      switch (id) {
-        case "front":
-          eye.set(center.x, center.y, center.z + dist);
-          break;
-        case "back":
-          eye.set(center.x, center.y, center.z - dist);
-          break;
-        case "left":
-          eye.set(center.x - dist, center.y, center.z);
-          break;
-        case "right":
-          eye.set(center.x + dist, center.y, center.z);
-          break;
-        case "top":
-          eye.set(center.x, center.y + dist, center.z + 0.01);
-          break;
-        case "bottom":
-          eye.set(center.x, center.y - dist, center.z + 0.01);
-          break;
-        default:
-          eye.set(
-            center.x + dist * 0.75,
-            center.y + dist * 0.55,
-            center.z + dist * 0.85,
-          );
-      }
-      controls.target.copy(center);
-      camera.position.copy(eye);
-      camera.near = dist / 200;
-      camera.far = dist * 40;
-      camera.updateProjectionMatrix();
-      controls.update();
+      const offsets = {
+        front: [0,0,dist], back: [0,0,-dist], left: [-dist,0,0], right: [dist,0,0],
+        top: [0,dist,0.01], bottom: [0,-dist,0.01], iso: [dist*0.75,dist*0.55,dist*0.85],
+      };
+      const [x,y,z] = offsets[id];
+      frameLook(center.toArray(), [center.x+x,center.y+y,center.z+z], dist/200, dist*40);
     }
 
     transformControls.addEventListener("dragging-changed", (event) => {
@@ -2025,7 +2754,7 @@ export function LocatorGlbViewer({
       gizmoDragging = dragging;
       controls.enabled = !dragging;
       if (!dragging && gizmoAssembly) {
-        reapplyTransforms(previewRef.current, meshStateRef.current);
+        reapplyTransforms(live.current.preview, live.current.meshState);
         attachGizmo(
           gizmoAssembly,
           gizmoMesh,
@@ -2040,16 +2769,10 @@ export function LocatorGlbViewer({
       applyHighlights,
       layerEntries,
       bodyWrap: null,
-      singleWrap: null,
-      singleAssetId: singleAssetId ? String(singleAssetId) : null,
-      flowRoot: null,
+      invalidate,
       ghostBodyTf: ghostBody?.transform ?? null,
-      ghostOpacity,
       reapplyTransforms,
       applyGarageVisibility,
-      loadGarageMech,
-      unloadGarageMech,
-      frameFocus,
       frameLook,
       cabinFill,
       attachGizmo,
@@ -2057,36 +2780,100 @@ export function LocatorGlbViewer({
       gizmoDragging: () => gizmoDragging,
     };
 
+    let raf = 0, visible = false, lost = renderer.getContext().isContextLost();
+    const previousEye = new THREE.Vector3(), previousTarget = new THREE.Vector3();
+    function invalidate() {
+      if (!disposed && visible && !lost && !raf) raf = requestAnimationFrame(tick);
+    }
+    function stopDrawing() {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    function tick() {
+      raf = 0;
+      if (disposed || !visible || lost) return;
+      if (advanceDoor?.(viewingDoor(), performance.now())) invalidate();
+      previousEye.copy(camera.position);
+      previousTarget.copy(controls.target);
+      controls.update();
+      const motion = Math.max(previousEye.distanceToSquared(camera.position), previousTarget.distanceToSquared(controls.target));
+      if (motion > camera.position.distanceToSquared(controls.target) * 1e-10) invalidate();
+      else if (motion > 1e-24) {
+        controls.enableDamping = false;
+        controls.update();
+        controls.enableDamping = true;
+      }
+      renderer.render(scene, camera);
+      const overlay = viewingDoor() && doorOverlay(live.current.selected);
+      if (overlay) {
+        // Reveal the assembly through the body, but retain depth among its own inserts.
+        const { background } = scene, mask = camera.layers.mask, clear = renderer.autoClear;
+        try {
+          renderer.autoClear = false;
+          scene.background = null;
+          camera.layers.set(overlay);
+          renderer.clearDepth();
+          renderer.render(scene, camera);
+        } finally {
+          camera.layers.mask = mask;
+          scene.background = background;
+          renderer.autoClear = clear;
+        }
+      }
+      if (bodyWrap) store.release();
+    }
+    controls.addEventListener("change", invalidate);
+    controls.addEventListener("end", invalidate);
+    transformControls.addEventListener("change", invalidate);
     const resize = () => {
-      const w = host.clientWidth || 320;
-      const h = host.clientHeight || 240;
+      const w = host.clientWidth, h = host.clientHeight;
+      visible = !disposed && !document.hidden && w > 0 && h > 0;
+      if (!visible) return stopDrawing();
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
+      invalidate();
     };
     resize();
+    document.addEventListener("visibilitychange", resize);
     const ro = new ResizeObserver(resize);
     ro.observe(host);
 
-    /** X-ray: frame camera to whole world without moving models. */
     function frameWorld(root: THREE.Object3D) {
-      // Garage starts framed on the car; hidden reference/mechanical layers must not shrink it.
+      const end = standardFront && live.current.garageMode === "xray" && live.current.garageStructure === "electronics" && electronicEnd();
+      if (end === "bayFanL" || end === "bayFanR") {
+        const sign = end === "bayFanL" ? 1 : -1;
+        frameLook([sign*.51,.448,-.681], [sign*.135,.55,-.6]);
+        return;
+      }
+      if (end === "camera") {
+        frameLook([.07,.523,-2.09], [.105,.427,-2.39]);
+        return;
+      }
+      if (end === "rear" || (standardFront && live.current.garageMode === "exterior" && live.current.exteriorZone === "rear-bumper")) {
+        const d = Math.max(1.81, 2.76 / camera.aspect);
+        frameLook([0, 0.4, -1.96], [0, 0.4 + 0.16 * d, -1.96 - d]);
+        return;
+      }
+      if (standardFront && (
+        (live.current.garageMode === "exterior" && live.current.exteriorZone === "front-bumper") ||
+        (live.current.garageMode === "xray" && ["electronics", "cooling"].includes(live.current.garageStructure))
+      )) {
+        const distance = Math.max(1.81, 2.76 / camera.aspect);
+        frameLook([0, 0.33, 1.96], [0.32 * distance, 0.33 + 0.19 * distance, 1.96 + distance]);
+        return;
+      }
       const box = new THREE.Box3().setFromObject(garageUnified && bodyWrap ? bodyWrap : root);
       if (box.isEmpty()) return;
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
       const maxDim = Math.max(size.x, size.y, size.z, 0.001);
       const framing = garageUnified ? 0.7 : 1;
-      controls.target.copy(center);
-      camera.position.set(
+      frameLook(center.toArray(), [
         center.x + maxDim * 1.1 * framing,
         center.y + maxDim * 0.7 * framing,
         center.z + maxDim * 1.3 * framing,
-      );
-      camera.near = maxDim / 200;
-      camera.far = maxDim * 50;
-      camera.updateProjectionMatrix();
-      controls.update();
+      ], maxDim / 200, maxDim * 50);
     }
 
     /** 左键拖动轨道后松手会冒泡 click；用位移阈值区分单击点选 */
@@ -2120,38 +2907,58 @@ export function LocatorGlbViewer({
       pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
-      // 非焦点已设空 raycast（pickIgnore），不进 intersects；再 solid 优先于 ghost
-      const hits = raycaster.intersectObject(worldRoot, true);
-      const mode = garageModeRef.current;
-      const solid = hits.find((h) => {
-        const m = h.object as THREE.Mesh;
-        if (!m.isMesh || m.userData?.pickIgnore || m.userData?.ghost) {
-          return false;
+      const mode = live.current.garageMode;
+      const shared = mode === "exterior" && live.current.exteriorZone === "all" ? sharedExteriorLayers() : [];
+      const sharedMesh = (o: THREE.Object3D) => shared.some(g => g.id === o.userData.assemblyId && g.meshes.includes(o.name));
+      const hits: THREE.Intersection[] = [];
+      worldRoot.traverseVisible(o => {
+        if (!(o instanceof THREE.Mesh) || o.userData.pickIgnore) return;
+        const asm = o.userData.assemblyId;
+        if (!o.userData.ghost && garageUnified && mode !== "xray" && asm && asm !== "body" && !sharedMesh(o)) {
+          const iz = interiorTab(layerEntries.get(asm)?.assembly.interiorZone);
+          if (!iz || mode !== "interior" || (live.current.interiorZone !== "all" && live.current.interiorZone !== iz)) return;
         }
-        const asm = m.userData?.assemblyId as string | undefined;
-        if (garageUnified && mode !== "xray" && asm && asm !== "body") {
-          const iz = layerEntries.get(asm)?.assembly.interiorZone;
-          if (!iz || mode !== "interior") return false;
-          const z = interiorZoneRef.current;
-          if (z !== "all" && z !== iz) return false;
-        }
-        return true;
+        collectHits(o, hits);
       });
-      const ghost = hits.find((h) => {
-        const m = h.object as THREE.Mesh;
-        return m.isMesh && !m.userData?.pickIgnore && m.userData?.ghost;
-      });
-      const hit = solid ?? ghost;
+      hits.sort((a, b) => a.distance - b.distance);
+      const drlHit = (h: THREE.Intersection) => h.face && h.object.userData.frontDrlKeys?.[h.face.materialIndex];
+      const hit = (lampFocus ? hits.find(h => h.object.userData.lampService === lampFocus) : undefined)
+        ?? (mode === "interior" && hits[0]?.object.userData.zoneFocus ? hits[0] : undefined)
+        ?? hits.find(h => !h.object.userData.ghost && !sharedMesh(h.object))
+        ?? hits.find(h => !h.object.userData.frontDrlKeys || drlHit(h));
       if (!hit) {
-        pickEmptyRef.current?.();
+        live.current.pickEmpty?.();
         return;
       }
       const obj = hit.object;
+      if (mode === "xray" && (live.current.garageStructure === "cooling" ||
+          (live.current.garageStructure==="all" && obj.name.startsWith("Cooling981__") && obj.userData.coolingKey))) {
+        if (obj.userData.coolingKey) live.current.pick(frontPrefix + obj.userData.coolingKey, meshPath(obj), "pm-cooling");
+        return;
+      }
       const asmId =
         (obj.userData?.assemblyId as string | undefined) ??
         (obj.parent?.userData?.assemblyId as string | undefined) ??
         null;
-      pickRef.current(meshLabel(obj), meshPath(obj), asmId);
+      const front = standardFront && (
+        (mode === "exterior" && live.current.exteriorZone === "front-bumper") ||
+        (mode === "xray" && asmId==="body" && (live.current.garageStructure==="electronics" || live.current.garageStructure==="all"))
+      );
+      const lamp = lampRegions && mode === "exterior" && !front && obj instanceof THREE.Mesh &&
+        hit.face ? lampRegions.get(Array.isArray(obj.material) ? obj.material[hit.face.materialIndex] : obj.material) : undefined;
+      const doorTarget = viewingDoor() ? obj.userData.door981 :
+        mode === "interior" && live.current.interiorZone === "all" && obj.userData.door981 &&
+        (allDoorOwner(meshLabel(obj),live.current.reviewedInterior.links,live.current.removedLinkIds) ?? obj.userData.door981);
+      const center = standardFront && mode === "interior" && asmId === "body" &&
+        centerOwner(meshLabel(obj),live.current.reviewedInterior.links,live.current.fit,live.current.removedLinkIds);
+      const target = doorTarget || (viewingDoor() ? undefined : center ? center : front ? obj.userData.lampControl ? frontPrefix + obj.userData.lampControl
+        : drlHit(hit) ?? obj.userData.front981
+        : mode === "exterior" && standardFront && live.current.exteriorZone === "rear-bumper"
+          ? rearKey(obj.name, live.current.fit) : mode === "exterior" ? rearExteriorRef(meshLabel(obj), live.current.fit) : meshLabel(obj));
+      if (!target) return;
+      const picked=standardFront && (mode==="xray" || sharedMesh(obj)) && asmId==="pm-fuel"
+        ? exhaustOwner(target,live.current.reviewedInterior.links,live.current.removedLinkIds) : target;
+      live.current.pick(picked, meshPath(obj), asmId, lamp);
     }
     const canvas = renderer.domElement;
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -2159,226 +2966,269 @@ export function LocatorGlbViewer({
     canvas.addEventListener("click", onClick);
     const onContextLost = (ev: Event) => {
       ev.preventDefault();
+      lost = true;
+      stopDrawing();
       setViewerError("WebGL 上下文丢失（显存可能不足）。请切回外观后再开透视。");
     };
+    const onContextRestored = () => {
+      stage.environment?.dispose();
+      stage.environment = lightEnvironment();
+      lost = false;
+      resize();
+      setViewerError(null);
+    };
     canvas.addEventListener("webglcontextlost", onContextLost);
-
-    let raf = 0;
-    function tick() {
-      if (disposed) return;
-      controls.update();
-      renderer.render(scene, camera);
-      raf = requestAnimationFrame(tick);
-    }
-    raf = requestAnimationFrame(tick);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     (async () => {
+      setViewerError(null);
       try {
-        if (loadMechLayers && layers) {
-          for (const layer of layers) {
-            if (!layer.present) continue;
-            await addMechLayer(layer);
-            await new Promise((r) => setTimeout(r, 0));
-          }
-        }
-
+        if (loadMechLayers) await loadGarageMech(false);
+        if (disposed) return;
         if (loadBodyShell && ghostBody?.present) {
-            if (garageUnified) {
-              const mechN = layers?.filter((l) => l.present).length ?? 0;
-              setLoadProgress({ done: 0, total: Math.max(1 + mechN, 1) });
-            }
-            const { scene: bodyScene, objectUrl } = await loadGlbScene(
-              ghostBody.rel,
-              readGlb,
-            );
-            if (disposed) {
-              disposeObject(bodyScene);
-              if (objectUrl) URL.revokeObjectURL(objectUrl);
-              return;
-            }
-            if (objectUrl) objectUrls.push(objectUrl);
+            if (garageUnified) setLoadProgress({ done: 0, total: 1 + present.length });
+            const bodyScene = await store.load(ghostBody.rel, true);
+            if (disposed) return disposeObject(bodyScene);
             const wrap = new THREE.Group();
             wrap.name = "bodyShell";
             wrap.userData.ghost = true;
             wrap.userData.assemblyId = "body";
+            const primary = standardFront && ghostBody.rel === "garage-models/boxster-primary.glb";
+            if (primary) {
+              const panels = frontVersion === "boxster"
+                ? await store.load(boxsterPanels, true).catch(error => {
+                  console.warn("普通版包围载入失败，沿用基础车身", error);
+                  return null;
+                }) : null;
+              const deck = frontVersion === "spyder"
+                ? await store.load("flat-six/spyder-982.glb", false).catch(error => {
+                  console.warn("718 Spyder 后盖模型不可用", error);
+                  return undefined;
+                }) : undefined;
+              if (disposed) {
+                if (panels) disposeObject(panels);
+                return disposeObject(bodyScene);
+              }
+              if (garageUnified) for (const layer of present.filter(layer => (layer.bytes ?? 0) >= 8_000_000 && (layer.bytes ?? 0) <= 52_428_800).slice(0, 2)) store.prefetch(layer.glbRel);
+              panels?.traverse(source => {
+                if (!(source instanceof THREE.Mesh)) return;
+                const target = bodyScene.getObjectByName(source.name);
+                if (!(target instanceof THREE.Mesh)) return;
+                target.rotation.setFromQuaternion(target.quaternion.clone().normalize());
+                target.updateWorldMatrix(true, false);
+                target.geometry.dispose();
+                target.geometry = source.geometry.applyMatrix4(target.matrixWorld.clone().invert());
+                target.userData.ordinarySource = source.userData.source;
+              });
+              fitFrontRims = prepareStandardFront(bodyScene, frontVersion, panels);
+              const protectedRefs = new Set<string>();
+              for (const link of live.current.reviewedInterior.links) {
+                if (link.kind === "mesh" && link.assemblyId === "body" && !stockBodyLink(link.ref, link.skus, link.note))
+                  protectedRefs.add(link.ref);
+              }
+              for (const id of live.current.removedLinkIds ?? []) {
+                if (id.startsWith("mesh:body:")) protectedRefs.add(id.slice(10));
+              }
+              prepareRear(bodyScene, frontVersion, ref => protectedRefs.has(ref) || !!live.current.meshState?.layers?.body?.meshes?.[ref], deck);
+              const remnant = bodyScene.getObjectByName("Cabin__dashboard__airVent__right__combined__assembly__part_035");
+              if (remnant instanceof THREE.Mesh) {
+                remnant.removeFromParent();
+                remnant.geometry.dispose();
+              }
+              rebuildCabinLiners(bodyScene, mesh => {
+                const ref = meshLabel(mesh);
+                if (!isBodyInteriorMeshName(ref) || isBodyPaintMeshName(ref)) return null;
+                const zone = reviewedInteriorZone(ref, live.current.reviewedInterior.links);
+                return (zone ? zone === "liner" : /^Cabin__liner__/i.test(ref)) ? ref : null;
+              });
+              separateHeadliner(bodyScene);
+              const calibrated = (ref:string) => !!live.current.meshState?.layers?.body?.meshes?.[ref];
+              splitFloorMats(bodyScene, calibrated);
+              splitBarTrim(bodyScene);
+              const oldStem="Cabin__liner__981__windshieldCenterTrim__C";
+              prepareVisors(bodyScene);
+              prepareSills(bodyScene);
+              prepareBeltCaps(bodyScene);
+              prepareSeatBelts(bodyScene,key=>protectedRefs.has(key) || calibrated(key));
+              const keepSeat=(key:string)=>calibrated(key) || !!live.current.removedLinkIds?.includes("mesh:body:"+key);
+              prepareSeatLocks(bodyScene,live.current.reviewedInterior.links,keepSeat);
+              splitSeatShoulders(bodyScene,live.current.reviewedInterior.links,keepSeat);
+              splitSeatCovers(bodyScene,live.current.reviewedInterior.links,keepSeat);
+              prepareSeatHardware(bodyScene,keepSeat,frontFit.powerSeat);
+              splitHeaderTrim(bodyScene,protectedRefs.has(oldStem) || calibrated(oldStem), calibrated);
+              rearLampLenses = pairRearLamps(bodyScene, rearLamps);
+              splitWheelCaps(bodyScene, frontVersion === "spyder");
+            }
             shadeLoadedModel(bodyScene, bases);
             applyGlassMaterials(bodyScene, bases);
-            applyGhostVehiclePaint(
-              bodyScene,
-              bodyPaintRef.current,
-              softTopRef.current,
-              bases,
-              false,
-              bodyPaintPbrRef.current,
-            );
-            applyInteriorLeatherTint(
-              bodyScene,
-              interiorRef.current,
-              bases,
-              reviewedInteriorRef.current,
-            );
-            // 车库：初始按模式；透视=半透幽灵车身（不可点）
-            if (garageUnified) {
-              const gm = garageModeRef.current ?? "exterior";
-              if (gm === "xray") {
-                setShellOpacity(
-                  bodyScene,
-                  bases,
-                  true,
-                  GARAGE_XRAY_BODY_OPACITY,
-                );
-                markBodyUnpickable(bodyScene);
-              } else {
-                setShellOpacity(bodyScene, bases, false, 1);
+            tint(bodyScene, bases);
+            if (primary) {
+              const outlets = fitOutlets(bodyScene);
+              if (outlets) rearFinishes.push(outlets);
+              for (const ref of rearLampLenses.keys()) {
+                const light = bodyScene.getObjectByName(ref);
+                const apply = light instanceof THREE.Mesh && fitTailLamp(light);
+                if (apply) rearFinishes.push(apply);
               }
-            } else {
-              applyGhostOpacity(bodyScene, ghostBody.opacity ?? 0.16);
+              lampRegions = prepareLampRegions(bodyScene, mesh => shadeLoadedModel(mesh, bases));
             }
+            const xray = garageUnified && live.current.garageMode === "xray";
+            const opacity = !garageUnified ? ghostBody.opacity ?? 0.16 : xray ? GARAGE_XRAY_BODY_OPACITY : null;
             bodyScene.traverse((o) => {
+              if (o instanceof THREE.Mesh) {
+                shell(o, bases.get(o.uuid), opacity);
+                if (xray) markZonePick(o, false);
+              }
+              if (primary && o instanceof THREE.Mesh) {
+                const name = meshLabel(o);
+                if (name.startsWith("Exterior__")) {
+                  const peer = exteriorPeer(name);
+                  const bucket = rearBucket(o.userData.coveredHandle ?? name);
+                  const group = exteriorMeshes.get(bucket) ?? [];
+                  group.push(o);
+                  exteriorMeshes.set(bucket, group);
+                  if (peer) exteriorMeshes.set(peer, group);
+                }
+              }
               o.userData.ghost = true;
-              o.userData.assemblyId = "body";
+              bindAssembly(o, "body");
             });
             wrap.add(bodyScene);
-            storeMeshBaseLocal(bodyScene);
-            const preview = previewRef.current;
+            if (primary) sizeWheelsAndDiscs = fitWheelSections(bodyScene, frontVersion === "spyder", invalidate);
+            const preview = live.current.preview;
             applyManualTransform(
               wrap,
               preview?.body ?? ghostBody.transform,
             );
-            applyMeshStateToWrap(wrap, "body", meshStateRef.current, []);
+            applyMeshStateToWrap(wrap, "body", live.current.meshState, []);
+            lampRegions?.fitWings();
+            fitFrontRims?.();
             bodyWrap = wrap;
             if (runtimeRef.current) {
               runtimeRef.current.bodyWrap = wrap;
               runtimeRef.current.ghostBodyTf = ghostBody.transform ?? null;
             }
             worldRoot.add(wrap);
-            if (garageUnified) {
-              const mechN = layers?.filter((l) => l.present).length ?? 0;
-              setLoadProgress({ done: 1, total: Math.max(1 + mechN, 1) });
+            if (primary && garageUnified) {
+              updateMedia = prepareMedia(wrap);
+              const selector = await store.load(selectorUrl, true);
+              if (disposed) return disposeObject(selector);
+              updateShift = prepareShift(wrap,selector);
+              if (updateShift) {
+                selector.traverse(o => bindAssembly(o, "body"));
+                shadeLoadedModel(selector,bases);
+              } else disposeObject(selector);
+              const foot = splitFootCovers(wrap);
+              if (foot) {
+                bindAssembly(foot,"body");
+                shadeLoadedModel(foot,bases);
+              }
+              const calibrated = (ref:string) => !!live.current.meshState?.layers?.body?.meshes?.[ref];
+              for (const piece of prepareDashboard(wrap,calibrated)) {
+                bindAssembly(piece,"body");
+                shadeLoadedModel(piece,bases);
+              }
+              for (const control of prepareControls(wrap)) {
+                bindAssembly(control,"body");
+                shadeLoadedModel(control,bases);
+              }
+              const center = centerDetails(wrap);
+              if (center) {
+                center.traverse(o => bindAssembly(o, "body"));
+                shadeLoadedModel(center,bases);
+              }
+              const steer = await store.load(steerUrl, true);
+              if (disposed) return disposeObject(steer);
+              if (prepareSteer(wrap,steer)) {
+                for (const action of ["Downshift","Upshift"]) {
+                  const ref="Cabin__liner__981__pdkPaddle"+action+"__L";
+                  const legacy=bodyScene.getObjectByName(ref);
+                  if (!(legacy instanceof THREE.Mesh) || live.current.meshState?.layers?.body?.meshes?.[ref] ||
+                      live.current.reviewedInterior.links.some(l=>l.ref===ref && (l.note || l.skus.length))) continue;
+                  legacy.removeFromParent();
+                  bases.delete(legacy.uuid);
+                  disposeObject(legacy);
+                }
+                steer.traverse(o => bindAssembly(o,"body"));
+                shadeLoadedModel(steer,bases);
+              } else disposeObject(steer);
+              const stalks=prepareStalks(wrap,calibrated), mirror=prepareMirror(wrap);
+              const fitted=fitHeaderCentre(wrap,calibrated);
+              for (const piece of [...stalks,...mirror,...prepareRoof(wrap,fitted)]) {
+                bindAssembly(piece,"body");
+                shadeLoadedModel(piece,bases);
+              }
+              prepareFloorNet(wrap);
+              cluster = prepareCluster(wrap);
+              for (const detail of cluster?.extra ?? []) {
+                bindAssembly(detail,"body");
+                shadeLoadedModel(detail,bases);
+              }
+              trim = prepareTrim(wrap);
+              for (const lid of trim.extra) {
+                bindAssembly(lid,"body");
+                shadeLoadedModel(lid,bases);
+              }
+              updateStorage = prepareStorage(wrap);
+              const ashtray = prepareAshtray(wrap);
+              if (ashtray) {
+                ashtray.traverse(o => bindAssembly(o,"body"));
+                shadeLoadedModel(ashtray,bases);
+              }
+              const details = await store.load(leftDoorUrl, true);
+              if (disposed) return disposeObject(details);
+              fitDoorDetails(wrap, details);
+              details.traverse(o => {
+                o.userData.ghost = true;
+                o.userData.preserveGarageMaterial = true;
+                bindAssembly(o, "body");
+              });
+              shadeLoadedModel(details, bases);
+              advanceDoor = prepareDoors(wrap, details);
             }
+            if (garageUnified) setLoadProgress({ done: 1, total: 1 + present.length });
         }
 
         if (loadFlows && garageFlows?.length) {
             flowRoot = buildFlowRoot(garageFlows);
             worldRoot.add(flowRoot);
-            if (runtimeRef.current) runtimeRef.current.flowRoot = flowRoot;
         }
 
         if (garageUnified) {
             applyGarageVisibility(
-              garageModeRef.current ?? "exterior",
-              garageStructureRef.current,
-              exteriorZoneRef.current,
-              interiorZoneRef.current,
-            );
-            applySoftTopVisibility(
-              worldRoot,
-              hideSoftTopRef.current,
+              live.current.garageMode ?? "exterior",
+              live.current.garageStructure,
+              live.current.exteriorZone,
+              live.current.interiorZone,
             );
         }
 
         if (loadMechLayers || loadBodyShell || loadFlows || (xrayMode && deferManyMech)) {
-          const byAsm: Record<string, string[]> = {};
-          for (const [id, entry] of layerEntries) {
-            const names: string[] = [];
-            const seen = new Set<string>();
-            entry.wrap.traverse((o) => {
-              const m = o as THREE.Mesh;
-              if (!m.isMesh) return;
-              const n = meshLabel(m);
-              if (seen.has(n)) return;
-              seen.add(n);
-              names.push(n);
-            });
-            names.sort();
-            byAsm[id] = names;
-          }
-          if (bodyWrap) {
-            const names: string[] = [];
-            const seen = new Set<string>();
-            bodyWrap.traverse((o) => {
-              const m = o as THREE.Mesh;
-              if (!m.isMesh) return;
-              const n = meshLabel(m);
-              if (seen.has(n)) return;
-              seen.add(n);
-              names.push(n);
-            });
-            names.sort();
-            byAsm.body = names;
-          }
-          meshesReadyRef.current?.(byAsm);
+          publishMeshes();
 
           frameWorld(worldRoot);
-          applyHighlights();
-
-          // 车库：进页即灌满机械层，进度含车身
-          if (garageUnified && !disposed) {
-            const bodyBit = bodyWrap ? 1 : 0;
-            const mechN = layers?.filter((l) => l.present).length ?? 0;
-            setViewerError(null);
-            try {
-              if (mechN > 0) {
-                await loadGarageMech((done, total) => {
-                  if (!disposed) {
-                    setLoadProgress({
-                      done: bodyBit + done,
-                      total: Math.max(bodyBit + total, 1),
-                    });
-                  }
-                });
-              }
-            } catch (e) {
-              if (!disposed) {
-                setViewerError(
-                  e instanceof Error ? e.message : "模型加载失败",
-                );
-              }
-            } finally {
-              if (!disposed) setLoadProgress(null);
-            }
+          if (!garageUnified || !standardFront || !bodyWrap) applyHighlights();
+          else if (visible && !lost && !renderer.info.programs?.length) {
+            const firstFrame = new THREE.Group();
+            firstFrame.traverse = bodyWrap.traverseVisible.bind(bodyWrap);
+            renderer.compile(firstFrame, camera, scene);
           }
 
-          // Locator / X-ray 微调：19 层渐进加载，避免一次灌爆
-          if (deferManyMech && !garageUnified && !disposed) {
-            setViewerError(null);
-            try {
-              await loadGarageMech((done, total) => {
-                if (!disposed) setLoadProgress({ done, total });
-              });
-            } catch (e) {
-              if (!disposed) {
-                setViewerError(
-                  e instanceof Error ? e.message : "机械层加载失败",
-                );
-              }
-            } finally {
-              if (!disposed) setLoadProgress(null);
+          if ((garageUnified || deferManyMech) && !disposed) {
+            if (present.length) await loadGarageMech(true);
+            if (!disposed && garageUnified && retainedView.current) {
+              const { target, eye } = retainedView.current;
+              frameLook(target.toArray(), eye.toArray());
+              retainedView.current = null;
             }
           }
         } else if (glbRel) {
-          const { scene: glbScene, objectUrl } = await loadGlbScene(
-            glbRel,
-            readGlb,
-          );
-          if (disposed) {
-            disposeObject(glbScene);
-            if (objectUrl) URL.revokeObjectURL(objectUrl);
-            return;
-          }
-          if (objectUrl) objectUrls.push(objectUrl);
+          const glbScene = await store.load(glbRel, true);
+          if (disposed) return disposeObject(glbScene);
           shadeLoadedModel(glbScene, bases);
           applyGlassMaterials(glbScene, bases);
-          applyGhostVehiclePaint(
-            glbScene,
-            bodyPaintRef.current,
-            softTopRef.current,
-            bases,
-            false,
-            bodyPaintPbrRef.current,
-          );
-          applyInteriorLeatherTint(glbScene, interiorRef.current, bases, reviewedInteriorRef.current);
-          applySoftTopVisibility(glbScene, hideSoftTopRef.current);
+          tint(glbScene, bases);
+          applySoftTopVisibility(glbScene, live.current.hideSoftTop);
 
           // Center mesh in local space, then TRS on wrapper (hand-tune / persist).
           const box = new THREE.Box3().setFromObject(glbScene);
@@ -2392,77 +3242,76 @@ export function LocatorGlbViewer({
           wrap.add(glbScene);
           storeBasePlacement(wrap);
           const sid = singleAssetId ? String(singleAssetId) : null;
-          const t = sid ? previewRef.current?.[sid] ?? null : null;
+          const t = sid ? live.current.preview?.[sid] ?? null : null;
           applyManualTransform(wrap, t);
 
           singleWrap = wrap;
           worldRoot.add(wrap);
-          if (runtimeRef.current) {
-            runtimeRef.current.singleWrap = wrap;
-            runtimeRef.current.singleAssetId = sid;
-            runtimeRef.current.bodyWrap = null;
-          }
-
           if (sid) {
-            wrap.traverse((o) => {
-              o.userData.assemblyId = sid;
-            });
-            applyReviewedXrayMaterials(wrap, reviewedInteriorRef.current?.links ?? [], bases);
-            storeMeshBaseLocal(wrap);
-            applyMeshStateToWrap(wrap, sid, meshStateRef.current, []);
-            const names: string[] = [];
-            const seen = new Set<string>();
-            wrap.traverse((o) => {
-              const m = o as THREE.Mesh;
-              if (!m.isMesh) return;
-              const n = meshLabel(m);
-              if (seen.has(n)) return;
-              seen.add(n);
-              names.push(n);
-            });
-            names.sort();
-            meshesReadyRef.current?.({ [sid]: names });
+            wrap.traverse(o => bindAssembly(o, sid));
+            applyReviewedXrayMaterials(wrap, live.current.reviewedInterior.links, bases);
+            applyMeshStateToWrap(wrap, sid, live.current.meshState, []);
+            const names = collectNames(wrap);
+            live.current.meshesReady?.({ [sid]: names }, rearLampLenses, lampRegions?.choices);
           }
 
           frameWorld(wrap);
           applyHighlights();
+          if (!disposed && !gizmoDragging) {
+            const config = live.current.gizmoConfig;
+            attachGizmo(config.enabled ? config.assemblyId : null, config.meshName, config.mode);
+          }
         }
       } catch (e) {
-        console.error("glb load failed", e);
+        if (!disposed) {
+          store.release();
+          console.error("glb load failed", e);
+          setViewerError(e instanceof Error ? e.message : "模型加载失败");
+        }
+      } finally {
+        if (!disposed) setLoadProgress(null);
       }
     })();
 
     return () => {
       disposed = true;
+      const switching = standardFront && live.current.fit.version !== frontVersion;
+      if (switching) {
+        retainedView.current = { target: controls.target.clone(), eye: camera.position.clone() };
+      }
       runtimeRef.current = null;
-      cancelAnimationFrame(raf);
+      stopDrawing();
+      controls.removeEventListener("change", invalidate);
+      controls.removeEventListener("end", invalidate);
+      transformControls.removeEventListener("change", invalidate);
       ro.disconnect();
+      document.removeEventListener("visibilitychange", resize);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("click", onClick);
-      renderer.domElement.removeEventListener(
-        "webglcontextlost",
-        onContextLost,
-      );
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       controls.dispose();
       transformControls.dispose();
-      disposeObject(worldRoot);
+      store.retire(worldRoot, switching);
       disposeVehicleSurfaceMaps(bases);
       disposeReviewedInteriorMaps(bases);
       disposeReviewedXrayMaps(bases);
-      scene.remove(worldRoot);
-      environment.dispose();
-      renderer.dispose();
+      worldAxes.dispose();
+      scene.clear();
+      renderer.renderLists.dispose();
       if (renderer.domElement.parentNode === host) {
         host.removeChild(renderer.domElement);
       }
-      for (const u of objectUrls) URL.revokeObjectURL(u);
     };
   }, [
     glbRel,
     singleAssetId,
     layersKey,
     ghostKey,
+    standardFront,
+    frontVersion,
+    frontFit.powerSeat,
     flowsKey,
     garageUnified,
     xrayMode,
@@ -2472,9 +3321,16 @@ export function LocatorGlbViewer({
     garageFlows,
   ]);
 
+  useEffect(() => () => {
+    stageRef.current?.environment?.dispose();
+    stageRef.current = null;
+    rendererRef.current?.dispose();
+    rendererRef.current = null;
+  }, [hasContent]);
+
   useEffect(() => {
-    runtimeRef.current?.applyHighlights();
-  }, [selectedMeshName, linkedMeshNames, selectedAssemblyId, linkedAssemblyIds]);
+    runtimeRef.current?.applyHighlights(true);
+  }, [selectedMeshName, selectedLampRegion, linkedMeshNames, selectedAssemblyId, linkedAssemblyIds]);
 
   useEffect(() => {
     const rt = runtimeRef.current;
@@ -2486,44 +3342,25 @@ export function LocatorGlbViewer({
       exteriorZone,
       interiorZone,
     );
-  }, [garageViewMode, garageStructure, exteriorZone, interiorZone, layersKey, interiorModelLinks]);
+  }, [garageViewMode, garageStructure, exteriorZone, interiorZone, layersKey, interiorModelLinks, frontFit, orvr, xyb, batteryPr]);
 
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
     applySoftTopVisibility(rt.pickRoot, hideSoftTop);
-    if (rt.bodyWrap) applySoftTopVisibility(rt.bodyWrap, hideSoftTop);
-    for (const entry of rt.layerEntries.values()) {
-      applySoftTopVisibility(entry.wrap, hideSoftTop);
-    }
     rt.applyHighlights();
   }, [hideSoftTop]);
 
-  // Keep seed assembly.transform in sync when parent refreshes xray layers
   useEffect(() => {
     const rt = runtimeRef.current;
-    if (!rt || !layers) return;
-    for (const layer of layers) {
+    if (!rt) return;
+    for (const layer of layers ?? []) {
       const entry = rt.layerEntries.get(layer.id);
       if (entry) entry.assembly = layer;
     }
-    if (ghostBody) rt.ghostBodyTf = ghostBody.transform ?? null;
-    rt.reapplyTransforms(previewRef.current, meshStateRef.current);
-  }, [layers, ghostBody]);
-
-  useEffect(() => {
-    runtimeRef.current?.reapplyTransforms(
-      previewTransforms,
-      meshStateRef.current,
-    );
-  }, [previewTransforms]);
-
-  useEffect(() => {
-    runtimeRef.current?.reapplyTransforms(
-      previewRef.current,
-      previewMeshState,
-    );
-  }, [previewMeshState]);
+    rt.ghostBodyTf = ghostBody?.transform ?? null;
+    rt.reapplyTransforms(previewTransforms, previewMeshState);
+  }, [layers, ghostBody, previewTransforms, previewMeshState]);
 
   useEffect(() => {
     const rt = runtimeRef.current;
@@ -2553,51 +3390,28 @@ export function LocatorGlbViewer({
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
-    if (rt.bodyWrap) {
-      applyGhostVehiclePaint(
-        rt.bodyWrap,
-        bodyPaintHex,
-        softTopHex,
-        rt.bases,
-        true,
-        bodyPaintPbr,
-      );
-      applyInteriorLeatherTint(rt.bodyWrap, interiorHex, rt.bases, reviewedInteriorRef.current);
-    }
-    // Exterior / interior single-GLB mode: tint whole pick root (not ghost-only).
-    if (!rt.layerEntries.size) {
-      applyGhostVehiclePaint(
-        rt.pickRoot,
-        bodyPaintHex,
-        softTopHex,
-        rt.bases,
-        false,
-        bodyPaintPbr,
-      );
-      applyInteriorLeatherTint(rt.pickRoot, interiorHex, rt.bases, reviewedInteriorRef.current);
-    }
+    if (rt.bodyWrap) tint(rt.bodyWrap, rt.bases, true);
+    if (!rt.layerEntries.size) tint(rt.pickRoot, rt.bases);
     rt.applyHighlights();
-  }, [bodyPaintHex, bodyPaintPbr, softTopHex, interiorHex, interiorSpec, interiorModelLinks]);
+  }, [bodyPaintHex, bodyPaintPbr?.metalness, bodyPaintPbr?.roughness, softTopHex, interiorHex, interiorSpec, interiorModelLinks, frontFit.version, frontFit.inlet, frontFit.ventilated, frontFit.powerSeat]);
 
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt?.cabinFill) return;
     rt.cabinFill.intensity = interiorFillLight ? 0.9 : 0;
+    rt.invalidate();
   }, [interiorFillLight]);
 
   useEffect(() => {
     const rt = runtimeRef.current;
     if (!rt) return;
     for (const [id, entry] of rt.layerEntries) {
-      applyReviewedXrayMaterials(entry.wrap, reviewedInteriorRef.current?.links ?? [], rt.bases);
+      applyReviewedXrayMaterials(entry.wrap, live.current.reviewedInterior.links, rt.bases);
       if (id === "interior") {
-        applyInteriorLeatherTint(entry.wrap, interiorHex, rt.bases, reviewedInteriorRef.current);
+        applyInteriorLeatherTint(entry.wrap, interiorHex, rt.bases, live.current.reviewedInterior);
       }
     }
-    if (!rt.layerEntries.size && !rt.bodyWrap) {
-      applyInteriorLeatherTint(rt.pickRoot, interiorHex, rt.bases, reviewedInteriorRef.current);
-    }
-    rt.applyHighlights();
+    if (rt.layerEntries.size) rt.applyHighlights();
   }, [interiorHex, interiorSpec, interiorModelLinks]);
 
   if (!hasContent) {
@@ -2615,6 +3429,12 @@ export function LocatorGlbViewer({
         ref={hostRef}
         aria-label={xrayMode ? "X-ray 3D viewer" : "CMS 3D viewer"}
       />
+      {standardFront && !viewerError && !loadProgress && onFrontFitChange && (
+        <FrontConfiguration fit={frontFit} selected={selectedMeshName} onChange={onFrontFitChange}
+          batteryPr={batteryPr} onBatteryPrChange={garageViewMode==="xray" ? onBatteryPrChange : undefined}
+          xyb={xyb} onXybChange={garageViewMode==="xray" ? onXybChange : undefined}
+          orvr={orvr} onOrvrChange={garageViewMode==="xray" ? onOrvrChange : undefined} />
+      )}
       {loadProgress ? (
         <div className="locator-glb-overlay" aria-live="polite">
           模型加载 {loadProgress.done}/{loadProgress.total}

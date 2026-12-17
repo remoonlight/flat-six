@@ -2425,6 +2425,208 @@
           "dataMin": 12
         }
       ]
+    },
+    {
+      "profileId": "9x1:DME_BDE_Continental:SDI9_1_Werksdatensatz",
+      "generations": [
+        "981"
+      ],
+      "ecuId": 1,
+      "definitionSha256": "73065fa2d4c338ab77b40bc1fb2bf56a2c1bb49a50cf250626a51b48a15d12a8",
+      "definitionFieldCount": 39,
+      "completeScopeSource": {
+        "kind": "piwis-readable-configuration-record-set",
+        "project": "9x1",
+        "version": "2830.1.0",
+        "sourceFile": "0.0.0@EcuConfig_DME_BDE_Continental.ec.db",
+        "sourceSha256": "e712641493bf8bfa1abf2eb590fd225b1292733bdb5bf211b6a329239d265549",
+        "indexSha256": "32f22614194f50be8dec8c805d326d33629a38af191b05dd7d99f5d7d0dc2e32",
+        "datasetId": "#RtGen_CD_EcuConfig_DME_BDE_Continental_ConfigData_DME_BDE_Continental",
+        "datasetSha256": "65d14b3c4054a89ee2510485a49d5762923f6187b172852df7eceda8e7a46d41",
+        "requestLengths": [
+          {
+            "requestHex": "2101",
+            "bytes": 2
+          },
+          {
+            "requestHex": "21A1",
+            "bytes": 1
+          },
+          {
+            "requestHex": "21A2",
+            "bytes": 12
+          },
+          {
+            "requestHex": "21A3",
+            "bytes": 6
+          },
+          {
+            "requestHex": "21A4",
+            "bytes": 3
+          },
+          {
+            "requestHex": "21A5",
+            "bytes": 11
+          },
+          {
+            "requestHex": "21A6",
+            "bytes": 5
+          },
+          {
+            "requestHex": "21A7",
+            "bytes": 3
+          },
+          {
+            "requestHex": "21A8",
+            "bytes": 6
+          },
+          {
+            "requestHex": "21A9",
+            "bytes": 8
+          },
+          {
+            "requestHex": "21AA",
+            "bytes": 5
+          },
+          {
+            "requestHex": "21AB",
+            "bytes": 4
+          },
+          {
+            "requestHex": "21AC",
+            "bytes": 6
+          },
+          {
+            "requestHex": "21AD",
+            "bytes": 3
+          },
+          {
+            "requestHex": "21AE",
+            "bytes": 6
+          },
+          {
+            "requestHex": "21AF",
+            "bytes": 3
+          },
+          {
+            "requestHex": "21B0",
+            "bytes": 20
+          },
+          {
+            "requestHex": "21B1",
+            "bytes": 20
+          },
+          {
+            "requestHex": "21B2",
+            "bytes": 20
+          },
+          {
+            "requestHex": "21B3",
+            "bytes": 20
+          },
+          {
+            "requestHex": "21B4",
+            "bytes": 20
+          },
+          {
+            "requestHex": "21B5",
+            "bytes": 3
+          },
+          {
+            "requestHex": "21B6",
+            "bytes": 50
+          },
+          {
+            "requestHex": "21B7",
+            "bytes": 50
+          },
+          {
+            "requestHex": "21B8",
+            "bytes": 50
+          },
+          {
+            "requestHex": "21B9",
+            "bytes": 50
+          },
+          {
+            "requestHex": "21BA",
+            "bytes": 50
+          },
+          {
+            "requestHex": "21BB",
+            "bytes": 50
+          }
+        ],
+        "sha256": "dce91134749d0c19613ff23c5eeb7067ca5e11bc5681fb16182e1b1378ebc610"
+      },
+      "sourceQualification": "kwp-source-version-and-identity",
+      "applicationProtocol": "kwp",
+      "txId": 2016,
+      "rxId": 2024,
+      "identityConstraints": {
+        "versionRules": [
+          "C000"
+        ]
+      },
+      "sourceCommands": [
+        "1089",
+        "1A9F",
+        "1089"
+      ],
+      "session": {
+        "requestHex": "1089",
+        "positivePrefixHex": "5089"
+      },
+      "identityFields": [
+        {
+          "requestHex": "1A9F",
+          "sourceOffset": 4756174,
+          "byteOffset": 0,
+          "dataMin": 4
+        },
+        {
+          "requestHex": "1A95",
+          "sourceOffset": 4756212,
+          "byteOffset": 0,
+          "dataMin": 15
+        },
+        {
+          "requestHex": "1A9A",
+          "sourceOffset": 4756239,
+          "byteOffset": 6,
+          "dataMin": 10
+        },
+        {
+          "requestHex": "1A87",
+          "sourceOffset": 4756407,
+          "byteOffset": 0,
+          "dataMin": 11
+        },
+        {
+          "requestHex": "1A91",
+          "sourceOffset": 4756488,
+          "byteOffset": 0,
+          "dataMin": 11
+        },
+        {
+          "requestHex": "1A90",
+          "sourceOffset": 4756787,
+          "byteOffset": 0,
+          "dataMin": 17
+        },
+        {
+          "requestHex": "1A9E",
+          "sourceOffset": 4756434,
+          "byteOffset": 0,
+          "dataMin": 4
+        },
+        {
+          "requestHex": "1A92",
+          "sourceOffset": 4756461,
+          "byteOffset": 0,
+          "dataMin": 12
+        }
+      ]
     }
   ]
 }

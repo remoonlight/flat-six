@@ -69,6 +69,40 @@ class CodingAccessClientTests(unittest.TestCase):
         self.assertEqual(peer.sent, ['1003', '2703', '104F', '2703'])
         self.assertTrue(all(v['alreadyGranted'] for v in result['completed'] if v['kind']=='access'))
 
+    def test_four_byte_computation_sentinel_stops_without_key_or_next_session(self):
+        peer=Peer();peer.replies['2703']='670313011464'
+        def mutate(ctx):ctx[0]._rows=((100,0,4,0x03040100,'Gateway','SeedKey_BCM_H'),)
+        result,peer,_=self.run_access(peer,mutate=mutate)
+        self.assertFalse(result['ok']);self.assertTrue(result['requiresFreshSession'])
+        self.assertEqual(result['error'],'coding-access-computation-failed')
+        self.assertEqual(peer.sent,['1003','2703'])
+        self.assertEqual(result['completed'],[dict(kind='session',session='1003')])
+
+    def test_two_byte_ffff_is_not_the_32_bit_failure_sentinel(self):
+        peer=Peer();peer.replies.update({'2703':'670307FC','2704FFFF':'6704'})
+        def mutate(ctx):ctx[0]._rows=((100,0,2,0x03040100,'Gateway','ASAM_seedkey_PDK'),)
+        result,peer,_=self.run_access(peer,mutate=mutate)
+        self.assertTrue(result['ok']);self.assertTrue(result['accessGranted'])
+        self.assertEqual(peer.sent,['1003','2703','2704FFFF','104F','2703','2704FFFF'])
+
+    def test_source_session_only_mode_never_computes_or_claims_security_grant(self):
+        def mutate(ctx):ctx[0]._rows=((100,0,4,0x03040500,'Gateway','UNUSED-BY-THIS-SOURCE-PATH'),)
+        result,peer,clock=self.run_access(mutate=mutate)
+        self.assertTrue(result['ok']);self.assertTrue(result['sourceStepsCompleted'])
+        self.assertFalse(result['securityAccessRequired']);self.assertFalse(result['accessGranted'])
+        self.assertEqual(peer.sent,['1003','104F']);self.assertEqual(clock.now,0)
+        self.assertEqual(result['completed'],[dict(kind='session',session='1003'),dict(kind='session',session='104F')])
+        self.assertFalse(result['codingWriteQualified']);self.assertFalse(result['codingRestoreQualified'])
+
+    def test_session_only_mode_stops_after_unconfirmed_source_session(self):
+        for session,expected in [('1003',['1003']),('104F',['1003','104F'])]:
+            peer=Peer();peer.override[session]=dict(ok=True,payload_hex='7F1022')
+            def mutate(ctx):ctx[0]._rows=((100,0,4,0x03040500,'Gateway','UNUSED'),)
+            result,peer,_=self.run_access(peer,mutate=mutate)
+            self.assertFalse(result['ok']);self.assertFalse(result['sourceStepsCompleted'])
+            self.assertFalse(result['accessGranted']);self.assertTrue(result['requiresFreshSession'])
+            self.assertEqual(peer.sent,expected)
+
     def test_mismatched_subfunction_or_seed_extent_never_sends_a_key(self):
         for hx in ('670112345678', '67031234', '67031234567890',
                 '7F2735', '6703', '610312345678', 'not hex'):

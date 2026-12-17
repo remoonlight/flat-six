@@ -16,7 +16,7 @@ const {createTransportGate}=await moduleAt('obd-connection.mjs');
 const {normalizeCodingBackup}=await moduleAt('diagnostic-preparation.mjs');
 const {normalizeSourceCodingBackup}=await moduleAt('source-coding-backup.mjs');
 const {acceptCodingSnapshot}=await import(pathToFileURL(path.join(host,'apps/desktop/src/obd/coding-workspace-state.mjs')));
-const task=path.resolve(process.env.PORSCHE981_CODING_MODELS_ROOT||path.join(host,'.local/obd-anchored-coding-source-20261018'));
+const task=path.resolve(process.env.PORSCHE981_CODING_MODELS_ROOT||path.join(host,'.local/obd-selector-rebind-20261023'));
 const dir=path.join(task,process.env.PORSCHE981_ACCEPT_APP_ROOT?'installed-models':'source-models');
 const files=(await fs.readdir(path.join(dir,'models'))).filter(n=>/^anchored-\d+-\d+-(81|165)-(elm|vnci)\.json$/.test(n)).sort();
 assert.equal(files.length,8);
@@ -104,7 +104,10 @@ for(const id of [81,165]){
  assert.equal((await workspace.handle({action:'write',ecu,reviewId:'invented'},1)).error,'coding-client-unavailable');checks+=20;
  for(const native of [false,true]){for(const fault of [null,'omit-boundary','duplicate-boundary','late-boundary']){
   const fixture=await load(files.find(n=>n.includes(`-981-${id}-`)&&n.endsWith(native?'-vnci.json':'-elm.json')));
-  const vehicle=JSON.parse(await fs.readFile(path.join(host,'.local/obd-ecm-uds-reader-20261016/vehicle-source-981.json')));
+  // Use this producer's actual gateway phase. An ELM closure cannot prove
+  // native release for a VNCI job, even when both observed the same VIN.
+  const boundary=fixture.frames.findIndex(f=>f.event==='coding-vehicle-anchor');assert.ok(boundary>0);
+  const vehicle={frames:[...fixture.frames.slice(0,boundary),{event:'finished',result:fixture.frames[boundary].result}]};
   const gate=createTransportGate();let calls=0,resumes=0,unsupportedNext=false;
   const manager=createManufacturerStream({repoRoot:root,env:{},allowInjectedLive:true,gate,
    connection:{snapshot:()=>({purpose:'diagnostic',model:native?'VNCI':'ELM327',serialBaud:null}),selectedId:()=>native?'vnci:10001':'bt:001122334455',reserveDispatch:()=>true,releaseDispatch(){},suspendForSession:async()=>({ok:true}),resumeAfterSession:async proof=>{assert.equal(proof.nativeReleaseVerified,!(fault&&calls%2===0));resumes++;return{ok:true};}},

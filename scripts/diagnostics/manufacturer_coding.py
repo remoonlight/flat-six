@@ -167,7 +167,12 @@ def source_coding_plan(profile, contract):
         raise ValueError('manufacturer-coding-definition-incomplete')
     output = dict(profileId=pid, ecuId=ecu, generation=generation, sourceCatalogId=SOURCE_CATALOG,
         definitionSha256=digest, definitionFieldCount=count, requestGroups=result)
-    if pid in SWSG_VERSIONS:
+    from .uds_coding_source import complete_uds_scope
+    reviewed = complete_uds_scope(profile, source, contract, result)
+    if reviewed is not None:
+        scope, groups = reviewed
+        output.update(completeScopeSource=scope, requestGroups=groups)
+    elif pid in SWSG_VERSIONS:
         scope, groups = _complete_swsg_scope(profile, source, contract, result)
         output.update(completeScopeSource=scope, requestGroups=groups)
     elif source.get('module') == 'CAN_CAN_Gateway':
@@ -185,18 +190,6 @@ def source_coding_plan(profile, contract):
     elif source.get('module') == 'Getriebesteuerung_PDK':
         from .pdk_coding_source import complete_pdk_scope
         complete = complete_pdk_scope(profile, source, contract, result)
-        if complete is not None:
-            scope, groups = complete
-            output.update(completeScopeSource=scope, requestGroups=groups)
-    elif source.get('module') in ('BCM_vorne', 'BCM_hinten', 'PSM', 'EPB', 'PASM_PADM',
-            'PDC', 'Kombiinstrument_MM', 'Airbag', 'BKE', 'Steering_Control_Unit', 'Zusatzinstrument',
-            'Lenkstockschalter', 'RDK', 'RDK3', 'BV_InforContrUnit1UDS',
-            'BV_InforContrUnit1UDSDesay', 'BV_SoundSysteUDS', 'TVTuner', 'Verstaerker', 'Head_Unit',
-            'ACC3', 'Frontkamera', 'Rueckfahrkamera_II', 'ERA_GLONASS',
-            'BV_TVTunerUDS', 'Verdeck_Synchronisation', 'BV_ECM_UDS', 'BV_EnginContrModul1UDS',
-            'Sitzsteuergeraet', 'TUER_VORNE', 'BV_ActuaForStrucBorneSoundUDS', 'BV_ContrUnitLaneChangAssis2UDS'):
-        from .uds_coding_source import complete_uds_scope
-        complete = complete_uds_scope(profile, source, contract, result)
         if complete is not None:
             scope, groups = complete
             output.update(completeScopeSource=scope, requestGroups=groups)

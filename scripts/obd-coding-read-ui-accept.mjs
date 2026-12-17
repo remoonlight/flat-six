@@ -51,6 +51,8 @@ try{
  assert.equal(await page.locator('[data-coding-live-field]').count(),0);const files=await fs.readdir(desktop);assert.equal(files.length,1);const original=await fs.readFile(path.join(desktop,files[0]));
  await page.getByTestId('coding-read-original').click();await page.getByTestId('coding-live-fields').waitFor();
  assert.equal(await page.locator('[data-coding-live-field]').count(),model.result.codingRead.definitionFieldCount);assert.equal(await page.locator('[data-coding-choice]').count(),0);
+ assert.equal(await page.getByTestId('coding-empty-category').count(),0);
+ await page.screenshot({path:path.join(out,'coding-read-ready.png'),fullPage:false});
  assert.match(await page.getByTestId('coding-restore-original').innerText(),/未完成/);assert.equal(await page.getByTestId('coding-confirm-write').count(),0);
  checks.push('backup only saves; complete read shows all source fields/current values with no write or restore qualification');
  const firstField=model.result.codingRead.fields[0];await page.getByTestId('coding-live-search').fill(firstField.name);assert.ok(await page.locator('[data-coding-live-field]').count()>0);await page.getByTestId('coding-live-search').fill('');

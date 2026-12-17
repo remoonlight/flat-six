@@ -4,13 +4,20 @@ import type {CodingDraft} from './coding-workspace-state.mjs';
 import type {CodingWorkspaceRequest} from '../api';
 import {obdFunctionLabel} from './function-label';
 export type CodingWorkspaceHandle={read:()=>void;backup:()=>void;discard:()=>void};
+const reconciliationMessage={
+ completed:'重新读取已核对原操作完成。',
+ 'not-written':'重新读取与写前原码一致，原操作未写入。已保留调整，请重新核对后决定。',
+ 'foreign-change':'当前设码与原操作目标及写前原码均不一致。已保留调整供对照，请再次读取并核对后决定。',
+};
 const messageFor=(error?:string)=>({
  'coding-client-unavailable':'当前单元的完整读取及设码客户端尚未完成，暂不能执行。',
- 'coding-current-changed':'车辆当前设码已变化。已保留调整供对照，请重新核对后决定。',
+ 'coding-current-changed':'车辆当前设码已变化。已保留调整供对照，请重新读取并核对后决定。',
  'coding-read-scope-changed':'车辆、控制单元身份或设码定义已变化。请先撤销原来的修改，再重新读取。',
  'coding-backup-failed':'原车设码备份未完成。请重试保存成功后再修改。',
  'coding-read-failed':'本次读取未完成。请检查连接后重试，旧值仅供对照，当前不能写入。',
  'coding-reconciliation-failed':'原操作结果仍未确认。请重新读取并核对原车备份，核对前不能再次写入。',
+ 'coding-result-unconfirmed':'写入结果未确认。请重新连接后读取实际设码核对，不直接重试写入。',
+ 'adapter-long-request-unqualified':'当前诊断头的长记录写入及恢复尚未完成，暂不能执行。',
  'vehicle-busy':'另一项车辆操作尚未结束，请等待后重试。',
 } as Record<string,string>)[error||'']||'本次操作未完成，请检查连接和当前单元资料后重试。';
 export const CodingWorkspacePanel=forwardRef<CodingWorkspaceHandle,{ecu:string;active:boolean;selected:boolean;onDirty:(dirty:boolean)=>void;onReady:(ready:{read:boolean;backup:boolean})=>void;onLoaded:()=>void;onVisible:(visible:boolean)=>void;discardVersion:number}>(function CodingWorkspacePanel({ecu,active,selected,onDirty,onReady,onLoaded,onVisible,discardVersion},ref){
@@ -33,10 +40,12 @@ export const CodingWorkspacePanel=forwardRef<CodingWorkspaceHandle,{ecu:string;a
   if(codingDraftDirty(state)){setPendingRead(true);return;}await doRead(false);
  }
  async function doRead(preserve:boolean){
+  const beforeRead=preserve?state:discardCodingEdits(state);
   const seq=++serial.current;setBusy(true);setPendingRead(false);setNotice('');
   try{const result=await invoke({action:'read',ecu});if(!alive.current||seq!==serial.current)return;
    if(!result?.ok||!result.snapshot)throw new Error(result?.error||'coding-read-failed');
-   setState(acceptCodingRead(state,result.snapshot,ecu,preserve));rebaseRead.current=false;onLoaded();
+   setState(acceptCodingRead(beforeRead,result.snapshot,ecu,preserve));rebaseRead.current=false;onLoaded();
+   if(result.snapshot.reconciliation&&result.snapshot.reconciliation!=='foreign-change')setNotice(reconciliationMessage[result.snapshot.reconciliation]);
   }catch(error){if(alive.current&&seq===serial.current){setState(previous=>codingReadFailed(previous));setNotice(messageFor(error instanceof Error&&['coding-read-scope-changed','coding-backup-failed','coding-client-unavailable','coding-reconciliation-failed','vehicle-busy'].includes(error.message)?error.message:'coding-read-failed'));}}
   finally{if(alive.current&&seq===serial.current)setBusy(false);}
  }
@@ -61,11 +70,15 @@ export const CodingWorkspacePanel=forwardRef<CodingWorkspaceHandle,{ecu:string;a
   const seq=++serial.current;const original=state;scroll.current={main:document.querySelector('main')?.scrollTop||0,window:window.scrollY};setBusy(true);setWriting(true);setNotice('');
   try{const result=await invoke({action:state.mode==='restore'?'restore':'write',ecu,reviewId:state.review.id});if(!alive.current||seq!==serial.current)return;
    if(result?.error==='coding-current-changed'){
-    try{if(!result.snapshot)throw new Error('missing');setState(acceptCodingRead(original,result.snapshot,ecu,true));rebaseRead.current=false;}
+    try{if(!result.snapshot)throw new Error('missing');setState(acceptCodingRead(original,result.snapshot,ecu,true,true));rebaseRead.current=true;}
     catch(error){setState(codingReadFailed(original));rebaseRead.current=true;setNotice(messageFor(error instanceof Error&&error.message==='coding-read-scope-changed'?error.message:result.error));return;}
     setNotice(messageFor(result.error));return;
    }
+   if(!result?.ok&&['coding-read-scope-changed','coding-backup-failed','coding-reconciliation-failed','coding-client-unavailable','adapter-long-request-unqualified','coding-read-failed'].includes(result?.error||'')){
+    setState(codingReadFailed(original));rebaseRead.current=true;setNotice(messageFor(result?.error));return;
+   }
    if(!result?.ok||!result.result)throw new Error('unknown');const next=acceptCodingResult(original,result.result);setState(next);rebaseRead.current=next.stale;
+   if(next.stale)setNotice(messageFor('coding-result-unconfirmed'));
   }catch{if(alive.current&&seq===serial.current){rebaseRead.current=true;setState(codingWriteUnknown(original));setNotice('写入结果未确认。请重新连接后读取实际设码核对，不直接重试写入。');}}
   finally{if(alive.current&&seq===serial.current){setBusy(false);setWriting(false);}}
  }
@@ -77,6 +90,7 @@ export const CodingWorkspacePanel=forwardRef<CodingWorkspaceHandle,{ecu:string;a
   {pendingRead&&<section role="alert" data-testid="coding-reread-review"><p>尚有未写入的调整，是否丢弃后重新读取？</p><button type="button" onClick={()=>setPendingRead(false)}>继续修改</button><button type="button" onClick={()=>{setState(previous=>discardCodingEdits(previous));void doRead(false);}}>丢弃后重读</button></section>}
   {busy&&<p role="status" data-testid="coding-live-busy">{writing?'正在写入并读取核对':'正在处理当前单元'}</p>}
   {snapshot&&active&&<>
+   {snapshot.reconciliation==='foreign-change'&&<p role="status" data-testid="coding-foreign-change">{reconciliationMessage['foreign-change']}</p>}
    {state.stale&&<p role="status" data-testid="coding-previous-read">上次读取 · 重新读取成功前不能写入</p>}
    <div hidden={!!state.result} data-testid="coding-live-fields">
     <div className="chip-row"><button type="button" data-testid="coding-restore-original" disabled={busy} onClick={()=>void preview(true)}>{obdFunctionLabel('恢复原码',restoreReady)}</button><button type="button" data-testid="coding-discard-all" disabled={busy||!codingDraftDirty(state)} onClick={()=>{rebaseRead.current=false;setState(previous=>discardCodingEdits(previous));}}>撤销全部修改</button></div>

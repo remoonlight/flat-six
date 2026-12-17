@@ -7,6 +7,7 @@ are accepted. This software entry does not establish physical qualification.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import time
 from .decode import redact_vin
 from .sessions import ManualReadRetry
 from .elm import ElmClient, ElmError
-from .manufacturer_acquisition import DME_PROFILE, GATEWAY_PROFILE, READ_PROFILES, FAULT_READ_PROFILES, read_profile_targets, read_profile_generations
+from .manufacturer_acquisition import DME_PROFILE, GATEWAY_PROFILE, READ_PROFILES, FAULT_READ_PROFILES, FAULT_ONLY_PROFILES, IDENTITY_ONLY_PROFILES, read_profile_targets, read_profile_generations
 from .manufacturer_transport import _client_cycles, _empty_result, prepared_read_contract
 from .realtime_preparation import ROOT, DEFAULT_OUTPUT, load, verify_source
 
@@ -52,7 +53,7 @@ READ_CODE = (
     'scripts/diagnostics/allowlist.py', 'scripts/diagnostics/session_simulator.py',
     'scripts/diagnostics/offline_match.py', 'scripts/diagnostics/isotp.py',
     'scripts/diagnostics/pair.py', 'scripts/diagnostics/can_monitor.py',
-    'scripts/diagnostics/vnci.py',
+    'scripts/diagnostics/vnci.py', 'scripts/diagnostics/vnci_internal.py',
     'scripts/diagnostics/pdk_read.py', 'scripts/diagnostics/source_catalog.py',
     'scripts/diagnostics/uds_source_read.py', 'scripts/diagnostics/swsg_source.py', 'scripts/diagnostics/bose_source.py', 'scripts/diagnostics/headlamp_source.py', 'scripts/diagnostics/mode50_transport.py',
     'scripts/diagnostics/x431_command_origin.py', 'scripts/diagnostics/x431_variant_selection.py',
@@ -63,10 +64,38 @@ CATALOG_FILE = 'data/seed/diagnostics/catalog.v1.json'
 SOURCE = 'independent-manufacturer-read'
 
 
+def _coding_profiles():
+    # A source state can expose coding originals without any measurements or
+    # fault recipe. Only reviewed complete scopes enter this additional path.
+    from .uds_coding_source import SCOPES
+    from .headlamp_source import VERSION_RULES as led_versions
+    document = load(SCOPES)
+    if document.get('schemaVersion') != 1 or document.get('kind') != 'reviewed-source-coding-read-scopes':
+        raise ValueError('coding-complete-scope-unqualified')
+    reviewed = {row['profileId'] for row in document['profiles']} | set(led_versions)
+    return {**READ_PROFILES, **{pid: route for pid, route in
+        (FAULT_ONLY_PROFILES | IDENTITY_ONLY_PROFILES).items() if pid in reviewed}}
+
+
 def _verify(path, expected):
     if not isinstance(expected, str) or not re.fullmatch('[a-f0-9]{64}', expected):
         raise ValueError('manufacturer-source-hash-invalid')
     return verify_source(path, expected)
+
+
+def _load_verified_json(path, expected):
+    """Parse the same immutable bytes whose digest was checked.
+
+    Hashing a path and then reopening it can parse a different index/profile
+    after replacement. No cross-call cache: each read verifies its own bytes.
+    """
+    if not isinstance(expected, str) or not re.fullmatch('[a-f0-9]{64}', expected):
+        raise ValueError('manufacturer-source-hash-invalid')
+    with path.open('rb') as source:
+        data = source.read()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError('source-hash-mismatch:' + path.name)
+    return json.loads(data.decode('utf-8'))
 
 
 class _SourceFormatError(ValueError):
@@ -110,8 +139,8 @@ def _verified_profile(request, root=None):
     indexes = [item for item in manifest['outputs'] if item['path'] == 'index.json']
     if len(indexes) != 1:
         raise ValueError('manufacturer-index-binding-invalid')
-    _verify(root / 'index.json', indexes[0].get('sha256'))
-    rows = [p for p in load(root / 'index.json')['profiles'] if p['profileId'] == request['profileId']]
+    index = _load_verified_json(root / 'index.json', indexes[0].get('sha256'))
+    rows = [p for p in index['profiles'] if p['profileId'] == request['profileId']]
     if len(rows) != 1:
         raise ValueError('unknown-profile')
     row = rows[0]
@@ -123,8 +152,7 @@ def _verified_profile(request, root=None):
     path = (root / file).resolve()
     if not path.is_relative_to(root):
         raise ValueError('invalid-profile-file')
-    _verify(path, row.get('sha256'))
-    profile = load(path)
+    profile = _load_verified_json(path, row.get('sha256'))
     if profile.get('profileId') != request['profileId'] or profile.get('ecuIds') != row['ecuIds']:
         raise ValueError('manufacturer-profile-binding-invalid')
     # The immutable shared definition stays intact. Only the validated typed
@@ -218,8 +246,12 @@ def read_manufacturer(request, *, root=None, cancel_event=None, on_cycle=None, o
             request = _vehicle_request(request)
         profile = verified_profile(request, root)
         identifying = request['action'] in ('manufacturer-identify','manufacturer-read-dtc','manufacturer-read-coding')
+        coding_profiles = _coding_profiles() if request['action']=='manufacturer-read-coding' else {}
         candidates = [verified_profile({**request, 'profileId': pid}, root)
-                      for pid in (FAULT_READ_PROFILES if request['action']=='manufacturer-read-dtc' or vehicle_identifying else READ_PROFILES)
+                      for pid in ((*READ_PROFILES, *IDENTITY_ONLY_PROFILES) if request['action']=='manufacturer-identify'
+                                  and not vehicle_identifying else FAULT_READ_PROFILES
+                                  if request['action']=='manufacturer-read-dtc' or vehicle_identifying else coding_profiles
+                                  if request['action']=='manufacturer-read-coding' else READ_PROFILES)
                       if request['ecuId'] in read_profile_targets(pid) and request['generation'] in read_profile_generations(pid)
                       and (request['ecuId'] not in (1,9) or request.get('sourceBound') is True
                            or pid==request['profileId'])] if identifying else None
@@ -231,7 +263,10 @@ def read_manufacturer(request, *, root=None, cancel_event=None, on_cycle=None, o
         if check_only:
             if request['action']=='manufacturer-read-coding':
                 from .manufacturer_coding import source_coding_plan
-                out['codingReadPlan']=source_coding_plan(profile,initial_contract)
+                plan=source_coding_plan(profile,initial_contract)
+                if request.get('completeOriginalRequired',False) and not plan.get('completeScopeSource'):
+                    raise ValueError('coding-complete-scope-unqualified')
+                out['codingReadPlan']=plan
             out.update(ok=True, checkOnly=True, readContract=initial_contract)
             return out
         vehicle_anchor = None
@@ -316,14 +351,17 @@ def read_manufacturer(request, *, root=None, cancel_event=None, on_cycle=None, o
                 ({'applicationProtocol':'kwp'},[p for p in candidates if p['profileId'] not in MEDIA_VERSIONS]),
                 ({'applicationProtocol':'uds'},[p for p in candidates if p['profileId'] in MEDIA_VERSIONS and p['profileId'] != BOSE_PROFILE]),
                 ({'applicationProtocol':'uds','sourceBridge':'piwis-bose002'},[p for p in candidates if p['profileId'] == BOSE_PROFILE])) if options]
-        elif identifying and request['ecuId'] == 47 and request['action'] == 'manufacturer-read-dtc':
-            from .swsg_source import VERSIONS as SWSG_VERSIONS
+        elif identifying and request['ecuId'] in (47,48):
+            from .swsg_source import VERSIONS as SWSG_VERSIONS, UNPROGRAMMED_PROFILE
             from .headlamp_source import VERSION_RULES as LED_VERSIONS
             # Both source families use 725/78F, but their selector/identity
             # formats are different. Keep their complete contracts separate.
             probe_routes=[(tag, options) for tag, options in (
                 ({'sourceBridge':'piwis-swsg-normal'},[p for p in candidates if p['profileId'] in SWSG_VERSIONS]),
-                ({'sourceBridge':'piwis-led-identity'},[p for p in candidates if p['profileId'] in LED_VERSIONS])) if options]
+                ({'sourceBridge':'piwis-led-identity'},[p for p in candidates if p['profileId'] in LED_VERSIONS]),
+                ({'sourceBridge':'piwis-swsg-unprogrammed'},[p for p in candidates if p['profileId'] == UNPROGRAMMED_PROFILE])) if options]
+            if len(probe_routes) == 1:
+                probe_routes = []
         if probe_routes:
             route_deadline=time.monotonic()+request.get('budgetSeconds',30)
             matches=[];probes=[]
@@ -340,15 +378,18 @@ def read_manufacturer(request, *, root=None, cancel_event=None, on_cycle=None, o
                     if probe.get('identifiedProfileId') not in {p['profileId'] for p in options}:
                         out=probe;out.update(ok=False,error='identity-mismatch');return out
                     matches.append((tag,options,probe['identifiedProfileId']))
-                    if tag.get('sourceBridge') == 'piwis-swsg-normal':
+                    if tag.get('sourceBridge') in ('piwis-swsg-normal','piwis-led-identity'):
                         # Source rules are disjoint: normal SWSG's six-byte
                         # DSNs never start with the LED rules' three-byte major
-                        # version. A complete normal identity therefore needs
-                        # no LED-specific F19E/F1DF probe on that ECU.
-                        from .swsg_source import VERSIONS as normal_versions
+                        # version; the unprogrammed DSN is disjoint as well.
+                        # A qualified normal or LED identity needs no further
+                        # probe of the other headlamp families.
+                        from .swsg_source import VERSIONS as normal_versions, UNPROGRAMMED_RULE
                         from .headlamp_source import VERSION_RULES as led_rules
                         led_majors={r.split('#')[1] for rules in led_rules.values() for r in rules}
-                        if any(dsn[:3] in led_majors for dsn in normal_versions.values()):
+                        if (UNPROGRAMMED_RULE.split('#')[0] in normal_versions.values()
+                                or UNPROGRAMMED_RULE.split('#')[0][:3] in led_majors
+                                or any(dsn[:3] in led_majors for dsn in normal_versions.values())):
                             raise ElmError('manufacturer-identify-route-conflict')
                         break
                 elif probe.get('error') not in ('NO DATA','no-data','negative-response',
@@ -370,9 +411,14 @@ def read_manufacturer(request, *, root=None, cancel_event=None, on_cycle=None, o
                              'probes':probes,'uniqueMatch':True}
         qualification_budget=(request.get('budgetSeconds',30) if request['action']=='manufacturer-read-coding'
             else remaining if route_discovery else request.get('budgetSeconds',30))
+        cycles = request.get('cycleCount', 1)
         out = _client_cycles(profile, request['parameterIds'], factory, physical=True, source=SOURCE,
-            cycles=request.get('cycleCount', 1), budget_s=min(qualification_budget,batch_deadline-time.monotonic()),
-            interval_s=1 if request.get('cycleCount', 1) is None or request.get('cycleCount', 1) > 1 else 0,
+            cycles=cycles, budget_s=min(qualification_budget,batch_deadline-time.monotonic()),
+            # Continuous acquisition advances after the previous cycle's
+            # request groups finish. The transport retains its own timing and
+            # deadlines; do not add a fixed second after every complete reply.
+            # Explicit finite CLI cycles keep their existing interval.
+            interval_s=1 if cycles is not None and cycles > 1 else 0,
             cancel_event=cancel_event, on_cycle=on_cycle, on_connection=on_connection,
             streaming=True, transport_kind=transport_kind, wait_retry=wait_retry, identify_profiles=candidates,
             batch_deadline=batch_deadline, read_dtcs=request['action']=='manufacturer-read-dtc',

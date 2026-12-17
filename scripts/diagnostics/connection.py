@@ -853,7 +853,8 @@ def stdio_loop(stdin=None, stdout=None) -> int:
         if req.get("purpose") == "internal":
             from .internal_stream import run_internal_monitor
             return run_internal_monitor(did, req.get("canNetwork"), stdout=outf, stdin=inf,
-                receive_ms=req.get("receiveMilliseconds", 600000), batch_id=req.get("receiveBatchId", "standalone"), serial_baud=req.get("serialBaud"))
+                receive_ms=req.get("receiveMilliseconds", 600000), batch_id=req.get("receiveBatchId", "standalone"),
+                serial_baud=req.get("serialBaud"), adapter_model=req.get("adapterModel"))
         return run_voltage_monitor(did, stdout=outf, stdin=inf, adapter_model=req.get('adapterModel'), serial_baud=req.get('serialBaud'))
     if action == "probe":
         did = req.get("deviceId")

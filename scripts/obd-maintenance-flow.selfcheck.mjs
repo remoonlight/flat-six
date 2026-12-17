@@ -42,12 +42,61 @@ const checks = [];
   const { executor: wrongGeneration, calls } = setup([software("不得执行")]);
   assert.equal((await wrongGeneration.handle({ action: "start", functionId: "synthetic-maintenance", generation: "982" }, 101)).error, "workshop-recipe-invalid");
   assert.deepEqual(calls, []);
-  const { executor: persistence, recipe } = setup([manual("人工操作")], { id: "psm-roller", allowedPersistence: ["ignition-cycle"] });
-  assert.equal((await persistence.handle({ action: "capability", functionId: recipe.id, generation: "981" }, 101)).error, "workshop-request-invalid");
-  assert.equal((await persistence.handle({ action: "capability", functionId: recipe.id, generation: "981", persistence: "persistent" }, 101)).ready, false);
-  assert.equal((await persistence.handle({ action: "capability", functionId: recipe.id, generation: "981", persistence: "ignition-cycle" }, 101)).ready, true);
+  const { executor: roller, recipe } = setup([manual("人工操作")], { id: "psm-roller", allowedRollerModes: ["single-axle-persistent", "two-axle-ignition-cycle"] });
+  assert.equal((await roller.handle({ action: "capability", functionId: recipe.id, generation: "981" }, 101)).error, "workshop-request-invalid");
+  for (const mode of ["single-axle-persistent", "two-axle-persistent", "single-axle-ignition-cycle", "two-axle-ignition-cycle"]) {
+    assert.equal((await roller.handle({ action: "capability", functionId: recipe.id, generation: "981", rollerMode: mode }, 101)).ready, recipe.allowedRollerModes.includes(mode));
+  }
+  for (const mode of [undefined, "persistent", "ignition-cycle", 0, true, [], {}]) {
+    assert.equal((await roller.handle({ action: "start", functionId: recipe.id, generation: "981", rollerMode: mode }, 101)).error, "workshop-request-invalid");
+  }
+  assert.equal((await roller.handle({ action: "start", functionId: recipe.id, generation: "981", persistence: "persistent" }, 101)).error, "workshop-request-invalid");
+  assert.equal((await roller.handle({ action: "start", functionId: recipe.id, generation: "981", rollerMode: "single-axle-ignition-cycle" }, 101)).error, "workshop-recipe-unavailable");
+  for (const allowedRollerModes of [undefined, [], ["persistent"], ["single-axle-persistent", "single-axle-persistent"]]) {
+    const invalid = setup([manual("人工操作")], { id: "psm-roller", allowedRollerModes }).executor;
+    assert.equal((await invalid.handle({ action: "capability", functionId: "psm-roller", generation: "981", rollerMode: "single-axle-persistent" }, 101)).error, "workshop-recipe-invalid");
+  }
+  for (const generation of ["981", "982"]) for (const rollerMode of ["single-axle-persistent", "two-axle-persistent", "single-axle-ignition-cycle", "two-axle-ignition-cycle"]) {
+    const request = { functionId: "psm-roller", generation, rollerMode };
+    assert.equal((await executor.handle({ action: "capability", ...request }, 101)).ready, false);
+    assert.equal((await executor.handle({ action: "start", ...request }, 101)).error, "workshop-recipe-unavailable");
+  }
   checks.push("no production recipe, no dispatch; renderer payload/step injection rejected");
 }
+for (const rollerMode of ["single-axle-persistent", "two-axle-persistent", "single-axle-ignition-cycle", "two-axle-ignition-cycle"]) {
+  let opened;
+  const { executor } = setup([manual("人工操作")], { id: "psm-roller", allowedRollerModes: [rollerMode],
+    open: async request => { opened = request; return { qualified: true, context: { privateFixture: true } }; } });
+  const request = { action: "start", functionId: "psm-roller", generation: "981", rollerMode };
+  const started = await executor.handle(request, 101); request.rollerMode = "changed-after-start";
+  const waiting = await until(executor, "waiting-manual");
+  assert.equal(opened.rollerMode, rollerMode); assert.equal("persistence" in opened, false);
+  assert.equal(waiting.rollerMode, rollerMode);
+  await executor.handle({ action: "continue", jobId: started.job.id, stepId: waiting.steps[0].id }, 101);
+  assert.equal((await until(executor, "completed")).rollerMode, rollerMode);
+}
+checks.push("all four explicit roller modes are recipe-scoped and preserved through dispatch, status and result; legacy persistence cannot select an axle");
+for (const changeDuringCheck of [false, true]) {
+  const held = deferred(); let attempts = 0, opened = 0;
+  const mode = "single-axle-persistent", other = "two-axle-ignition-cycle";
+  const { executor, recipe } = setup([software("原始失败步骤", async () => { attempts++; return { ok: false }; })], {
+    id: "psm-roller", allowedRollerModes: [mode, other], resumeSupported: true,
+    open: async () => { opened++; return { qualified: true, context: {} }; },
+    checkResume: async () => { await held.promise; return { ok: true, resumeIdentity: "1".repeat(64) }; },
+  });
+  const started = await executor.handle({ action: "start", functionId: "psm-roller", generation: "981", rollerMode: mode }, 101);
+  await until(executor, "failed");
+  if (!changeDuringCheck) recipe.allowedRollerModes = [other];
+  await executor.handle({ action: "check-resume", jobId: started.job.id }, 101);
+  if (changeDuringCheck) {
+    for (let n = 0; n < 1000 && opened !== 2; n++) await delay();
+    assert.equal(opened, 2); recipe.allowedRollerModes = [other]; held.resolve();
+  }
+  const failed = await until(executor, "failed");
+  assert.ok(failed.resumeFailure); assert.equal(attempts, 1); assert.equal(failed.rollerMode, mode);
+  assert.equal(opened, changeDuringCheck ? 2 : 1);
+}
+checks.push("a roller mode withdrawn before or during resume qualification cannot continue or silently switch modes");
 {
   const performed = [], { executor, gate, reserved } = setup([
     software("自动检查", async () => { performed.push("first"); return { ok: true }; }), manual("人工操作一"), manual("人工操作二"),

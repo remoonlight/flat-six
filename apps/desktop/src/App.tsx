@@ -1,16 +1,40 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import { GaragePage } from "./pages/GaragePage";
 import { LocatorPage } from "./pages/LocatorPage";
 import { PartsBrowserPage } from "./pages/PartsBrowserPage";
-import { ObdPage } from "./pages/ObdPage";
 import { VehicleSettingsPage } from "./pages/VehicleSettingsPage";
-import { XrayTunePage } from "./pages/XrayTunePage";
 import type { BridgeStatus } from "./api";
 import type { LocatorFocus } from "./locator-focus";
 import porscheWordmark from "./assets/porsche-wordmark.svg";
 import porsche981Mark from "./assets/porsche-981.svg";
 
-/** 一级菜单（2026-08-02 拍板替换旧 6 Tab；设码并入实时 OBD） */
+function deferredPage<P extends object>(load: () => Promise<ComponentType<P>>) {
+  let pending: Promise<ComponentType<P>> | undefined;
+  return function DeferredPage(props: P) {
+    const [Page, setPage] = useState<ComponentType<P> | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    useEffect(() => {
+      let current = true;
+      pending ??= load().catch((failure: unknown) => { pending = undefined; throw failure; });
+      pending.then(
+        page => { if (current) setPage(() => page); },
+        failure => { if (current) setError(String(failure)); },
+      );
+      return () => { current = false; };
+    }, [attempt]);
+    if (Page) return <Page {...props} />;
+    return <section className="panel" role={error === null ? "status" : "alert"}>
+      {error === null ? "正在加载页面…" : <><p>页面加载失败：{error}</p><button type="button" onClick={() => {
+        setError(null); setAttempt(value => value + 1);
+      }}>重试加载</button></>}
+    </section>;
+  };
+}
+
+const ObdPage = deferredPage(() => import("./pages/ObdPage").then(module => module.ObdPage));
+const XrayTunePage = deferredPage(() => import("./pages/XrayTunePage").then(module => module.XrayTunePage));
+
 type Tab =
   | "parts"
   | "maintenance"
@@ -140,7 +164,7 @@ export function App() {
             {banner}
           </div>
         )}
-        {tab === "parts" && <PartsBrowserPage />}
+        {tab !== "locator" && <PartsBrowserPage active={tab === "parts"} />}
         {tab === "maintenance" && <GaragePage />}
         <div hidden={tab !== "obd"}>
           {obdVisited && <ObdPage active={tab === "obd"} onCodingDraftChange={setCodingDirty} codingDiscardVersion={codingDiscardVersion} />}

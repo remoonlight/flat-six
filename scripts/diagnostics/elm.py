@@ -90,14 +90,16 @@ def stn_firmware_identity_ok(blob: str) -> bool:
     return len(lines) == 1 and re.fullmatch(r"STN[0-9]{4} +V[0-9]+\.[0-9]+(?:\.[0-9]+)?", lines[0]) is not None
 
 
-def _setting_ok(text: str) -> bool:
-    lines = [ln.strip() for ln in text.replace("\r", "\n").split("\n") if ln.strip() and ln.strip() != ">"]
-    if any(ln == "?" for ln in lines):
-        return False
-    blob = "\n".join(lines).upper()
-    if "ERROR" in blob or "UNABLE" in blob:
-        return False
-    return any(ln.upper() == "OK" for ln in lines)
+def _setting_ok(text: str, command: str | None = None) -> bool:
+    # Configuration and release need one unambiguous acknowledgement. A reply
+    # containing OK plus STOPPED/NO DATA/other text is not proof of success.
+    body = text.strip()
+    if body.endswith(">"):
+        body = body[:-1]
+    lines = [ln.strip().upper() for ln in body.replace("\r", "\n").split("\n") if ln.strip()]
+    if command and lines and lines[0].replace(" ", "") == command.strip().upper().replace(" ", ""):
+        lines.pop(0)
+    return lines == ["OK"]
 
 
 class ElmClient:
@@ -280,7 +282,7 @@ class ElmClient:
         self.raw_log.append({"dir": "tx", "hex": payload.hex().upper(), "cmd": cmd})
         self._write_all(payload, dl)
         text = self._read_until_prompt(dl, occupy=True)
-        if require_ok and not _setting_ok(text):
+        if require_ok and not _setting_ok(text, cmd):
             raise ElmError(f"at-failed:{cmd}:{text}")
         return text
 

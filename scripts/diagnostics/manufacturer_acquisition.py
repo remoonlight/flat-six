@@ -16,6 +16,7 @@ from .elm import parameter_unavailable_pdu
 from .pdk_read import READ_VERSIONS as KWP_VERSIONS, FAULT_ONLY_VERSIONS as KWP_FAULT_VERSIONS, ECUS as KWP_ECUS, SOURCE_GENERATIONS as KWP_GENERATIONS, SHARED_DME_FACTORY_PROFILE, SHARED_DME_UNPROGRAMMED_PROFILE
 from .uds_source_read import VERSIONS as UDS_VERSIONS, FAULT_ONLY_VERSIONS, SOURCE_GENERATIONS, SHARED_TARGETS, DME_982_VERSIONS
 from .mode30_source import TARGETS as MODE30_TARGETS, FAULT_ONLY_TARGETS as MODE30_FAULT_TARGETS, SOURCE_GENERATIONS as MODE30_GENERATIONS
+from .swsg_source import UNPROGRAMMED_PROFILE as SWSG_UNPROGRAMMED_PROFILE, TARGETS as SWSG_TARGETS
 
 DME_PROFILE = '9x1:DME_BDE_Continental:SDI9_1_981_3_4L_EU5'
 GATEWAY_PROFILE = '9x1:CAN_CAN_Gateway:CAN_CAN_Gateway_A7_1'
@@ -39,6 +40,9 @@ FAULT_ONLY_PROFILES.update({pid:(KWP_ECUS[pid],'porsche-981-pdk-source' if KWP_E
 FAULT_ONLY_PROFILES.update({pid:(targets[0],'porsche-981-tp20-source',MODE30_GENERATIONS[pid])
     for pid,targets in MODE30_FAULT_TARGETS.items()})
 FAULT_READ_PROFILES = {**READ_PROFILES, **FAULT_ONLY_PROFILES}
+# No measurement or fault recipe exists for this source state.
+IDENTITY_ONLY_PROFILES = {SWSG_UNPROGRAMMED_PROFILE: (47, 'porsche-981-uds-source', None)}
+IDENTITY_READ_PROFILES = {**READ_PROFILES, **IDENTITY_ONLY_PROFILES}
 
 # Value-level failures may recover in the next response. Structural/request
 # failures still stop the batch; never treat them as missing measurements.
@@ -49,21 +53,23 @@ INVALID_VALUE_REASONS = frozenset({
 
 
 def read_profile_targets(profile_id):
-    route = READ_PROFILES.get(profile_id) or FAULT_ONLY_PROFILES.get(profile_id)
+    route = IDENTITY_READ_PROFILES.get(profile_id) or FAULT_ONLY_PROFILES.get(profile_id)
+    if profile_id == SWSG_UNPROGRAMMED_PROFILE:
+        return SWSG_TARGETS
     return MODE30_TARGETS.get(profile_id, MODE30_FAULT_TARGETS.get(profile_id,
         SHARED_TARGETS.get(profile_id, (route[0],) if route else ())))
 
 
 def read_profile_generations(profile_id):
     if not isinstance(profile_id,str):return ()
-    route=READ_PROFILES.get(profile_id) or FAULT_ONLY_PROFILES.get(profile_id)
+    route=IDENTITY_READ_PROFILES.get(profile_id) or FAULT_ONLY_PROFILES.get(profile_id)
     if route is None:return ()
     if profile_id in DME_982_VERSIONS:return ('982',)
     return ('981',) if route[2]=='981' else ('981','982')
 
 
 def matched_read_profile(profile):
-    route = READ_PROFILES.get(profile.get('profileId')) or FAULT_ONLY_PROFILES.get(profile.get('profileId'))
+    route = IDENTITY_READ_PROFILES.get(profile.get('profileId')) or FAULT_ONLY_PROFILES.get(profile.get('profileId'))
     if profile.get('sourceBound') is True and profile.get('profileId') in (DME_PROFILE,GATEWAY_PROFILE):
         route = (1,'porsche-981-kwp-source','981') if profile['profileId']==DME_PROFILE else (9,'porsche-981-uds-source',None)
     targets = read_profile_targets(profile.get('profileId'))

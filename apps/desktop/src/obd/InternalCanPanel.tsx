@@ -36,6 +36,8 @@ export function InternalCanPanel({ status, busy, invoke }: {
     <h3>{status?.canNetwork ? ({ drive: "驱动 CAN", chassis: "底盘 CAN", comfort: "舒适性 CAN", crash: "碰撞 CAN", adas: "ADAS CAN" })[status.canNetwork] : "未选择 CAN"} · {obdFunctionLabel("持续接收", status?.internalSupported === true)}</h3>
     <p className="muted">数据来自所选接线。单次最多十分钟；切换页面或重连不重置期限，断线期间不补造数据。</p>
     {!status?.internalSupported ? <p className="muted">此 CAN 与诊断头尚无已核实的原始监听配置，连接功能不可执行。</p> : null}
+    {data?.vehicleBinding === "unidentified" ? <p role="status">请先在诊断用途中完成车辆识别，再切换到内网接收。</p> :
+      data?.vehicleBinding === "source-unqualified" ? <p role="status">当前车辆的内网参数适配尚未完成，暂不能开始接收。</p> : null}
     {receiveState === "idle" ? <p role="status">诊断头已连接后，点击开始接收本批数据。</p> : receiveState === "stopping" ? <p role="status">正在停止接收，等待诊断头确认。</p> : null}
     {interrupted ? <p role="status" data-testid="internal-reconnect-status">{reconnecting ? "连接已中断，正在自动重连；已有数据保留，计时继续。" : "接收已中断，请停止本批后检查连接；已有数据保留。"}</p> : receiveState === "starting" ? <p role="status">正在开始接收。</p> : receiveState === "receiving" ? <p role="status">正在接收本批数据。</p> : null}
     {data?.stopReason === "time-limit" ? <p role="status" data-testid="internal-time-limit">本批已到十分钟，{data.receiveState === "standby" ? status?.connected ? "已停止接收并保留诊断头连接" : "已停止接收，诊断头未连接" : "正在停止接收"}。已采结果保留，下一批须手动开始。</p> : data?.batchClosed ? <p role="status">本批接收已结束，已有结果保留；下一批须手动开始。</p> : null}
@@ -73,7 +75,7 @@ export function InternalCanPanel({ status, busy, invoke }: {
     <div className="row">
       <button type="button" data-testid="internal-save" disabled={busy || receiveState !== "standby" || !data?.batchClosed || !data?.parameterSampleCount}
         onClick={() => void action({ action: "save-result" })}>{obdFunctionLabel("保存记录", !!data?.verifiedSignalCount)}</button>
-      <button type="button" data-testid="internal-new-batch" disabled={busy || !status?.connected || !canStart} onClick={() => void action({ action: "new-batch" })}>{data?.batchClosed ? "重新开始" : "开始"}</button>
+      <button type="button" data-testid="internal-new-batch" disabled={busy || !status?.connected || !canStart || data?.vehicleBinding !== "ready"} onClick={() => void action({ action: "new-batch" })}>{data?.batchClosed ? "重新开始" : "开始"}</button>
       <button type="button" data-testid="internal-stop" disabled={busy || !["starting", "receiving"].includes(receiveState)} onClick={() => void action({ action: "receive-stop" })}>停止</button>
     </div>
     {message ? <p role="status" data-testid="internal-action-message">{message}</p> : null}
