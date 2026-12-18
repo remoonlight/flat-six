@@ -1,6 +1,6 @@
 import type { CodingSnapshot as CodingWorkspaceSnapshot, CodingReviewInput, CodingResultInput } from "./obd/coding-workspace-state.mjs";
 import type {
-  Vehicle, VehicleSettings, ServiceRecord, FaultEntry, FaultLog,
+  Vehicle, VehicleSettings, VehicleProfilePatch, ServiceRecord, FaultEntry, FaultLog,
   DtcEntry, ObdSession, ObdDtc, CodingSnapshot,
   ServiceRecordInput, FaultLogInput, ObdSessionInput, ObdDtcInput, CodingSnapshotInput, PartNamePatch,
   AdapterIdentity,
@@ -27,7 +27,7 @@ import type {
   PsmRollerMode,
 } from "@porsche981/domain";
 export type {
-  Vehicle, VehicleSettings, ServiceRecord, FaultEntry, FaultLog,
+  Vehicle, VehicleSettings, VehicleProfilePatch, ServiceRecord, FaultEntry, FaultLog,
   DtcEntry, ObdSession, ObdDtc, CodingSnapshot,
   AftermarketQuote, FxTable, MaintenanceSnapshot, IntervalResult, ModelOemKind, ModelOemLink, ModelOemLinkFile,
 } from "@porsche981/domain";
@@ -368,6 +368,7 @@ export type PorscheApi = {
   setAvgKmPerDay: (avg: number | null) => Promise<Vehicle>;
   setVin: (vin: string | null) => Promise<Vehicle>;
   setVehicleSettings: (settings: VehicleSettings) => Promise<Vehicle>;
+  setVehicleProfile?: (payload: VehicleProfilePatch) => Promise<Vehicle>;
   catalogSnapshot: (version?: string) => Promise<{ version: string; parts: Part[] } | null>;
   listParts: () => Promise<Part[]>;
   updatePartPrices: (payload: {
@@ -414,7 +415,7 @@ export type PorscheApi = {
   cmsRemoveMeshLink: (zoneId: string, meshName: string) => Promise<CmsMeshMap>;
   xrayList: () => Promise<XrayScene>;
   xrayLayers: () => Promise<XrayScene>;
-  xrayGarageLayers: () => Promise<XrayScene>;
+  xrayGarageLayers: (profileId?: string) => Promise<XrayScene>;
   xrayGetTransforms: () => Promise<{
     version: number;
     note: string;

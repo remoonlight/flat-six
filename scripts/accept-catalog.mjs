@@ -24,6 +24,7 @@ const TRACKED_FILES = [
   "data/seed/parts/bootstrap.json",
   "data/seed/parts/catalog/981.csv",
   "data/seed/parts/catalog/982.csv",
+  "data/seed/parts/catalog/991.csv",
   "data/seed/parts/catalog/teile-oem-exact.json",
   "data/seed/parts/catalog/README.md",
   "data/seed/fx.json",
@@ -191,11 +192,14 @@ function checkCatalogShape(dbPath, fixture) {
   const wheel = bySku.get("981-99134115806");
   const n981 = parts.filter((p) => p.generation === "981").length;
   const n982 = parts.filter((p) => p.generation === "982").length;
+  const n991 = parts.filter((p) => p.generation === "991").length;
   const hash = db.getMeta("bundled_catalog_hash");
 
   assert(parts.length > 3000, `expected thousands of rows, got ${parts.length}`);
   assert(n981 > 1000, `981 count ${n981}`);
   assert(n982 > 1000, `982 count ${n982}`);
+  assert(n991 >= 20, `991 count ${n991}`);
+  assert(bySku.get("991-air-filter")?.oem_number === "991.110.130.00", "991 air filter oem");
   assert(hash && hash.length === 64, "catalog hash missing");
   assert(oil?.name_zh?.includes("机油滤芯"), `oil zh=${oil?.name_zh}`);
   assert(/^Oil filter insert$/i.test(oil?.name_en || ""), `oil en=${oil?.name_en}`);
@@ -227,6 +231,7 @@ function checkCatalogShape(dbPath, fixture) {
     total: parts.length,
     n981,
     n982,
+    n991,
     links: uniqueLinkSkus(fixture).length,
     km: null,
   };
@@ -271,6 +276,7 @@ async function main() {
           total: fresh.total,
           gen981: fresh.n981,
           gen982: fresh.n982,
+          gen991: fresh.n991,
           modelLinks: fresh.links,
           partsList: listed.length,
         },
@@ -327,6 +333,7 @@ async function main() {
           upgraded: upgraded.total,
           gen981: fresh.n981,
           gen982: fresh.n982,
+          gen991: fresh.n991,
           modelLinks: fresh.links,
           partsList: listed.length,
           wheel: 784.02,

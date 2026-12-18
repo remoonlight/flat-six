@@ -17,6 +17,13 @@ const GARAGE_SEED_PATH = path.join(
   "xray",
   "garage-assemblies.json",
 );
+const GARAGE_SEED_991_PATH = path.join(
+  repoRoot,
+  "data",
+  "seed",
+  "xray",
+  "garage-assemblies-991.json",
+);
 const GARAGE_FLOWS_PATH = path.join(
   repoRoot,
   "data",
@@ -85,6 +92,10 @@ function loadSeed() {
 
 function loadGarageSeed() {
   return loadSeedFrom(GARAGE_SEED_PATH);
+}
+
+function loadGarageSeed991() {
+  return loadSeedFrom(GARAGE_SEED_991_PATH);
 }
 
 function loadGarageFlows() {
@@ -169,7 +180,7 @@ function assetStatus(abs) {
   };
 }
 
-function sceneFromSeed(seed) {
+function sceneFromSeed(seed, opts = {}) {
   const transforms = loadXrayTransforms();
   const assemblies = seed.assemblies.map((a) => {
     const { abs, normalized } = absForRel(a.glbRel);
@@ -200,7 +211,7 @@ function sceneFromSeed(seed) {
       interiorZone: a.interiorZone || null,
       loadLayer,
       ...assetStatus(abs),
-      transform: transforms.layers[a.id] || null,
+      transform: transforms.layers[a.id] || normalizeTransform(a.transform) || null,
     };
   });
 
@@ -217,7 +228,7 @@ function sceneFromSeed(seed) {
       opacity: Number(seed.bodyShell.opacity ?? 0.16),
       attribution,
       ...assetStatus(abs),
-      transform: transforms.layers.body || null,
+      transform: transforms.layers[opts.bodyTransformKey || "body"] || null,
     };
   }
 
@@ -254,7 +265,13 @@ export function listXrayLayers() {
 }
 
 /** 车库·零件浏览器专用：flat-six components + flow 层（不影响 Locator）。 */
-export function listGarageXrayLayers() {
+export function listGarageXrayLayers(profileId) {
+  if (profileId === "991.1-carrera-s") {
+    const scene = layersFromScene(
+      sceneFromSeed(loadGarageSeed991(), { bodyTransformKey: "body-991" }),
+    );
+    return { ...scene, flows: [] };
+  }
   const scene = layersFromScene(sceneFromSeed(loadGarageSeed()));
   return { ...scene, flows: loadGarageFlows() };
 }
@@ -291,7 +308,7 @@ export function layerTransformAssemblyId(assemblyId) {
 
 function assemblyById(assemblyId) {
   const id = String(assemblyId || "");
-  for (const seed of [loadSeed(), loadGarageSeed()]) {
+  for (const seed of [loadSeed(), loadGarageSeed(), loadGarageSeed991()]) {
     const a = seed.assemblies.find((x) => x.id === id);
     if (a) return a;
   }

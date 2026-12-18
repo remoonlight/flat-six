@@ -103,10 +103,11 @@ describe("parsePetkaPartsCsv", () => {
     expect(r.drafts[0]).not.toHaveProperty("aftermarket_quotes");
   });
 
-  it("maps optional generation column", () => {
+  it("maps optional generation column including 991", () => {
     const csv = [
       HEADER + ",generation",
       "981-9A110722400,Oil filter,9A1.107.224.00,bulk,bulk,28.61,GBP,2026-08-02,,,no,,,bulk,PETKA bulk,981",
+      "991-air-filter,空气滤清器,991.110.130.00,发动机,engine-bay,,EUR,,,991.1,no,30000,24,engine-bay,991,991",
     ].join("\n");
     const r = parsePetkaPartsCsv(csv);
     expect(r.errors).toEqual([]);
@@ -114,6 +115,11 @@ describe("parsePetkaPartsCsv", () => {
       sku: "981-9A110722400",
       generation: "981",
       oem_price: 28.61,
+    });
+    expect(r.drafts[1]).toMatchObject({
+      sku: "991-air-filter",
+      generation: "991",
+      interval_km: 30000,
     });
   });
 

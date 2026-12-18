@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   assembleBundledCatalog,
@@ -5,6 +8,7 @@ import {
   isShippedCatalogPriceNote,
 } from "./bundled-catalog.js";
 import { DEFAULT_FX_TABLE } from "./fx.js";
+import { parseIntervalKind } from "./interval-kind.js";
 import { assertPetkaEpcFixtures, parsePetkaEpcCsv } from "./petka-epc.js";
 import { parsePetkaPartsCsv } from "./petka-csv.js";
 
@@ -164,6 +168,50 @@ part,981,2016,4,x,1,991 341 158 06,车轮支架,Wheel carrier,,1,,
     expect(wheel.oem_price).toBe(784.02);
     expect(wheel.price_note).toMatch(/source=teile\.com/);
     expect(out.rows.find((r) => r.sku === "981-NOMATCH999")).toBeUndefined();
+  });
+
+  it("integrates real 991.csv honestly without fabricating PETKA verification", () => {
+    const repoRoot = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../..",
+    );
+    const read = (...segs: string[]) =>
+      fs.readFileSync(path.join(repoRoot, "data", ...segs), "utf8");
+    const out = assembleBundledCatalog({
+      bootstrapJson: JSON.stringify({ parts: [] }),
+      zoneCsvs: [],
+      bulkCsvs: [read("seed", "parts", "catalog", "991.csv")],
+      epcCsv: read("seed", "petka", "plaintext-archive", "PETKA_Porsche_981_EPC.csv"),
+      fxJson: read("seed", "fx.json"),
+      exactOemJson: read("seed", "parts", "catalog", "teile-oem-exact.json"),
+    });
+    const rows991 = out.rows.filter((r) => r.generation === "991");
+    expect(rows991).toHaveLength(21);
+    const prefilter = rows991.find((r) => r.sku === "991-cabin-prefilter");
+    expect(prefilter?.name_zh).toBe("前备箱空调外置粗滤");
+    expect(prefilter?.name_en).toBeTruthy();
+    for (const r of rows991) {
+      expect(r.price_note ?? "").not.toMatch(/petka_verified=1/i);
+    }
+    for (const softSku of [
+      "991-front-brake-pads",
+      "991-rear-brake-pads",
+      "991-tpms-sensor",
+      "991-battery",
+      "991-coil-pack",
+      "991-serpentine-belt",
+      "991-coolant",
+    ]) {
+      const row = rows991.find((r) => r.sku === softSku);
+      expect(row).toBeDefined();
+      expect(parseIntervalKind(row?.notes)).toBe("soft");
+    }
+    const pdkFluid = rows991.find((r) => r.sku === "991-pdk-fluid");
+    expect(pdkFluid?.oem_price).toBe(23.03);
+    expect(pdkFluid?.price_note).toMatch(/petka_verified=0/);
+    const brakeFluid = rows991.find((r) => r.sku === "991-brake-fluid");
+    expect(brakeFluid?.oem_price).toBe(28.69);
+    expect(brakeFluid?.price_note).toMatch(/petka_verified=0/);
   });
 });
 

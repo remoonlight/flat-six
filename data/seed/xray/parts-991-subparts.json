@@ -1,0 +1,504 @@
+{
+  "version": 1,
+  "vehicle": "2012/2013 Porsche 911 Carrera S (991.1 Coupe, 3.8L MA1.03, 7DT45 PDK, RWD, Non-PSE, Non-X51, Iron Brakes)",
+  "note": "991.1 全车 11 个底盘透视总成共 55 个 3D 分件的 Porsche PETKA / OEM 零件号清单；订购硬件前请按实车 VIN 核对最新后继号后缀。",
+  "subparts": [
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_010__front_side_members",
+      "nameZh": "前纵梁与防撞吸能横梁",
+      "oemNumber": "991.501.301.03GRV",
+      "relatedOems": ["991.501.302.03GRV"],
+      "petGroup": "PET 801-010",
+      "applicability": "991.1 前部铝合金纵梁（左 301 / 右 302，GRV 底漆件）；按 VIN 核对防撞横梁组件"
+    },
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_010__front_strut_towers",
+      "nameZh": "前铸铝减震塔座（左/右）",
+      "oemNumber": "991.501.913.01GRV",
+      "relatedOems": ["991.501.914.01GRV"],
+      "petGroup": "PET 801-010",
+      "applicability": "991.1 高压压铸铝前避震塔顶（左 913 / 右 914，GRV 底漆件）"
+    },
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_005__front_frunk_wheel_housings",
+      "nameZh": "前备箱舱体与前轮罩内板",
+      "oemNumber": "991.501.991.00GRV",
+      "relatedOems": ["991.504.151.10"],
+      "petGroup": "PET 801-005",
+      "applicability": "991.1 后驱前备箱结构壳体（含蓄电池托架 991.504.151.10）"
+    },
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_010__front_firewall_plenum",
+      "nameZh": "前防火墙与集雨槽隔板",
+      "oemNumber": "991.501.388.00GRV",
+      "petGroup": "PET 801-010",
+      "applicability": "991.1 左舵前围板与前舱隔热墙结构件（GRV 底漆件）"
+    },
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_020__floorpan_tunnel",
+      "nameZh": "座舱主底板与中央通道骨架",
+      "oemNumber": "991.502.331.00GRV",
+      "petGroup": "PET 801-020",
+      "applicability": "991.1 Coupe 铝合金主底板与中通道（冷却/燃油管路通道）"
+    },
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_035__rocker_sills",
+      "nameZh": "左右门槛梁加强结构",
+      "oemNumber": "991.502.392.00",
+      "relatedOems": ["991.502.414.00"],
+      "petGroup": "PET 801-035",
+      "applicability": "991.1 Coupe 侧门槛内加强梁与 B 柱下支座"
+    },
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_040__greenhouse_pillars_22MnB5",
+      "nameZh": "A/B/C 柱热成型钢笼与车顶边梁（22MnB5）",
+      "oemNumber": "991.503.965.00GRV",
+      "relatedOems": ["991.503.901.00GRV"],
+      "petGroup": "PET 801-040",
+      "applicability": "991.1 Coupe A/B/C 柱热成型超高强钢骨架（搭配天窗车顶板 991.503.901.00GRV）"
+    },
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_070__rear_bulkhead_wheel_housings",
+      "nameZh": "后隔板与后轮罩内壳",
+      "oemNumber": "991.502.516.00GRV",
+      "petGroup": "PET 801-070",
+      "applicability": "991.1 窄体后驱 Coupe 后防火墙与后轮罩内板"
+    },
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_070__rear_strut_towers",
+      "nameZh": "后减震塔座与后侧围骨架",
+      "oemNumber": "991.503.961.00GRV",
+      "relatedOems": ["991.503.962.00GRV"],
+      "petGroup": "PET 801-070",
+      "applicability": "991.1 窄体后驱后侧围/减震塔区结构（左 961 / 右 962，GRV 底漆件）"
+    },
+    {
+      "assemblyId": "pm991-biw",
+      "meshName": "BIW991__801_090__rear_engine_cradle_frame",
+      "nameZh": "后机舱纵梁与引擎支承框架",
+      "oemNumber": "991.501.479.00GRV",
+      "relatedOems": ["991.501.477.00GRV", "991.501.478.01GRV"],
+      "petGroup": "PET 801-090",
+      "applicability": "991.1 后动力舱纵梁与 PADM 机脚吊挂点（WM 5X00IN 基准）"
+    },
+    {
+      "assemblyId": "pm991-engine",
+      "meshName": "MA103_Crankcase_Sump",
+      "nameZh": "曲轴箱本体与铝制筋条油底壳（3.8L MA1.03）",
+      "oemNumber": "9A1.101.901.00",
+      "relatedOems": ["9A1.101.010.00", "9A1.107.032.76"],
+      "petGroup": "PET 101-005",
+      "applicability": "991.1 Carrera S 3.8L DFI (MA1.03) 闭式水道曲轴箱与一体油底壳；按 VIN 核对修订后缀",
+      "defaultSkus": ["991-engine-oil", "991-oil-filter"]
+    },
+    {
+      "assemblyId": "pm991-engine",
+      "meshName": "MA103_Bank_Left",
+      "nameZh": "左侧气缸盖与气门室盖（1–3 缸）",
+      "oemNumber": "9A1.104.307.03",
+      "relatedOems": ["9A1.104.309.03", "999.170.151.90", "9A1.602.104.07"],
+      "petGroup": "PET 103-000",
+      "applicability": "991.1 3.8L MA1.03 左侧缸盖总成（含隔热板 307/309、火花塞及点火线圈）；缸盖本体件号按 VIN 核对",
+      "defaultSkus": ["991-spark-plugs", "991-coil-pack"]
+    },
+    {
+      "assemblyId": "pm991-engine",
+      "meshName": "MA103_Bank_Right",
+      "nameZh": "右侧气缸盖与气门室盖（4–6 缸）",
+      "oemNumber": "9A1.104.308.04",
+      "relatedOems": ["9A1.104.310.03", "999.170.151.90", "9A1.602.104.07"],
+      "petGroup": "PET 103-000",
+      "applicability": "991.1 3.8L MA1.03 右侧缸盖总成（含隔热板 308/310、火花塞及点火线圈）；缸盖本体件号按 VIN 核对",
+      "defaultSkus": ["991-spark-plugs", "991-coil-pack"]
+    },
+    {
+      "assemblyId": "pm991-engine",
+      "meshName": "MA103_Belt_Drive",
+      "nameZh": "附件皮带传动系与发电机总成",
+      "oemNumber": "9A1.603.018.02",
+      "relatedOems": ["9A1.102.218.00", "9A1.603.016.AX"],
+      "petGroup": "PET 102-000 / 901-000",
+      "applicability": "991.1 3.8L 发电机、曲轴皮带轮与多楔驱动皮带（9A1.102.218.00）",
+      "defaultSkus": ["991-serpentine-belt"]
+    },
+    {
+      "assemblyId": "pm991-engine",
+      "meshName": "MA103_Carrier_Mounts",
+      "nameZh": "后置引擎支承横梁与 PADM 动态机脚（选装 640）",
+      "oemNumber": "991.375.059.11",
+      "relatedOems": ["991.375.059.10"],
+      "petGroup": "PET 101-010",
+      "applicability": "991.1 Sport Chrono (PR 640 / I140) 主动电磁动态发动机机脚（每车 2 只，已迭代至 -11 后继号）"
+    },
+    {
+      "assemblyId": "pm991-driveline",
+      "meshName": "PDK_Transaxle_Housing",
+      "nameZh": "ZF 7DT45 七速 PDK 变速箱主壳体（后驱）",
+      "oemNumber": "9G1.300.011.01",
+      "petGroup": "PET 300-000",
+      "applicability": "991.1 Carrera S 3.8L 后驱 7 速 PDK 双离合变速箱总成；大总成件号按 VIN/出厂批次核对",
+      "defaultSkus": ["991-pdk-fluid", "991-pdk-gear-oil"]
+    },
+    {
+      "assemblyId": "pm991-driveline",
+      "meshName": "PDK_Oil_Pan_Cooler",
+      "nameZh": "PDK 集成滤芯油底壳与左侧叠片油冷器",
+      "oemNumber": "9G1.321.025.00",
+      "relatedOems": ["9G1.307.017.00", "9G1.321.059.00"],
+      "petGroup": "PET 321-000 / 307-000",
+      "applicability": "ZF 7DT45 PDK 复合油底壳（内置离合器油滤芯，换油同步更换）+ 左侧叠片热交换器 9G1.307.017.00",
+      "defaultSkus": ["991-pdk-fluid"]
+    },
+    {
+      "assemblyId": "pm991-driveline",
+      "meshName": "Rear_Drive_Shaft_Left",
+      "nameZh": "左后驱动半轴与内外等速万向节",
+      "oemNumber": "991.332.023.01",
+      "relatedOems": ["991.332.209.05"],
+      "petGroup": "PET 501-000",
+      "applicability": "991.1 Carrera S 后驱 PDK 左后驱动半轴总成（含输出法兰 991.332.209.05）；按 VIN 核对修订后缀"
+    },
+    {
+      "assemblyId": "pm991-driveline",
+      "meshName": "Rear_Drive_Shaft_Right",
+      "nameZh": "右后驱动半轴与内外等速万向节",
+      "oemNumber": "991.332.024.01",
+      "relatedOems": ["991.332.209.05"],
+      "petGroup": "PET 501-000",
+      "applicability": "991.1 Carrera S 后驱 PDK 右后驱动半轴总成（含输出法兰 991.332.209.05）；按 VIN 核对修订后缀"
+    },
+    {
+      "assemblyId": "pm991-suspension",
+      "meshName": "Front_Subframe_Steering",
+      "nameZh": "前铸铝副车架与 EPS 电动转向机（选装 658）",
+      "oemNumber": "991.341.081.16",
+      "relatedOems": ["991.347.011.14"],
+      "petGroup": "PET 401-000 / 403-000",
+      "applicability": "991.1 后驱前桥主副车架（991.341.081.16）+ 左舵电动助力转向机（991.347.011.14，支持动力转向升级版 658）"
+    },
+    {
+      "assemblyId": "pm991-suspension",
+      "meshName": "Front_Suspension_Left",
+      "nameZh": "左前麦弗逊支柱、铸铝羊角与下摆臂",
+      "oemNumber": "991.341.157.06",
+      "relatedOems": ["991.341.043.06", "991.341.053.05", "991.343.021.01", "991.341.481.01"],
+      "petGroup": "PET 401-000 / 402-000",
+      "applicability": "991.1 左前转向节（157.06）+ 前下控制臂（043.06）+ 后斜拉臂（053.05）+ PASM 减震支柱；按 VIN 核对 PASM 阻尼号",
+      "defaultSkus": ["991-tire-front", "991-tpms-sensor"]
+    },
+    {
+      "assemblyId": "pm991-suspension",
+      "meshName": "Front_Suspension_Right",
+      "nameZh": "右前麦弗逊支柱、铸铝羊角与下摆臂",
+      "oemNumber": "991.341.158.06",
+      "relatedOems": ["991.341.043.06", "991.341.053.05", "991.343.021.01", "991.341.482.01"],
+      "petGroup": "PET 401-000 / 402-000",
+      "applicability": "991.1 右前转向节（158.06）+ 前下控制臂（043.06）+ 后斜拉臂（053.05）+ PASM 减震支柱；按 VIN 核对 PASM 阻尼号",
+      "defaultSkus": ["991-tire-front", "991-tpms-sensor"]
+    },
+    {
+      "assemblyId": "pm991-suspension",
+      "meshName": "Rear_Subframe_Cradle",
+      "nameZh": "后五连杆铸铝副车架与底部 V 形加强拉杆",
+      "oemNumber": "991.331.151.11",
+      "relatedOems": ["991.331.152.11", "991.331.084.07", "991.331.261.06"],
+      "petGroup": "PET 501-000",
+      "applicability": "991.1 后桥左右铝合金副车架纵梁（151/152）、横梁（261.06）与底部加强拉杆（084.07）"
+    },
+    {
+      "assemblyId": "pm991-suspension",
+      "meshName": "Rear_5Link_Left",
+      "nameZh": "左后 LSA 五连杆与铸铝轮毂轴承座",
+      "oemNumber": "991.331.111.03",
+      "petGroup": "PET 501-000 / 502-000",
+      "applicability": "991.1 Carrera S 左后铸铝羊角与 LSA 五连杆悬架总成；具体减震/连杆后缀按 VIN 与 PASM 核对",
+      "defaultSkus": ["991-tire-rear", "991-tpms-sensor"]
+    },
+    {
+      "assemblyId": "pm991-suspension",
+      "meshName": "Rear_5Link_Right",
+      "nameZh": "右后 LSA 五连杆与铸铝轮毂轴承座",
+      "oemNumber": "991.331.112.03",
+      "petGroup": "PET 501-000 / 502-000",
+      "applicability": "991.1 Carrera S 右后铸铝羊角与 LSA 五连杆悬架总成；具体减震/连杆后缀按 VIN 与 PASM 核对",
+      "defaultSkus": ["991-tire-rear", "991-tpms-sensor"]
+    },
+    {
+      "assemblyId": "pm991-intake",
+      "meshName": "Intake_Manifold_Left",
+      "nameZh": "左侧进气歧管支管（1–3 缸）",
+      "oemNumber": "9A1.110.026.47",
+      "relatedOems": ["9A1.110.215.01"],
+      "petGroup": "PET 107-000",
+      "applicability": "991.1 3.8L MA1.03 进气分配器左支管（原厂按整套分配器总成 9A1.110.026.47 供货，配密封垫 9A1.110.215.01）"
+    },
+    {
+      "assemblyId": "pm991-intake",
+      "meshName": "Intake_Manifold_Right",
+      "nameZh": "右侧进气歧管支管（4–6 缸）",
+      "oemNumber": "9A1.110.026.47",
+      "relatedOems": ["9A1.110.215.01"],
+      "petGroup": "PET 107-000",
+      "applicability": "991.1 3.8L MA1.03 进气分配器右支管（原厂按整套分配器总成 9A1.110.026.47 供货，配密封垫 9A1.110.215.01）"
+    },
+    {
+      "assemblyId": "pm991-intake",
+      "meshName": "Intake_Distributor_Throttle",
+      "nameZh": "可变共振分配管与 82mm 电子节气门",
+      "oemNumber": "997.605.116.01",
+      "relatedOems": ["9A1.110.026.47"],
+      "petGroup": "PET 107-000",
+      "applicability": "991.1 Carrera S 3.8L 82mm Bosch 电子节气门体（997.605.116.01）与共振翻板管路"
+    },
+    {
+      "assemblyId": "pm991-intake",
+      "meshName": "Intake_Airbox_991",
+      "nameZh": "后置双滤芯空气滤清器箱体总成",
+      "oemNumber": "991.110.022.02",
+      "relatedOems": ["991.110.130.00"],
+      "petGroup": "PET 107-005",
+      "applicability": "991.1 Carrera S 后置双口空滤箱体（后继替代 -01），内置 2 只空气滤芯 991.110.130.00",
+      "defaultSkus": ["991-air-filter"]
+    },
+    {
+      "assemblyId": "pm991-exhaust",
+      "meshName": "Header_Cat_Left",
+      "nameZh": "左侧等长排气歧管与三元催化器（1–3 缸）",
+      "oemNumber": "991.113.411.04",
+      "relatedOems": ["991.111.482.00"],
+      "petGroup": "PET 202-000",
+      "applicability": "991.1 Carrera S 3.8L 左侧芭蕉与一体三元催化（配三孔金属法兰垫片 991.111.482.00）"
+    },
+    {
+      "assemblyId": "pm991-exhaust",
+      "meshName": "Header_Cat_Right",
+      "nameZh": "右侧等长排气歧管与三元催化器（4–6 缸）",
+      "oemNumber": "991.113.412.04",
+      "relatedOems": ["991.111.482.00"],
+      "petGroup": "PET 202-000",
+      "applicability": "991.1 Carrera S 3.8L 右侧芭蕉与一体三元催化（配三孔金属法兰垫片 991.111.482.00）"
+    },
+    {
+      "assemblyId": "pm991-exhaust",
+      "meshName": "Center_PreMuffler",
+      "nameZh": "中央横置主消音鼓（非 PSE 原厂标准版）",
+      "oemNumber": "991.111.431.04",
+      "relatedOems": ["991.111.331.07", "991.111.481.01"],
+      "petGroup": "PET 202-000",
+      "applicability": "991.1 Carrera S 3.8L 非 PSE 单体横置中鼓（早期件号 991.111.331.07；PSE 运动排气为 991.111.437.08）"
+    },
+    {
+      "assemblyId": "pm991-exhaust",
+      "meshName": "Side_Muffler_Left",
+      "nameZh": "左侧立式副消音鼓",
+      "oemNumber": "991.111.321.03",
+      "relatedOems": ["991.111.381.03"],
+      "petGroup": "PET 202-000",
+      "applicability": "991.1 Carrera S 左侧边鼓（后继替代 -01/-02；配排气支架 991.111.381.03）"
+    },
+    {
+      "assemblyId": "pm991-exhaust",
+      "meshName": "Side_Muffler_Right",
+      "nameZh": "右侧立式副消音鼓",
+      "oemNumber": "991.111.322.03",
+      "relatedOems": ["991.111.385.02"],
+      "petGroup": "PET 202-000",
+      "applicability": "991.1 Carrera S 右侧边鼓（后继替代 -01/-02；配排气支架 991.111.385.02）"
+    },
+    {
+      "assemblyId": "pm991-exhaust",
+      "meshName": "Tailpipes_Quad_Left",
+      "nameZh": "左侧对称 Y 型分叉双出尾喉（原厂真四出）",
+      "oemNumber": "991.111.761.61",
+      "relatedOems": ["991.111.761.62"],
+      "petGroup": "PET 202-000",
+      "applicability": "991.1 Carrera S 非 PSE 左侧镀铬真双出尾管总成（含 Y 型分叉口与卡箍）"
+    },
+    {
+      "assemblyId": "pm991-exhaust",
+      "meshName": "Tailpipes_Quad_Right",
+      "nameZh": "右侧对称 Y 型分叉双出尾喉（原厂真四出）",
+      "oemNumber": "991.111.762.72",
+      "petGroup": "PET 202-000",
+      "applicability": "991.1 Carrera S 非 PSE 右侧镀铬真双出尾管总成（含 Y 型分叉口与卡箍）"
+    },
+    {
+      "assemblyId": "pm991-fuel",
+      "meshName": "Fuel_Tank_64L_991",
+      "nameZh": "前置 64L 吹塑燃油箱总成（后驱左舵）",
+      "oemNumber": "991.201.021.04",
+      "relatedOems": ["991.201.421.00", "991.620.141.01", "991.620.831.00", "991.201.331.00"],
+      "petGroup": "PET 201-000 · 图位 7",
+      "applicability": "991.1 后驱标准 64L 油箱（PR 098；含顶法兰 421.00、箱内油泵 141.01、油位传感器 831.00）"
+    },
+    {
+      "assemblyId": "pm991-fuel",
+      "meshName": "Fuel_Filler_Neck_991",
+      "nameZh": "燃油加注接管与油箱盖",
+      "oemNumber": "991.201.044.06",
+      "relatedOems": ["991.201.044.07", "991.201.241.01", "991.201.812.00"],
+      "petGroup": "PET 201-000 · 图位 11",
+      "applicability": "991.1 非 ORVR 标准版加注管（PR −664；ORVR 版为 044.07；配油箱盖 991.201.241.01）"
+    },
+    {
+      "assemblyId": "pm991-fuel",
+      "meshName": "Fuel_Supply_Lines_991",
+      "nameZh": "底盘中央通道燃油供油与回油硬管",
+      "oemNumber": "991.201.361.03",
+      "relatedOems": ["991.201.251.00"],
+      "petGroup": "PET 201-005",
+      "applicability": "991.1 中通道左侧供油/净化管路总成（按实车排放规格核对）"
+    },
+    {
+      "assemblyId": "pm991-evap",
+      "meshName": "tripo_part_0",
+      "nameZh": "活性炭罐总成",
+      "oemNumber": "991.201.221.02",
+      "petGroup": "PET 201-020 · 图位 1",
+      "applicability": "991/981 前平台共用件（非 ORVR 标准版 PR −664）"
+    },
+    {
+      "assemblyId": "pm991-evap",
+      "meshName": "tripo_part_1",
+      "nameZh": "活性炭罐防护罩盖",
+      "oemNumber": "991.201.861.00",
+      "petGroup": "PET 201-020 · 图位 7",
+      "applicability": "991/981 前平台共用件（右前翼子板舱内碳罐外罩）"
+    },
+    {
+      "assemblyId": "pm991-evap",
+      "meshName": "tripo_part_3",
+      "nameZh": "碳罐净化空气管路",
+      "oemNumber": "991.201.361.03",
+      "petGroup": "PET 201-020 · 图位 5",
+      "applicability": "991/981 前平台共用件（PR 098、−664）"
+    },
+    {
+      "assemblyId": "pm991-evap",
+      "meshName": "tripo_part_4",
+      "nameZh": "燃油箱排气管路",
+      "oemNumber": "991.201.251.00",
+      "relatedOems": ["991.201.251.04"],
+      "petGroup": "PET 201-020 · 图位 4",
+      "applicability": "991/981 前平台共用件（PR 098、−664）"
+    },
+    {
+      "assemblyId": "pm991-evap",
+      "meshName": "tripo_part_6",
+      "nameZh": "活性炭罐滤芯",
+      "oemNumber": "991.201.501.01",
+      "petGroup": "PET 201-020 · 图位 6",
+      "applicability": "991/981 前平台共用件（碳罐呼吸过滤滤芯）"
+    },
+    {
+      "assemblyId": "pm991-cooling",
+      "meshName": "Front_Radiator_Left",
+      "nameZh": "左侧前置主水箱、空调冷凝器与电子风扇",
+      "oemNumber": "991.106.131.03",
+      "relatedOems": ["991.573.111.06", "991.624.939.03", "991.624.131.02"],
+      "petGroup": "PET 105-000 / 813-000",
+      "applicability": "991.1 非 X51 左侧主散热器（131.03）+ 前置冷凝器（573.111.06）+ 电子风扇（624.939.03）",
+      "defaultSkus": ["991-coolant"]
+    },
+    {
+      "assemblyId": "pm991-cooling",
+      "meshName": "Front_Radiator_Right",
+      "nameZh": "右侧前置主水箱、空调冷凝器与电子风扇",
+      "oemNumber": "991.106.132.03",
+      "relatedOems": ["991.573.111.06", "991.624.939.03", "991.624.131.02"],
+      "petGroup": "PET 105-000 / 813-000",
+      "applicability": "991.1 非 X51 右侧主散热器（132.03）+ 前置冷凝器（573.111.06）+ 电子风扇（624.939.03）",
+      "defaultSkus": ["991-coolant"]
+    },
+    {
+      "assemblyId": "pm991-cooling",
+      "meshName": "Coolant_Hardlines_991",
+      "nameZh": "底盘中央通道冷却液供水/回水铝硬管",
+      "oemNumber": "991.106.525.02",
+      "relatedOems": ["991.106.527.02", "991.106.551.01"],
+      "petGroup": "PET 105-010",
+      "applicability": "991.1 贯通中通道右侧的冷却液主供/回水硬管总成",
+      "defaultSkus": ["991-coolant"]
+    },
+    {
+      "assemblyId": "pm991-oil-cooling",
+      "meshName": "Engine_Oil_Filter_Cooler_Module",
+      "nameZh": "一体式机油滤座与水冷机油热交换器",
+      "oemNumber": "9A1.107.050.13",
+      "relatedOems": ["9A1.107.020.14", "9A1.107.224.00"],
+      "petGroup": "PET 104-000",
+      "applicability": "991.1 3.8L MA1.03 发动机机油冷却器与机滤座集成模块（配套机滤芯 9A1.107.224.00）",
+      "defaultSkus": ["991-oil-filter", "991-engine-oil"]
+    },
+    {
+      "assemblyId": "pm991-oil-cooling",
+      "meshName": "Oil_AOS_and_Filler_Neck",
+      "nameZh": "油气分离器（AOS）与机油加注口",
+      "oemNumber": "9A1.107.040.02",
+      "relatedOems": ["9A1.107.380.01"],
+      "petGroup": "PET 104-005",
+      "applicability": "991.1 3.8L MA1.03 曲轴箱通风油气分离器与加注管路"
+    },
+    {
+      "assemblyId": "pm991-oil-cooling",
+      "meshName": "PDK_Cooling_Transfer_Lines",
+      "nameZh": "发动机至 PDK 油冷器热交换硬管",
+      "oemNumber": "9G1.307.813.00",
+      "petGroup": "PET 307-000",
+      "applicability": "991.1 PDK 变速箱侧置热交换器连接水管/油管组件"
+    },
+    {
+      "assemblyId": "pm991-brakes",
+      "meshName": "tripo_part_0",
+      "nameZh": "制动真空助力器（大力鼓）",
+      "oemNumber": "991.355.125.28",
+      "petGroup": "PET 604-000 · 图位 4",
+      "applicability": "991/981 前平台共用左舵制动真空助力器（2012-2016 按 VIN 核对 -26/-28 后缀）"
+    },
+    {
+      "assemblyId": "pm991-brakes",
+      "meshName": "tripo_part_1",
+      "nameZh": "制动液补偿罐",
+      "oemNumber": "991.355.013.02",
+      "petGroup": "PET 604-000 · 图位 1",
+      "applicability": "991/981 前平台共用制动液储液壶（原号 -01 后继为 -02）",
+      "defaultSkus": ["991-brake-fluid"]
+    },
+    {
+      "assemblyId": "pm991-brakes",
+      "meshName": "tripo_part_2",
+      "nameZh": "制动主缸总成",
+      "oemNumber": "991.355.130.29",
+      "petGroup": "PET 604-000 · 图位 5",
+      "applicability": "991/981 前平台共用串联式制动主缸总成",
+      "defaultSkus": ["991-brake-fluid"]
+    },
+    {
+      "assemblyId": "pm991-brakes",
+      "meshName": "tripo_part_3",
+      "nameZh": "制动助力真空管前段",
+      "oemNumber": "991.355.577.10",
+      "relatedOems": ["991.355.577.11"],
+      "petGroup": "PET 604-015 · 图位 1",
+      "applicability": "991/981 左舵前舱制动助力真空硬管（PR 098）"
+    },
+    {
+      "assemblyId": "pm991-brakes",
+      "meshName": "tripo_part_4",
+      "nameZh": "制动助力密封套与防尘附件",
+      "oemNumber": "991.355.901.01",
+      "relatedOems": ["970.355.969.00"],
+      "petGroup": "PET 604-000",
+      "applicability": "991/981 制动助力器/补偿罐密封套与防尘罩（970.355.969.00）"
+    }
+  ]
+}

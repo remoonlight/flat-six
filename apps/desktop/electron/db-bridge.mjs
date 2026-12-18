@@ -140,6 +140,7 @@ const handlers = {
       interior: payload?.interior ?? null,
       top: payload?.top ?? null,
     }),
+  "vehicle:setProfile": (payload) => garage.setVehicleProfile(payload),
   "parts:catalog": (version) => garage.catalogSnapshot(version),
   "parts:list": () => garage.listParts(),
   "parts:updatePrices": (payload) =>

@@ -1,5 +1,9 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  GARAGE_CONSUMABLE_SLOTS_991,
   buildGarageConsumablesList,
   buildGaragePartsList,
   filterPartsByGarageView,
@@ -11,6 +15,7 @@ import {
   mergePartsByOem,
   type GaragePartRef,
 } from "./garage-parts-list.js";
+import { parsePetkaPartsCsv } from "./petka-csv.js";
 
 const sample: GaragePartRef[] = [
   {
@@ -217,5 +222,86 @@ describe("buildGaragePartsList / consumables", () => {
       }),
     );
     expect(rear.some((p) => p.sku === "oil-filter")).toBe(true);
+  });
+
+  it("isolates 991 parts and 991 consumables from 981", () => {
+    const mixed: GaragePartRef[] = [
+      ...sample,
+      {
+        sku: "991-air-filter",
+        name_zh: "空气滤清器",
+        oem_number: "991.110.130.00",
+        system: "发动机",
+        generation: "991",
+        interval_km: 30000,
+        interval_months: 24,
+        locator_hotspot: "engine-bay",
+      },
+      {
+        sku: "991-cabin-prefilter",
+        name_zh: "前备箱空调外置粗滤",
+        oem_number: "991.572.371.00",
+        system: "空调",
+        generation: "991",
+        interval_km: 15000,
+        interval_months: 12,
+        locator_hotspot: "front-trunk",
+      },
+      {
+        sku: "991-tpms-sensor",
+        name_zh: "胎压传感器",
+        oem_number: "997.606.021.20",
+        system: "底盘",
+        generation: "991",
+        interval_km: null,
+        interval_months: 72,
+        locator_hotspot: "front-left",
+      },
+    ];
+    expect(isPartFor981Car(mixed.find((p) => p.sku === "991-air-filter")!)).toBe(false);
+    const cons981 = buildGarageConsumablesList(mixed, { carGeneration: "981" });
+    expect(cons981.some((r) => r.skus.some((s) => s.startsWith("991-")))).toBe(false);
+
+    const cons991 = buildGarageConsumablesList(mixed, { carGeneration: "991" });
+    expect(cons991.map((r) => r.name_zh)).toEqual([
+      "空气滤清器 · 2只",
+      "前备箱空调外置粗滤",
+      "胎压传感器 433MHz",
+    ]);
+
+    expect(mergeGenerationLabel(["981", "982", "991"])).toBe("981+718+991");
+    const zone991 = buildGaragePartsList(
+      mixed,
+      {
+        mode: "exterior",
+        exteriorZone: "front-trunk",
+        interiorZone: "all",
+        xrayStructure: "all",
+      },
+      { carGeneration: "991" },
+    );
+    expect(zone991.map((r) => r.skus[0])).toEqual(["991-cabin-prefilter"]);
+  });
+
+  it("parses real data/seed/parts/catalog/991.csv into all 18 991 consumable slots in order", () => {
+    const repoRoot = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../..",
+    );
+    const csvPath = path.join(repoRoot, "data/seed/parts/catalog/991.csv");
+    const parsed = parsePetkaPartsCsv(fs.readFileSync(csvPath, "utf8"));
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.drafts).toHaveLength(21);
+    const cons991 = buildGarageConsumablesList(
+      parsed.drafts.map((d) => ({ ...d, generation: d.generation ?? null })),
+      { carGeneration: "991" },
+    );
+    expect(cons991).toHaveLength(GARAGE_CONSUMABLE_SLOTS_991.length);
+    expect(cons991.map((r) => r.skus[0])).toEqual(
+      GARAGE_CONSUMABLE_SLOTS_991.map((s) => s.sku),
+    );
+    expect(cons991.map((r) => r.name_zh)).toEqual(
+      GARAGE_CONSUMABLE_SLOTS_991.map((s) => s.labelZh),
+    );
   });
 });

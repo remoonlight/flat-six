@@ -80,6 +80,180 @@ describe("setVehicleSettings", () => {
   });
 });
 
+describe("setVehicleProfile", () => {
+  it("switches between 981 and 991.1 while preserving mileage, vin, and paint", () => {
+    const db = openTempDb();
+    db.setMileage(62_000);
+    db.setVin("WP0AB2A99DS123456");
+    db.setVehicleSettings({
+      paint_name: "GT Silver Metallic",
+      paint_code: "LM7Z",
+      interior: "A11",
+      top: "A27",
+    });
+
+    const p991 = db.setVehicleProfile({
+      profile_id: "991.1-carrera-s",
+      options_note: "PASM, Sport Chrono",
+    });
+    expect(p991.profile_id).toBe("991.1-carrera-s");
+    expect(p991.year).toBe(2012);
+    expect(p991.model).toBe("911");
+    expect(p991.trim).toBe("Carrera S");
+    expect(p991.chassis).toBe("991.1");
+    expect(p991.body_style).toBe("coupe");
+    expect(p991.transmission).toBe("pdk");
+    expect(p991.brakes).toBe("iron");
+    expect(p991.options_note).toBe("PASM, Sport Chrono");
+    expect(p991.top).toBe("651");
+    expect(p991.current_km).toBe(62_000);
+    expect(p991.vin).toBe("WP0AB2A99DS123456");
+    expect(p991.paint_name).toBe("GT Silver Metallic");
+
+    const back = db.setVehicleProfile({ profile_id: "981-boxster-s" });
+    expect(back.profile_id).toBe("981-boxster-s");
+    expect(back.chassis).toBe("981");
+    expect(back.top).toBe("A27");
+    expect(back.options_note).toBe("PASM, Sport Chrono");
+    db.close();
+  });
+
+  it("scopes getMaintenance() to active 981 vs 991.1 profile", () => {
+    const db = openTempDb();
+    const ins = db.db.prepare(
+      `INSERT INTO parts (sku, name_zh, oem_number, system, generation, interval_km, interval_months, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    ins.run("oil-filter", "机油滤清器", "9A1.107.224.00", "发动机", "981", 10000, 12, null);
+    ins.run("air-filter", "空气滤清器", "981.110.130.00", "发动机", "981", 30000, 24, null);
+    ins.run("991-air-filter", "空气滤清器", "991.110.130.00", "发动机", "991", 30000, 24, null);
+    ins.run("991-front-brake-pads", "前刹车片", "991.351.939.03", "制动", "991", 30000, null, "interval_kind=soft; 铸铁");
+    ins.run("991-tpms-sensor", "胎压传感器(TPM 433MHz)", "997.606.021.20", "底盘", "991", null, 72, "interval_kind=soft");
+
+    const m981 = db.getMaintenance();
+    expect(m981.parts.map((p) => p.name_zh)).toEqual(["机油滤清器", "空气滤清器"]);
+
+    db.setVehicleProfile({ profile_id: "991.1-carrera-s" });
+    const m991 = db.getMaintenance();
+    expect(m991.parts.map((p) => p.name_zh)).toEqual([
+      "前刹车片",
+      "空气滤清器",
+      "胎压传感器(TPM 433MHz)",
+    ]);
+    expect(m991.parts.find((p) => p.name_zh === "前刹车片")?.soft).toBe(true);
+    db.close();
+  });
+
+  it("rejects unknown profile_id and migrates legacy vehicle rows", () => {
+    const dbPath = path.join(
+      os.tmpdir(),
+      `porsche981-db-profile-legacy-${process.pid}-${Date.now()}.db`,
+    );
+    tempDbs.push(dbPath);
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE vehicle (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        year INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        trim TEXT NOT NULL,
+        chassis TEXT NOT NULL,
+        vin TEXT,
+        current_km INTEGER NOT NULL DEFAULT 0,
+        avg_km_per_day REAL,
+        paint_name TEXT,
+        paint_code TEXT,
+        interior TEXT,
+        top TEXT,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO vehicle (id, year, model, trim, chassis, vin, current_km, updated_at)
+      VALUES (1, 2014, 'Boxster', 'S', '981', NULL, 1000, '2026-01-01T00:00:00.000Z');
+    `);
+    legacy.close();
+    const db = new GarageDb(dbPath);
+    expect(() => db.setVehicleProfile({ profile_id: "997.2" })).toThrow(
+      "vehicle_profile_unknown:997.2",
+    );
+    const updated = db.setVehicleProfile({ profile_id: "991.1-carrera-s" });
+    expect(updated.chassis).toBe("991.1");
+    expect(updated.current_km).toBe(1000);
+    db.close();
+  });
+
+  it("preserves user records, coding, fault logs, custom prices, and tracks 991.1 service intervals", () => {
+    const db = openTempDb();
+    const ins = db.db.prepare(
+      `INSERT INTO parts (sku, name_zh, oem_number, system, generation, interval_km, interval_months, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    ins.run("oil-filter", "机油滤清器", "9A1.107.224.00", "发动机", "981", 10000, 12, null);
+    ins.run("991-air-filter", "空气滤清器", "991.110.130.00", "发动机", "991", 30000, 24, null);
+    const air991 = db.getPartBySku("991-air-filter")!;
+    db.updatePartPrices(air991.id, 666, null, "currency=CNY; petka_verified=0", "2026-12-01");
+    db.setMileage(50_000);
+    db.addServiceRecord({
+      part_id: air991.id,
+      title: "991 空滤更换",
+      replaced_at: "2026-10-01",
+      odometer_km: 45_000,
+      brand: "Mahle",
+      cost: 700,
+    });
+    db.addCodingSnapshot({
+      system: "cluster",
+      function_name: "显示真实水温",
+      before_value: "off",
+      after_value: "on",
+      odometer_km: 50_000,
+      recorded_at: "2026-10-01",
+    });
+    db.addFaultLog({
+      logged_at: "2026-10-01",
+      odometer_km: 50_000,
+      symptom: "测试故障日志保留",
+    });
+
+    const p2013 = db.setVehicleProfile({
+      profile_id: "991.1-carrera-s",
+      year: 2013,
+      options_note: "640 Sport Chrono",
+    });
+    expect(p2013.year).toBe(2013);
+    expect(p2013.options_note).toBe("640 Sport Chrono");
+
+    const invalidYear = db.setVehicleProfile({
+      profile_id: "991.1-carrera-s",
+      year: 1800,
+    });
+    expect(invalidYear.year).toBe(2012);
+    expect(invalidYear.options_note).toBe("640 Sport Chrono");
+
+    const clearedNote = db.setVehicleProfile({
+      profile_id: "991.1-carrera-s",
+      options_note: "",
+    });
+    expect(clearedNote.options_note).toBeNull();
+
+    let maint = db.getMaintenance();
+    expect(maint.parts).toHaveLength(1);
+    expect(maint.parts[0]?.interval.status).toBe("ok");
+    expect(maint.parts[0]?.interval.remainingKm).toBe(25_000);
+
+    db.setMileage(80_000);
+    maint = db.getMaintenance();
+    expect(maint.parts[0]?.interval.status).toBe("overdue");
+
+    db.setVehicleProfile({ profile_id: "981-boxster-s" });
+    expect(db.getPartBySku("991-air-filter")?.oem_price).toBe(666);
+    expect(db.listServiceRecords()).toHaveLength(1);
+    expect(db.listCodingSnapshots()).toHaveLength(1);
+    expect(db.listFaultLogs()).toHaveLength(1);
+    expect(db.getVehicle().current_km).toBe(80_000);
+    db.close();
+  });
+});
+
 describe("setMileage", () => {
   it("allows increase, same km, and decrease", () => {
     const db = openTempDb();

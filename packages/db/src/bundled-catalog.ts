@@ -8,7 +8,7 @@ import {
 } from "@porsche981/domain";
 
 const ZONES = ["engine-bay", "brakes", "chassis"] as const;
-const GENS = ["981", "982"] as const;
+const GENS = ["981", "982", "991"] as const;
 
 export const BUNDLED_CATALOG_HASH_KEY = "bundled_catalog_hash";
 

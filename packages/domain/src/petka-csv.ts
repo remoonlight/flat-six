@@ -251,13 +251,13 @@ function mapRow(
   let generation: string | null | undefined;
   if (hasGenerationColumn) {
     const g = (cells.generation ?? "").trim();
-    if (g && g !== "981" && g !== "982") {
+    if (g && g !== "981" && g !== "982" && g !== "991") {
       return {
         ok: false,
         error: {
           line,
           sku,
-          message: `generation must be 981|982 (got ${g})`,
+          message: `generation must be 981|982|991 (got ${g})`,
         },
       };
     }

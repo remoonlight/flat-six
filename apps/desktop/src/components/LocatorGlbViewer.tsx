@@ -26,6 +26,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { CARRERA_991_BODY_REL, prepareCarrera991 } from "./garage-991";
 import {
   applyVehicleSurfaceMaterial,
   disposeVehicleSurfaceMaps,
@@ -85,6 +86,7 @@ export function xrayMeshSection(id:string,name:string) {
 export type GarageViewMode = "exterior" | "interior" | "xray";
 export type GarageStructureId =
   | "all"
+  | "biw"
   | "mechanical"
   | "cabin"
   | "air"
@@ -229,6 +231,7 @@ export type LocatorGlbViewerProps = {
   removedLinkIds?: readonly string[];
   /** Hide soft-top / convertible roof meshes (interior view). */
   hideSoftTop?: boolean;
+  hideBiw?: boolean;
   /** Extra cabin fill light (interior view). */
   interiorFillLight?: boolean;
   /** After X-ray layers load: mesh names keyed by load-layer id (incl. body). */
@@ -1623,6 +1626,7 @@ export function LocatorGlbViewer({
   interiorModelLinks = EMPTY_INTERIOR_LINKS,
   removedLinkIds,
   hideSoftTop = false,
+  hideBiw = false,
   interiorFillLight = false,
   onMeshesReady,
   linkedAssemblyIds = null,
@@ -1648,7 +1652,7 @@ export function LocatorGlbViewer({
     gizmoConfig: { enabled: gizmoEnabled, assemblyId: gizmoAssemblyId, meshName: gizmoMeshName, mode: gizmoMode },
     lamp: selectedLampRegion, selected: selectedMeshName, linked: linkedMeshNames,
     selectedAsm: selectedAssemblyId, linkedAsm: linkedAssemblyIds, preview: previewTransforms, meshState: previewMeshState,
-    bodyPaint: bodyPaintHex, bodyPaintPbr, softTop: softTopHex, interior: interiorHex, hideSoftTop, fillLight: interiorFillLight,
+    bodyPaint: bodyPaintHex, bodyPaintPbr, softTop: softTopHex, interior: interiorHex, hideSoftTop, hideBiw, fillLight: interiorFillLight,
     garageMode: garageViewMode, fit: frontFit, orvr, xyb, batteryPr, garageStructure, exteriorZone, interiorZone,
     removedLinkIds,
     reviewedInterior: { fit: frontFit, interior: interiorSpec, links: interiorModelLinks,
@@ -2253,10 +2257,10 @@ export function LocatorGlbViewer({
       const openPanel=panel!==null && !/^(Cover|Lower|Upper)$/.test(panel);
       const openGuide=panel==="" || /^Fuse2[0-5]$/.test(panel??"");
       const focusAsm =
-        selected &&
         selAsm &&
         selAsm !== "body" &&
-        layerEntries.has(selAsm)
+        layerEntries.has(selAsm) &&
+        (Boolean(selected) || selAsm.startsWith("pm991-"))
           ? selAsm
           : null;
       for (const [id, entry] of layerEntries) {
@@ -2413,7 +2417,9 @@ export function LocatorGlbViewer({
           bodyWrap,
           preview?.body ?? runtimeRef.current?.ghostBodyTf ?? null,
         );
-        applyMeshStateToWrap(bodyWrap, "body", ms, []);
+        if (ghostBody?.rel !== CARRERA_991_BODY_REL) {
+          applyMeshStateToWrap(bodyWrap, "body", ms, []);
+        }
         fitFrontRims?.();
         if (standardFront) applyHighlights();
       }
@@ -2515,7 +2521,8 @@ export function LocatorGlbViewer({
       }
       for (const entry of layerEntries.values()) {
         const iz = interiorTab(entry.assembly.interiorZone);
-        entry.wrap.visible = xrayOn ? !iz && (structure !== "electronics" || entry.assembly.id==="pm-suspension" || entry.assembly.id==="pm-fuel") && structure !== "cooling"
+        const biwHidden = live.current.hideBiw && entry.assembly.garageStructure === "biw";
+        entry.wrap.visible = xrayOn ? !iz && !biwHidden && (structure !== "electronics" || entry.assembly.id==="pm-suspension" || entry.assembly.id==="pm-fuel") && structure !== "cooling"
           : mode === "interior" && !!iz && (intZoneId === "all" || intZoneId === iz);
         setGroupPick(entry.wrap, entry.wrap.visible);
       }
@@ -2993,6 +3000,7 @@ export function LocatorGlbViewer({
             wrap.name = "bodyShell";
             wrap.userData.ghost = true;
             wrap.userData.assemblyId = "body";
+            const is991Body = ghostBody.rel === CARRERA_991_BODY_REL;
             const primary = standardFront && ghostBody.rel === "garage-models/boxster-primary.glb";
             if (primary) {
               const panels = frontVersion === "boxster"
@@ -3059,6 +3067,9 @@ export function LocatorGlbViewer({
               rearLampLenses = pairRearLamps(bodyScene, rearLamps);
               splitWheelCaps(bodyScene, frontVersion === "spyder");
             }
+            if (is991Body) {
+              prepareCarrera991(bodyScene);
+            }
             shadeLoadedModel(bodyScene, bases);
             applyGlassMaterials(bodyScene, bases);
             tint(bodyScene, bases);
@@ -3100,7 +3111,9 @@ export function LocatorGlbViewer({
               wrap,
               preview?.body ?? ghostBody.transform,
             );
-            applyMeshStateToWrap(wrap, "body", live.current.meshState, []);
+            if (!is991Body) {
+              applyMeshStateToWrap(wrap, "body", live.current.meshState, []);
+            }
             lampRegions?.fitWings();
             fitFrontRims?.();
             bodyWrap = wrap;
@@ -3342,7 +3355,7 @@ export function LocatorGlbViewer({
       exteriorZone,
       interiorZone,
     );
-  }, [garageViewMode, garageStructure, exteriorZone, interiorZone, layersKey, interiorModelLinks, frontFit, orvr, xyb, batteryPr]);
+  }, [garageViewMode, garageStructure, exteriorZone, interiorZone, layersKey, interiorModelLinks, frontFit, orvr, xyb, batteryPr, hideBiw]);
 
   useEffect(() => {
     const rt = runtimeRef.current;

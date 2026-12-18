@@ -1,0 +1,22 @@
+sku,name_zh,oem_number,system,zone,oem_price,currency,price_as_of,aftermarket_price,applicability_note,design911_checked,interval_km,interval_months,locator_hotspot,notes,generation
+991-oil-filter,机油滤清器,9A1.107.224.00,发动机,engine-bay,,EUR,,,2012-2016 991.1 Carrera S (3.8L MA1.03) 适用；与981共用滤芯号；待按VIN/PETKA核实,no,10000,12,engine-bay,随机油更换；待按VIN/PETKA核实,991
+991-engine-oil,发动机润滑油,000.043.206.69,发动机,engine-bay,,EUR,,,Porsche A40 0W-40；991.1 3.8L MA1.03 换油量约 7.5L；待按VIN/PETKA核实,no,10000,12,engine-bay,Porsche A40 0W-40；991.1 3.8L MA1.03 换油量约 7.5L；待按VIN/PETKA核实,991
+991-air-filter,空气滤清器,991.110.130.00,发动机,engine-bay,,EUR,,,991.1 Carrera S (MA1.03) 适用；每车2只；待按VIN/PETKA核实,no,30000,24,engine-bay,991.1 后置空滤每车2只，更换需拆后杠；待按VIN/PETKA核实,991
+991-cabin-filter,车内活性炭空调滤芯,991.573.623.00,空调,interior,,EUR,,,991.1 全系副驾侧内滤适用；待按VIN/PETKA核实,no,15000,12,int-cabin-filter,副驾手套箱下方活性炭内滤；待按VIN/PETKA核实,991
+991-cabin-prefilter,前备箱空调外置粗滤,991.572.371.00,空调,front-trunk,,EUR,,,991.1 前备箱外置颗粒粗滤适用；待按VIN/PETKA核实,no,15000,12,front-trunk,前备箱外置粗滤/颗粒滤芯；待按VIN/PETKA核实,991
+991-spark-plugs,火花塞,999.170.151.90,发动机,engine-bay,,EUR,,,991.1 Carrera S 3.8L (MA1.03) 适用；需6只；待按VIN/PETKA核实,no,60000,48,engine-bay,Bosch FGR5NQE04；991.1 3.8L MA1.03 需6只；待按VIN/PETKA核实,991
+991-coil-pack,点火线圈,9A1.602.104.07,发动机,engine-bay,,EUR,,,991.1 Carrera S 常用笔式点火线圈；需6只；待按VIN/PETKA核实,no,,60,engine-bay,interval_kind=soft; Beru笔式点火线圈，需6只，按需更换；待按VIN/PETKA核实,991
+991-serpentine-belt,驱动皮带,9A1.102.218.00,发动机,engine-bay,,EUR,,,991.1 3.8L 适用；后继常见0PB.903.137.A/G；待按VIN/PETKA核实,no,60000,48,engine-bay,interval_kind=soft; 后继常见0PB.903.137.A/G；6万km/4年软提醒检查；待按VIN/PETKA核实,991
+991-coolant,冷却液,000.043.301.47,冷却,engine-bay,,EUR,,,后继常见000.043.305.15；流体以手册/PETKA为准；待按VIN/PETKA核实,no,,48,engine-bay,interval_kind=soft; 后继常见000.043.305.15；检查液位冰点；待按VIN/PETKA核实,991
+991-brake-fluid,制动液,000.043.203.66,制动,brakes,,EUR,,,991.1 手册 DOT4 制动液；待按VIN/PETKA核实,no,,24,front-left,DOT4 制动液，每24月强制更换；待按VIN/PETKA核实,991
+991-front-brake-pads,前刹车片,991.351.939.03,制动,brakes,,EUR,,,991.1 Carrera S 铸铁前6活塞红卡钳(340mm)非PCCB；待按VIN/PETKA核实,no,30000,,front-left,interval_kind=soft; 991.1 Carrera S 铸铁前6活塞红卡钳(340mm)非PCCB；按厚度更换；待按VIN/PETKA核实,991
+991-rear-brake-pads,后刹车片,991.352.939.03,制动,brakes,,EUR,,,991.1 Carrera S 铸铁后4活塞红卡钳(330mm)非PCCB；待按VIN/PETKA核实,no,40000,,rear-left,interval_kind=soft; 991.1 Carrera S 铸铁后4活塞红卡钳(330mm)非PCCB；按厚度更换；待按VIN/PETKA核实,991
+991-front-pad-sensor,前刹车片磨损传感器,991.609.161.00,制动,brakes,,EUR,,,991.1 前刹车片磨损传感器；待按VIN/PETKA核实,no,,,front-left,前刹车片磨损传感器，换前片同步更换；待按VIN/PETKA核实,991
+991-rear-pad-sensor,后刹车片磨损传感器,991.609.163.00,制动,brakes,,EUR,,,991.1 后刹车片磨损传感器；待按VIN/PETKA核实,no,,,rear-left,后刹车片磨损传感器，换后片同步更换；待按VIN/PETKA核实,991
+991-pdk-fluid,PDK 离合器油(FFL-3),000.043.207.29,传动,chassis,,EUR,,,991.1 PDK 离合器腔 Pentosin FFL-3；后继000.043.305.13；待按VIN/PETKA核实,no,40000,48,underbody,PDK 离合器油 Pentosin FFL-3，后继000.043.305.13；大陆保守4万km/48月；待按VIN/PETKA核实,991
+991-pdk-gear-oil,PDK 齿轮油(75W-90),999.917.546.00,传动,chassis,,EUR,,,991.1 PDK 齿轮/差速腔 75W-90；与FFL-3分项；待按VIN/PETKA核实,no,40000,48,underbody,PDK 齿轮/差速腔 75W-90，与离合器油同做；待按VIN/PETKA核实,991
+991-battery,蓄电池,999.611.080.10,电气,front-trunk,,EUR,,,991.1 12V AGM 蓄电池；换后须诊断仪登记；待按VIN/PETKA核实,no,,36,front-trunk,interval_kind=soft; 12V AGM 蓄电池，换后须诊断仪做电池登记；待按VIN/PETKA核实,991
+991-wiper-blades,雨刮片,991.628.901.00,车身,front-trunk,,EUR,,,991.1 前雨刮片一对；待按VIN/PETKA核实,no,,12,wipers,991 前雨刮片一对；待按VIN/PETKA核实,991
+991-tire-front,前轮胎(245/35 ZR20),,底盘,chassis,,EUR,,,选装423 20英寸 Carrera S 轮毂前胎；无单一OEM,no,,,front-left,选装423 20英寸 Carrera S 轮毂前胎 245/35 ZR20 N0/N1；无单一OEM,991
+991-tire-rear,后轮胎(295/30 ZR20),,底盘,chassis,,EUR,,,选装423 20英寸 Carrera S 轮毂后胎；无单一OEM,no,,,rear-left,选装423 20英寸 Carrera S 轮毂后胎 295/30 ZR20 N0/N1；无单一OEM,991
+991-tpms-sensor,胎压传感器(TPM 433MHz),997.606.021.20,底盘,chassis,,EUR,,,选装483 胎压监控(TPM)；按VIN核实频率与后继号,no,,72,front-left,interval_kind=soft; 选装483 胎压监控(TPM) 433MHz传感器，电池寿命约6年；按VIN核实频率与后继号,991
