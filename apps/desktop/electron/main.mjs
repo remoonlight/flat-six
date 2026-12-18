@@ -509,6 +509,7 @@ function registerIpc() {
     "vehicle:setVin",
 
     "vehicle:setSettings",
+    "vehicle:setProfile",
 
     "parts:catalog",
     "parts:list",
@@ -672,7 +673,9 @@ function registerIpc() {
 
   ipcMain.handle("xray:list", () => listXrayAssemblies());
   ipcMain.handle("xray:layers", () => listXrayLayers());
-  ipcMain.handle("xray:garageLayers", () => listGarageXrayLayers());
+  ipcMain.handle("xray:garageLayers", (_e, profileId) =>
+    listGarageXrayLayers(profileId),
+  );
   ipcMain.handle("xray:getTransforms", () => loadXrayTransforms());
   ipcMain.handle("xray:setTransform", (_e, payload) =>
     setXrayTransform(payload?.assemblyId, payload?.transform),

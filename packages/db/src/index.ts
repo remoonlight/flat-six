@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
-  Vehicle, VehicleSettings, ServiceRecord, FaultEntry, FaultLog,
+  Vehicle, VehicleSettings, VehicleProfilePatch, ServiceRecord, FaultEntry, FaultLog,
   DtcEntry, ObdSession, ObdDtc, CodingSnapshot,
   ServiceRecordInput, FaultLogInput, ObdSessionInput, ObdDtcInput, CodingSnapshotInput, PartNamePatch,
 } from "@porsche981/domain";
@@ -10,7 +10,7 @@ import path from "node:path";
 import { ObdStore } from "./obd-store.js";
 import { CodingTesterIdentityStore } from "./coding-tester-identity.js";
 export type {
-  Vehicle, VehicleSettings, ServiceRecord, FaultEntry, FaultLog,
+  Vehicle, VehicleSettings, VehicleProfilePatch, ServiceRecord, FaultEntry, FaultLog,
   DtcEntry, ObdSession, ObdDtc, CodingSnapshot,
   AftermarketQuote,
 } from "@porsche981/domain";
@@ -20,7 +20,11 @@ import {
   catalogPriceNoteLooksSafe,
   compactOem,
   computeInterval,
+  getVehicleProfile,
+  isVehicleProfileId,
   parseIntervalKind,
+  resolveRoofCode,
+  resolveVehicleProfile,
   type MaintenanceSnapshot,
   isOemPlaceholderName,
   type AftermarketQuote,
@@ -192,6 +196,11 @@ CREATE TABLE IF NOT EXISTS vehicle (
   paint_code TEXT,
   interior TEXT,
   top TEXT,
+  profile_id TEXT,
+  body_style TEXT,
+  transmission TEXT,
+  brakes TEXT,
+  options_note TEXT,
   updated_at TEXT NOT NULL
 );
 
@@ -370,13 +379,23 @@ export class GarageDb {
     }
   }
 
-  /** ALTER existing DBs that predate paint/interior/top columns. */
+  /** ALTER existing DBs that predate paint/interior/top/profile columns. */
   private ensureVehicleColumns() {
     const cols = this.db.prepare("PRAGMA table_info(vehicle)").all() as Array<{
       name: string;
     }>;
     const names = new Set(cols.map((c) => c.name));
-    for (const col of ["paint_name", "paint_code", "interior", "top"] as const) {
+    for (const col of [
+      "paint_name",
+      "paint_code",
+      "interior",
+      "top",
+      "profile_id",
+      "body_style",
+      "transmission",
+      "brakes",
+      "options_note",
+    ] as const) {
       if (!names.has(col)) {
         this.db.exec(`ALTER TABLE vehicle ADD COLUMN ${col} TEXT`);
       }
@@ -392,8 +411,8 @@ export class GarageDb {
     if (!row) {
       this.db
         .prepare(
-          `INSERT INTO vehicle (id, year, model, trim, chassis, vin, current_km, avg_km_per_day, updated_at)
-           VALUES (1, 2014, 'Boxster', 'S', '981', NULL, 0, NULL, ?)`,
+          `INSERT INTO vehicle (id, year, model, trim, chassis, vin, current_km, avg_km_per_day, profile_id, body_style, transmission, brakes, updated_at)
+           VALUES (1, 2014, 'Boxster', 'S', '981', NULL, 0, NULL, '981-boxster-s', 'roadster', 'pdk', 'iron', ?)`,
         )
         .run(new Date().toISOString());
     }
@@ -445,6 +464,55 @@ export class GarageDb {
         `UPDATE vehicle SET paint_name = ?, paint_code = ?, interior = ?, top = ?, updated_at = ? WHERE id = 1`,
       )
       .run(paint_name, paint_code, interior, top, new Date().toISOString());
+    return this.getVehicle();
+  }
+
+  setVehicleProfile(input: VehicleProfilePatch): Vehicle {
+    if (!isVehicleProfileId(input?.profile_id)) {
+      throw new Error(`vehicle_profile_unknown:${input?.profile_id}`);
+    }
+    const current = this.getVehicle();
+    const prevProfile = resolveVehicleProfile(current);
+    const nextProfile = getVehicleProfile(input.profile_id);
+    const nextTop =
+      prevProfile.roofKind !== nextProfile.roofKind
+        ? nextProfile.defaultTop
+        : current.top
+          ? resolveRoofCode(nextProfile.id, current.top)
+          : null;
+    const nextYear =
+      Number.isInteger(input.year) &&
+      (input.year as number) >= 1960 &&
+      (input.year as number) <= 2100
+        ? (input.year as number)
+        : nextProfile.year;
+    const bodyStyle = input.body_style?.trim() || nextProfile.bodyStyle;
+    const transmission = input.transmission?.trim() || nextProfile.transmission;
+    const brakes = input.brakes?.trim() || nextProfile.brakes;
+    const optionsNote =
+      input.options_note === undefined
+        ? (current.options_note ?? null)
+        : input.options_note?.trim() || null;
+    this.db
+      .prepare(
+        `UPDATE vehicle
+         SET profile_id = ?, year = ?, model = ?, trim = ?, chassis = ?,
+             body_style = ?, transmission = ?, brakes = ?, options_note = ?, top = ?, updated_at = ?
+         WHERE id = 1`,
+      )
+      .run(
+        nextProfile.id,
+        nextYear,
+        nextProfile.model,
+        nextProfile.trim,
+        nextProfile.chassis,
+        bodyStyle,
+        transmission,
+        brakes,
+        optionsNote,
+        nextTop,
+        new Date().toISOString(),
+      );
     return this.getVehicle();
   }
 
@@ -667,12 +735,24 @@ export class GarageDb {
     for (const r of records) {
       if (r.part_id != null && !latest.has(r.part_id)) latest.set(r.part_id, r);
     }
-    const rows = this.db.prepare(`
+    const profile = resolveVehicleProfile(vehicle);
+    const rows = (
+      profile.generation === "991"
+        ? this.db.prepare(`
       SELECT id, name_zh, notes, interval_km, interval_months FROM parts
       WHERE (interval_km IS NOT NULL OR interval_months IS NOT NULL)
+        AND (generation = '991' OR sku LIKE '991-%')
+      ORDER BY system, name_zh
+    `)
+        : this.db.prepare(`
+      SELECT id, name_zh, notes, interval_km, interval_months FROM parts
+      WHERE (interval_km IS NOT NULL OR interval_months IS NOT NULL)
+        AND (generation IS NULL OR generation = '981')
+        AND sku NOT LIKE '991-%'
         AND sku NOT IN ('tire-fl', 'fuel-filter', 'cabin-filter')
       ORDER BY system, name_zh
-    `).all() as IntervalPart[];
+    `)
+    ).all() as IntervalPart[];
     const parts = rows.map(p => ({
       id: p.id, name_zh: p.name_zh, soft: parseIntervalKind(p.notes) === "soft",
       interval: intervalFor(vehicle, p, latest.get(p.id)),

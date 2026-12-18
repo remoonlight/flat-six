@@ -27,14 +27,26 @@ import {
   formatModelChildCaption,
   formatModelOemPointer,
   applyIntervalKindMarker,
-  PAINT_OPTIONS, resolvePaintOemCode,
+  PAINT_OPTIONS_991_1, resolvePaintOemCode,
   resolveBodyPaintHex,
   resolveBodyPaintPbr,
   resolveInteriorAppearance, resolveInteriorHex,
   resolveModelOemSkus,
   resolveSoftTopHex,
+  resolveVehicleProfile,
   type FxTable,
 } from "@porsche981/domain";
+import {
+  CARRERA_991_BODY_REL,
+  CARRERA_991_PARTS,
+  CARRERA_991_XRAY_ASSEMBLIES,
+  CARRERA_991_XRAY_CHIPS,
+  carrera991SubPartByMesh,
+  carrera991SubPartsByAssembly,
+  carrera991XrayById,
+  normalizeCarrera991PickRef,
+  type Carrera991OemMeta,
+} from "../components/garage-991";
 import type { LampHit, LampRegion } from "../components/front-lamp-regions";
 import {
   LocatorGlbViewer,
@@ -98,6 +110,9 @@ type ModelListItem = {
   wheelPart?: { oem: string; pr: string };
   front?: ReturnType<typeof frontRows>[number];
   rear?: ReturnType<typeof rearParts>[number];
+  missingModel?: string;
+  modelStatusNote?: string;
+  oemMeta?: Carrera991OemMeta;
 };
 
 type ModelListItemBase = Omit<ModelListItem, "oemPointer" | "linkedSkus">;
@@ -290,6 +305,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
   const [selectedAssemblyId, setSelectedAssemblyId] = useState<string | null>(
     null,
   );
+  const [hideBiw, setHideBiw] = useState(false);
   const [linkedMeshNames, setLinkedMeshNames] = useState<Set<string> | null>(
     null,
   );
@@ -350,10 +366,11 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     async function refresh() {
       const current = ++request;
       try {
-        const [p, v, scene, ms, links, fxTable] = await Promise.all([
+        const v = await api().getVehicle().catch(() => null);
+        const prof = resolveVehicleProfile(v);
+        const [p, scene, ms, links, fxTable] = await Promise.all([
           loadParts(),
-          api().getVehicle().catch(() => null),
-          api().xrayGarageLayers().catch(() => null),
+          api().xrayGarageLayers(prof.id).catch(() => null),
           api().xrayGetMeshState().catch(() => null),
           api().modelOemLinksGet?.().catch(() => null),
           Promise.resolve(api().getFx?.()).catch(() => null),
@@ -363,7 +380,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
         setVehicle(v);
         if (v) setFrontFit(old => {
           const cabin = resolveInteriorAppearance(v.interior);
-          const paint = PAINT_OPTIONS.find(p=>p.en===v.paint_name || p.code===v.paint_name);
+          const paint = PAINT_OPTIONS_991_1.find(p=>p.en===v.paint_name || p.code===v.paint_name);
           const paintKey = (paint && resolvePaintOemCode(paint.en) || "").replace(/^L/,"");
           if (old.cabin.code === cabin.code && old.year === v.year && old.paintKey === paintKey) return old;
           const fit = { ...old, cabin, year:v.year, paintKey };
@@ -386,10 +403,24 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
       setReady(true);
     }
     void refresh();
+    const onVehicleUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<Vehicle | undefined>).detail;
+      if (!detail) return;
+      setVehicle(detail);
+      const nextProf = resolveVehicleProfile(detail);
+      void api().xrayGarageLayers(nextProf.id)
+        .then((scene) => {
+          setGarage(unchanged(scene));
+          clearSelection();
+        })
+        .catch(() => {});
+    };
     window.addEventListener("focus", refresh);
+    window.addEventListener("porsche-vehicle-updated", onVehicleUpdated);
     return () => {
       request++;
       window.removeEventListener("focus", refresh);
+      window.removeEventListener("porsche-vehicle-updated", onVehicleUpdated);
     };
   }, [active]);
 
@@ -417,6 +448,22 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     };
   }, [parts]);
 
+  const activeProfile = useMemo(
+    () => resolveVehicleProfile(vehicle),
+    [vehicle],
+  );
+  const is991Model =
+    activeProfile.id === "991.1-carrera-s" &&
+    garage?.bodyShell?.rel === CARRERA_991_BODY_REL;
+  useEffect(() => {
+    if (
+      is991Model &&
+      mode === "xray" &&
+      !CARRERA_991_XRAY_CHIPS.some((c) => c.id === xrayStructure)
+    ) {
+      setXrayStructure("all");
+    }
+  }, [is991Model, mode, xrayStructure]);
   const standardBody = !!garage?.bodyShell?.present && garage.bodyShell.rel === "garage-models/boxster-primary.glb";
   const { version, year, northAmerica, japan, lightPack, padm, pasm, lampPr } = frontFit;
   const meshesByAsm = useMemo(() => {
@@ -521,13 +568,13 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
   const hasCooling = standardBody && garageLayers.some(l =>
     l.id === "pm-cooling" && l.glbRel === "petka-models/merged/cooling.glb");
   const coolingView = hasCooling && mode === "xray" && xrayStructure === "cooling";
-  const keys = electronicView ? frontElectronics(frontFit) : coolingView ? coolingKeys(frontFit.version) : frontView ? frontKeys(frontFit) : null;
+  const keys = is991Model ? null : electronicView ? frontElectronics(frontFit) : coolingView ? coolingKeys(frontFit.version) : frontView ? frontKeys(frontFit) : null;
   const partKeys = keys && !frontFit.middle
     ? new Set([...keys].filter(k => k !== "duct" && !k.startsWith("middle")))
     : keys;
 
-  const allXray=standardBody && mode==="xray" && xrayStructure==="all";
-  const displayKeys=allXray ? new Set([...frontElectronics(frontFit),
+  const allXray = !is991Model && standardBody && mode==="xray" && xrayStructure==="all";
+  const displayKeys = is991Model ? undefined : allXray ? new Set([...frontElectronics(frontFit),
     ...Array.from(hasCooling ? coolingKeys(version) : []).filter(k=>frontFit.middle || !k.startsWith("middle"))]) : partKeys;
   const dedicatedList = !!partKeys;
   const assemblyItemForMesh = useCallback((group: string, n: string): ModelListItem => {
@@ -551,7 +598,82 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
       oemPointer: cap.detail,
     };
   }, [catalogLinks, getPartLookup, assemblyParts]);
+  const catalogParts = parts;
   const modelItems = useMemo(() => {
+    if (is991Model) {
+      const validSkus = new Set(catalogParts.map((p) => p.sku));
+      if (mode === "xray") {
+        const layerById = new Map(garageLayers.map((l) => [l.id, l]));
+        const entries = CARRERA_991_XRAY_ASSEMBLIES.filter(
+          (meta) =>
+            (!hideBiw || meta.structure !== "biw") &&
+            (xrayStructure === "all" || meta.structure === xrayStructure),
+        );
+        return entries.map((meta): ModelListItem => {
+          const loaded = layerById.get(meta.id);
+          const isMissing = meta.modelStatus === "missing" || !loaded;
+          const base: ModelListItemBase = {
+            key: `asm:${meta.id}`,
+            label: meta.label,
+            kind: "assembly",
+            ref: meta.id,
+            assemblyId: meta.id,
+          };
+          const userSkus = displaySkus(base);
+          const mergedSkus = [
+            ...new Set([
+              ...userSkus,
+              ...meta.defaultSkus.filter((s) => validSkus.has(s)),
+            ]),
+          ];
+          const subParts = carrera991SubPartsByAssembly(meta.id);
+          const oemSummary = formatModelOemPointer(
+            mergedSkus,
+            getPartLookup(mergedSkus),
+          );
+          const subSummary =
+            subParts.length > 0
+              ? mergedSkus.length > 0
+                ? `${subParts.length} 分件 · ${oemSummary}`
+                : `${subParts.length} 分件 · ${subParts[0].oemNumber}`
+              : oemSummary;
+          return {
+            ...base,
+            linkedSkus: mergedSkus,
+            oemPointer: isMissing
+              ? mergedSkus.length > 0
+                ? `模型缺失 · ${oemSummary}`
+                : "模型缺失"
+              : subSummary,
+            missingModel: isMissing ? meta.statusNote : undefined,
+            modelStatusNote: !isMissing ? meta.statusNote : undefined,
+          };
+        });
+      }
+      const entries = CARRERA_991_PARTS.filter((part) =>
+        mode === "interior" ? part.section === "interior" : true,
+      );
+      return entries.map((part): ModelListItem => {
+        const base = bodyMeshItem(part.meshName);
+        const userSkus = displaySkus(base);
+        const mergedSkus = [
+          ...new Set([
+            ...userSkus,
+            ...part.defaultSkus.filter((s) => validSkus.has(s)),
+          ]),
+        ];
+        return {
+          ...base,
+          label: part.label,
+          linkedSkus: mergedSkus,
+          oemMeta: part.oemMeta,
+          oemPointer:
+            mergedSkus.length > 0
+              ? formatModelOemPointer(mergedSkus, getPartLookup(mergedSkus))
+              : (part.oemMeta?.oemNumber ?? "未关联"),
+        };
+      });
+    }
     if (dedicatedList) return [];
     const doorView = standardBody && mode === "interior" && interiorZone === "door-trim";
     const allCabin = standardBody && mode === "interior" && interiorZone === "all";
@@ -722,7 +844,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     modelLinks,
     getPartLookup,
     displaySkus,
-    standardBody, treadOwners, rearView, dedicatedList, assemblyItemForMesh, frontFit, wheel, removedLinkIds, lampRows, vehicle?.top,
+    standardBody, is991Model, hideBiw, catalogParts, treadOwners, rearView, dedicatedList, assemblyItemForMesh, frontFit, wheel, removedLinkIds, lampRows, vehicle?.top,
   ]);
 
   const sectionMeshes=useMemo(()=>{
@@ -736,11 +858,57 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     return filtered;
   },[garageLayers,meshesByAsm,mode,xrayStructure]);
   const expandedChildren = useMemo((): ModelListItem[] => {
+    if (is991Model) {
+      if (!expandedAssemblyId) return [];
+      const validSkus = new Set(catalogParts.map((p) => p.sku));
+      const seeded = carrera991SubPartsByAssembly(expandedAssemblyId);
+      const loaded = sectionMeshes[expandedAssemblyId] ?? [];
+      const orderedNames: string[] = [];
+      const seen = new Set<string>();
+      for (const sp of seeded) {
+        orderedNames.push(sp.meshName);
+        seen.add(sp.meshName);
+      }
+      for (const nm of [...loaded].sort((a, b) => a.localeCompare(b))) {
+        if (!seen.has(nm) && !carrera991SubPartByMesh(expandedAssemblyId, nm)) {
+          orderedNames.push(nm);
+          seen.add(nm);
+        }
+      }
+      return orderedNames.map((meshName): ModelListItem => {
+        const meta = carrera991SubPartByMesh(expandedAssemblyId, meshName);
+        const base: ModelListItemBase = {
+          key: `mesh:${expandedAssemblyId}:${meshName}`,
+          label: meta?.nameZh ?? meshName,
+          kind: "mesh",
+          ref: meshName,
+          meshName,
+          assemblyId: expandedAssemblyId,
+          oemMeta: meta,
+        };
+        const userSkus = displaySkus(base);
+        const mergedSkus = [
+          ...new Set([
+            ...userSkus,
+            ...(meta?.defaultSkus ?? []).filter((s) => validSkus.has(s)),
+          ]),
+        ];
+        return {
+          ...base,
+          linkedSkus: mergedSkus,
+          oemPointer: meta?.oemNumber ?? (
+            mergedSkus.length > 0
+              ? formatModelOemPointer(mergedSkus, getPartLookup(mergedSkus))
+              : "未关联"
+          ),
+        };
+      });
+    }
     const groups=electronicView ? ["pm-suspension","pm-fuel"] : expandedAssemblyId ? [expandedAssemblyId] : [];
     return groups.flatMap(group=>[...(sectionMeshes[group] ?? [])]
       .sort((a, b) => a.localeCompare(b))
       .map(n => assemblyItemForMesh(group, n)));
-  }, [electronicView, expandedAssemblyId, sectionMeshes, assemblyItemForMesh]);
+  }, [is991Model, catalogParts, displaySkus, getPartLookup, electronicView, expandedAssemblyId, sectionMeshes, assemblyItemForMesh]);
 
   useEffect(() => {
     if (!viewerPick || rightTab !== "model") return;
@@ -754,8 +922,8 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
   }, [viewerPick, rightTab, modelItems, expandedChildren, expandedChildKey]);
 
   const consumableRows = useMemo(
-    () => buildGarageConsumablesList(parts, { carGeneration: "981" }),
-    [parts],
+    () => buildGarageConsumablesList(parts, { carGeneration: activeProfile.generation }),
+    [parts, activeProfile.generation],
   );
 
   function partForModelItem(item: Pick<ModelListItem, "linkedSkus">): Part | null {
@@ -849,6 +1017,24 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
         asmIds.add(m.ref);
       }
     }
+    if (is991Model && meshNames.size === 0 && asmIds.size === 0) {
+      if (mode === "xray") {
+        const loadedIds = new Set(garageLayers.map((l) => l.id));
+        for (const a of CARRERA_991_XRAY_ASSEMBLIES) {
+          if (
+            a.modelStatus !== "missing" &&
+            loadedIds.has(a.id) &&
+            a.defaultSkus.includes(sku)
+          ) {
+            asmIds.add(a.id);
+          }
+        }
+      } else {
+        for (const part of CARRERA_991_PARTS) {
+          if (part.defaultSkus.includes(sku)) meshNames.add(part.meshName);
+        }
+      }
+    }
     const multiple = meshNames.size > 1 || asmIds.size > 1;
     setSelectedMeshName(multiple ? null : [...meshNames][0] ?? null);
     setSelectedAssemblyId(multiple ? null : [...asmIds][0] ?? (meshNames.size ? "body" : null));
@@ -857,6 +1043,25 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
   }
 
   function selectModelItem(item: ModelListItem) {
+    if (is991Model && item.kind === "assembly" && item.assemblyId) {
+      setLinkedMeshNames(null);
+      setLinkedAssemblyIds(null);
+      setMode("xray");
+      if (item.missingModel) {
+        clearModelHighlight();
+        setExpandedAssemblyId(null);
+      } else {
+        setSelectedAssemblyId(item.assemblyId);
+        setSelectedMeshName(null);
+        setExpandedAssemblyId((prev) =>
+          prev === item.assemblyId ? null : item.assemblyId!,
+        );
+      }
+      setExpandedChildKey((prev) => (prev === item.key ? null : item.key));
+      setRightTab("model");
+      setSelectedKey(null);
+      return;
+    }
     if (item.kind === "assembly" && item.assemblyId) {
       setLinkedMeshNames(null);
       setLinkedAssemblyIds(null);
@@ -895,7 +1100,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     setPartOemEdit(null);
     setOemDialogErr(null);
     const p = partForModelItem(item);
-    setOemDraft(item.wheelPart?.oem || item.rear?.oem || item.front?.oem || p?.oem_number?.trim() || "");
+    setOemDraft(item.oemMeta?.oemNumber || item.wheelPart?.oem || item.rear?.oem || item.front?.oem || p?.oem_number?.trim() || "");
     setOemDialog(item);
     highlightItem(item);
   }
@@ -1048,6 +1253,53 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     assemblyId: string | null,
     lamp?: LampHit,
   ) {
+    if (is991Model) {
+      if (assemblyId && assemblyId !== "body") {
+        const layer = garageLayers.find((l) => l.id === assemblyId);
+        const struct = isFlowStructure(layer?.garageStructure)
+          ? layer.garageStructure
+          : "mechanical";
+        setMode("xray");
+        if (xrayStructure !== "all" && struct !== xrayStructure) {
+          setXrayStructure(struct);
+        }
+        setLinkedMeshNames(null);
+        setLinkedAssemblyIds(null);
+        setSelectedAssemblyId(assemblyId);
+        setRightTab("model");
+        setSelectedKey(null);
+        const subMeta = meshName ? carrera991SubPartByMesh(assemblyId, meshName) : undefined;
+        if (subMeta) {
+          setSelectedMeshName(subMeta.meshName);
+          setExpandedAssemblyId(assemblyId);
+          const key = `mesh:${assemblyId}:${subMeta.meshName}`;
+          setViewerPick({ key });
+          setExpandedChildKey(key);
+        } else {
+          setSelectedMeshName(null);
+          setExpandedAssemblyId(assemblyId);
+          const key = `asm:${assemblyId}`;
+          setViewerPick({ key });
+          setExpandedChildKey(key);
+        }
+        return;
+      }
+      const normalized = normalizeCarrera991PickRef(meshName);
+      setLinkedMeshNames(null);
+      setLinkedAssemblyIds(null);
+      setSelectedMeshName(normalized);
+      setSelectedAssemblyId("body");
+      setExpandedAssemblyId(null);
+      setRightTab("model");
+      setSelectedKey(null);
+      const pickedMeta = CARRERA_991_PARTS.find((p) => p.meshName === normalized);
+      if (pickedMeta?.section === "interior") setMode("interior");
+      else if (mode === "interior") setMode("exterior");
+      const key = `mesh:${normalized}`;
+      setViewerPick({ key });
+      setExpandedChildKey(key);
+      return;
+    }
     if (electronicView && (assemblyId==="pm-suspension" || assemblyId==="pm-fuel")) {
       const item=expandedChildren.find(c=>c.assemblyId===assemblyId && c.meshName===meshName);
       if(item){
@@ -1306,11 +1558,42 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     return (
       <div className="parts-browser-part-expand">
         {buttons}
+        {item.missingModel ? (
+          <p>
+            <span className="muted">3D 模型</span> {item.missingModel}
+          </p>
+        ) : item.modelStatusNote ? (
+          <p>
+            <span className="muted">3D 来源</span> {item.modelStatusNote}
+          </p>
+        ) : null}
         <p>
           <span className="muted">OEM</span>{" "}
-          {row ? item.label : p?.oem_number?.trim() || "—"}
-          {name ? <span className="muted"> · {name}</span> : null}
+          {row ? item.label : (item.oemMeta?.oemNumber || p?.oem_number?.trim() || "—")}
+          {item.oemMeta ? (
+            <span className="muted"> · {item.oemMeta.nameZh}</span>
+          ) : name ? (
+            <span className="muted"> · {name}</span>
+          ) : null}
         </p>
+        {item.oemMeta?.relatedOems && item.oemMeta.relatedOems.length > 0 ? (
+          <p>
+            <span className="muted">关联件号</span>{" "}
+            {item.oemMeta.relatedOems.join(" / ")}
+          </p>
+        ) : null}
+        {item.oemMeta?.petGroup ? (
+          <p>
+            <span className="muted">PETKA 图组</span>{" "}
+            {item.oemMeta.petGroup}
+          </p>
+        ) : null}
+        {item.oemMeta?.applicability ? (
+          <p>
+            <span className="muted">适用说明</span>{" "}
+            {item.oemMeta.applicability}
+          </p>
+        ) : null}
         {!row && p?.petka_note ? (
           <p>
             <span className="muted">备注</span> {p.petka_note}
@@ -1330,6 +1613,22 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
           <span className="muted">副厂</span>{" "}
           {am.length ? am.join(" · ") : "—"}
         </p>
+        {is991Model && item.linkedSkus.length > (item.oemMeta ? 0 : 1) ? (
+          <p>
+            <span className="muted">相关保养件</span>{" "}
+            {(() => {
+              const skusToShow = item.oemMeta ? item.linkedSkus : item.linkedSkus.slice(1);
+              const lookup = getPartLookup(skusToShow);
+              const extraNames = skusToShow.map((s) => {
+                const part = "bySku" in lookup ? lookup.bySku.get(s) : lookup.find((x) => x.sku === s);
+                return part?.oem_number
+                  ? `${part.name_zh} (${part.oem_number})`
+                  : (part?.name_zh || s);
+              });
+              return extraNames.join("、");
+            })()}
+          </p>
+        ) : null}
         {linkButton}
       </div>
     );
@@ -1390,7 +1689,49 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
                     clearSelection();
                   }}>{id === "all" ? "全部" : id === "front-bumper" ? "前包围" : "后包围"}</button>)}
             </>}
-            {mode === "xray"
+            {mode === "xray" && is991Model ? (
+              <>
+                {CARRERA_991_XRAY_CHIPS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`chip${xrayStructure === c.id ? " active" : ""}`}
+                    onClick={() => {
+                      if (c.id === "biw" && hideBiw) setHideBiw(false);
+                      setXrayStructure(c.id);
+                      clearSelection();
+                    }}
+                  >
+                    {c.labelZh}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  data-testid="toggle-hide-biw"
+                  aria-pressed={hideBiw}
+                  className={`chip${hideBiw ? " active" : ""}`}
+                  onClick={() => {
+                    const next = !hideBiw;
+                    setHideBiw(next);
+                    if (next) {
+                      if (xrayStructure === "biw") setXrayStructure("all");
+                      if (selectedAssemblyId === "pm991-biw" || expandedAssemblyId === "pm991-biw") {
+                        clearSelection();
+                      }
+                    }
+                  }}
+                >
+                  {hideBiw ? "已隐藏白车身" : "隐藏白车身"}
+                </button>
+                <span className="muted" data-testid="xray-991-coverage">
+                  已加载 {garageLayers.length}/{CARRERA_991_XRAY_ASSEMBLIES.length}
+                  {garageLayers.length < CARRERA_991_XRAY_ASSEMBLIES.length
+                    ? "（其余未核实/待建模项标记缺失）"
+                    : "（全部总成已补全）"}
+                </span>
+              </>
+            ) : null}
+            {mode === "xray" && !is991Model
               ? XRAY_STRUCTURE.filter(c => c.id === "cooling" ? hasCooling : standardBody || c.id !== "electronics").map((c) => (
                   <button
                     key={c.id}
@@ -1406,7 +1747,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
                   </button>
                 ))
               : null}
-            {mode === "interior"
+            {mode === "interior" && !is991Model
               ? INTERIOR_ZONES.map((z) => (
                   <button
                     key={z.id}
@@ -1482,6 +1823,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
               interiorModelLinks={modelLinks}
               removedLinkIds={removedLinkIds}
               hideSoftTop={cabinView}
+              hideBiw={is991Model && hideBiw}
               interiorFillLight={cabinView}
               onMeshesReady={(byAssembly, rearLamps, lampChoices) => {
                 setLampRows(lampChoices);
@@ -1565,7 +1907,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
                           {(expandedAsm || childOpen) ? "▾" : "▸"} {item.label}
                         </strong>
                         <span className="muted">
-                          {item.kind === "assembly"
+                          {item.kind === "assembly" && !is991Model
                             ? expandedAsm
                               ? `${expandedChildren.length} 子块`
                               : (() => {
@@ -1580,7 +1922,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
                           {rearView && item.rear && " · " + (rearPrice(item.rear) ?? "—")}
                         </span>
                       </button>
-                      {item.kind !== "assembly" && childOpen
+                      {(item.kind !== "assembly" || is991Model) && childOpen
                         ? renderModelPartExpand(item)
                         : null}
                       {expandedAsm ? (

@@ -98,6 +98,9 @@ export function GaragePage() {
   return (
     <div className="garage-maint">
       <h1>零件维护状态</h1>
+      <p className="muted" data-testid="garage-vehicle-subtitle">
+        {maintenance.vehicle.year} Porsche {maintenance.vehicle.model} {maintenance.vehicle.trim}（{maintenance.vehicle.chassis}）
+      </p>
       {error && <p className="error">{error}</p>}
 
       <div className="panel">

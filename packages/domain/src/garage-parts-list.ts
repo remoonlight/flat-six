@@ -127,6 +127,28 @@ export const GARAGE_CONSUMABLE_SLOTS = [
   { sku: "battery", labelZh: "蓄电池" },
 ] as const;
 
+/** 991.1 Carrera S 消耗品清单（顺序即展示序）。 */
+export const GARAGE_CONSUMABLE_SLOTS_991 = [
+  { sku: "991-oil-filter", labelZh: "机油滤清器" },
+  { sku: "991-air-filter", labelZh: "空气滤清器 · 2只" },
+  { sku: "991-cabin-filter", labelZh: "车内活性炭空调滤芯" },
+  { sku: "991-cabin-prefilter", labelZh: "前备箱空调外置粗滤" },
+  { sku: "991-spark-plugs", labelZh: "火花塞 · 6只" },
+  { sku: "991-coil-pack", labelZh: "点火线圈 · 6只" },
+  { sku: "991-wiper-blades", labelZh: "雨刮片" },
+  { sku: "991-pdk-fluid", labelZh: "PDK 离合器油 FFL-3" },
+  { sku: "991-pdk-gear-oil", labelZh: "PDK 齿轮油 75W-90" },
+  { sku: "991-engine-oil", labelZh: "发动机润滑油 0W-40" },
+  { sku: "991-coolant", labelZh: "冷却液" },
+  { sku: "991-brake-fluid", labelZh: "制动液 DOT4" },
+  { sku: "991-tire-front", labelZh: "前轮胎 245/35 ZR20" },
+  { sku: "991-tire-rear", labelZh: "后轮胎 295/30 ZR20" },
+  { sku: "991-front-brake-pads", labelZh: "前刹车片 · 铸铁6活塞" },
+  { sku: "991-rear-brake-pads", labelZh: "后刹车片 · 铸铁4活塞" },
+  { sku: "991-battery", labelZh: "蓄电池 AGM" },
+  { sku: "991-tpms-sensor", labelZh: "胎压传感器 433MHz" },
+] as const;
+
 const CONSUMABLE_SKU_SET: Set<string> = new Set(
   GARAGE_CONSUMABLE_SLOTS.map((s) => s.sku),
 );
@@ -147,16 +169,16 @@ export function resolveConsumableSlotSku(sku: string): string | null {
 }
 
 /**
- * 当前车为 981：只留 981 / 未标世代（保养子集）；剔除 718/982。
+ * 当前车为 981：只留 981 / 未标世代（保养子集）；剔除 718/982 与 991。
  */
 export function isPartFor981Car(p: {
   generation: string | null | undefined;
 }): boolean {
   const d = generationDisplayLabel(p.generation);
-  return d !== "718";
+  return d !== "718" && d !== "991";
 }
 
-/** DB `981`|`982` → 展示 `981`|`718`（用户口中的 718 = 982）。 */
+/** DB `981`|`982`|`991` → 展示 `981`|`718`|`991`（用户口中的 718 = 982）。 */
 export function generationDisplayLabel(
   generation: string | null | undefined,
 ): string | null {
@@ -164,10 +186,11 @@ export function generationDisplayLabel(
   const g = generation.trim().toUpperCase();
   if (g === "981") return "981";
   if (g === "982" || g === "718") return "718";
+  if (g === "991" || g === "991.1") return "991";
   return generation.trim();
 }
 
-/** 多个世代合成「981」「718」「981+718」。 */
+/** 多个世代合成「981」「718」「981+718」「991」。 */
 export function mergeGenerationLabel(
   generations: ReadonlyArray<string | null | undefined>,
 ): string {
@@ -177,9 +200,9 @@ export function mergeGenerationLabel(
     if (d) labels.add(d);
   }
   if (labels.size === 0) return "—";
-  const ordered = ["981", "718"].filter((x) => labels.has(x));
+  const ordered = ["981", "718", "991"].filter((x) => labels.has(x));
   for (const x of labels) {
-    if (x !== "981" && x !== "718") ordered.push(x);
+    if (x !== "981" && x !== "718" && x !== "991") ordered.push(x);
   }
   return ordered.join("+");
 }
@@ -299,8 +322,8 @@ export function mergePartsByOem<T extends GaragePartRef>(
 }
 
 export type GarageOemListOpts = {
-  /** 当前车世代；981 → 剔 718/982。默认不筛。 */
-  carGeneration?: "981" | "718" | null;
+  /** 当前车世代；981 → 剔 718/982/991；991 → 只留 991。默认不筛。 */
+  carGeneration?: "981" | "718" | "991" | null;
 };
 
 function applyCarGenerationFilter<T extends GaragePartRef>(
@@ -313,6 +336,11 @@ function applyCarGenerationFilter<T extends GaragePartRef>(
       const d = generationDisplayLabel(p.generation);
       return d === "718" || d == null;
     });
+  }
+  if (carGeneration === "991") {
+    return parts.filter(
+      (p) => generationDisplayLabel(p.generation) === "991" || p.sku.startsWith("991-"),
+    );
   }
   return [...parts];
 }
@@ -336,12 +364,30 @@ export function buildGaragePartsList<T extends GaragePartRef>(
   return mergePartsByOem(scoped);
 }
 
-/** 消耗品分栏：固定 16 项；按槽位序；展示名用槽位中文。 */
+/** 消耗品分栏：981 固定 16 项 / 991 固定 18 项；按槽位序；展示名用槽位中文。 */
 export function buildGarageConsumablesList<T extends GaragePartRef>(
   parts: readonly T[],
   opts: GarageOemListOpts = {},
 ): MergedOemPartRow<T>[] {
   const scoped = applyCarGenerationFilter(parts, opts.carGeneration);
+  if (opts.carGeneration === "991") {
+    const bySku = new Map<string, T[]>();
+    for (const p of scoped) {
+      const list = bySku.get(p.sku);
+      if (list) list.push(p);
+      else bySku.set(p.sku, [p]);
+    }
+    const rows: MergedOemPartRow<T>[] = [];
+    for (const slot of GARAGE_CONSUMABLE_SLOTS_991) {
+      const group = bySku.get(slot.sku);
+      if (!group?.length) continue;
+      for (const row of mergePartsByOem(group)) {
+        rows.push({ ...row, name_zh: slot.labelZh });
+      }
+    }
+    return rows;
+  }
+
   const bySlot = new Map<string, T[]>();
   for (const p of scoped) {
     const slot = resolveConsumableSlotSku(p.sku);

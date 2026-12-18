@@ -266,6 +266,7 @@ export {
   resolveConsumableSlotSku,
   EXTERIOR_ZONE_HOTSPOTS,
   GARAGE_CONSUMABLE_SLOTS,
+  GARAGE_CONSUMABLE_SLOTS_991,
   INTERIOR_ZONE_HOTSPOTS,
   XRAY_FLOW_HOTSPOTS,
   XRAY_MECHANICAL_HOTSPOTS,
@@ -296,10 +297,14 @@ export {
   DEFAULT_PAINT_NAME,
   DEFAULT_TOP_OPTION,
   DEFAULT_INTERIOR_OPTION,
+  EXTRA_INTERIOR_OPTIONS_991_1,
+  EXTRA_PAINT_OPTIONS_991_1,
   PAINT_OPTIONS,
+  PAINT_OPTIONS_991_1,
   TOP_OPTIONS,
   TOP_OPTIONS_SPEC,
   INTERIOR_OPTIONS,
+  INTERIOR_OPTIONS_991_1,
   INTERIOR_OPTIONS_SPEC,
   formatSpecLabel,
   resolveBodyPaintFinish,
@@ -320,6 +325,27 @@ export {
   type InteriorOption,
   type InteriorAppearance,
 } from "./vehicle-paint.js";
+
+export {
+  COUPE_ROOF_OPTIONS_SPEC,
+  DEFAULT_VEHICLE_PROFILE_ID,
+  VEHICLE_PROFILES,
+  formatProfileSummaryZh,
+  getVehicleProfile,
+  interiorOptionsForProfile,
+  isVehicleProfileId,
+  paintOptionsForProfile,
+  resolveRoofCode,
+  resolveRoofHex,
+  resolveVehicleProfile,
+  roofOptionsForProfile,
+  type VehicleBodyStyle,
+  type VehicleBrakeType,
+  type VehicleProfile,
+  type VehicleProfileId,
+  type VehicleRoofKind,
+  type VehicleTransmission,
+} from "./vehicle-profile.js";
 
 export * from './coding-guide.js';
 export * from './piwis-workshop.js';
