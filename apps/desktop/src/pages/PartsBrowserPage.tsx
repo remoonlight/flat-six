@@ -431,7 +431,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
       (version!=="spyder" || n!=="tripo_part_1_017") &&
       (frontFit.middle || !/^tripo_part_(12|1_017|6|3_017|4)$/.test(n)));
     const fuel=loadedMeshes["pm-fuel"];
-    if (fuel) filtered["pm-fuel"]=fuel.filter(n=>serviceVisible("pm-fuel",n,orvr,version==="spyder",xyb,pasm) &&
+    if (fuel) filtered["pm-fuel"]=fuel.filter(n=>serviceVisible("pm-fuel",n,orvr,version==="spyder",xyb,pasm,frontFit) &&
       exhaustVisible(n,frontFit) && exhaustOwner(n,savedLinks,removedLinkIds)===n);
     const servo=loadedMeshes["pm-604-000"];
     if (servo) filtered["pm-604-000"]=servo.filter(n=>serviceVisible("pm-604-000",n,orvr,version==="spyder"));
@@ -440,7 +440,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     const suspension=loadedMeshes["pm-suspension"];
     if (suspension) filtered["pm-suspension"]=suspension.filter(n=>columnVisible(n,frontFit) && axleLevelVisible(n,{version,pasm,lampPr}) && brakeVisible(n,frontFit) && rearSuspensionVisible(n,frontFit));
     return filtered;
-  }, [standardBody, loadedMeshes, version, northAmerica, japan, lightPack, pasm, padm, lampPr, frontFit.blade, frontFit.inlet, frontFit.middle, frontFit.columnPr, frontFit.sportExhaust, orvr, xyb, savedLinks, removedLinkIds]);
+  }, [standardBody, loadedMeshes, version, northAmerica, japan, lightPack, pasm, padm, lampPr, frontFit.blade, frontFit.inlet, frontFit.middle, frontFit.columnPr, frontFit.sportExhaust, frontFit.park, frontFit.rearOption, frontFit.startStop, frontFit.tpm, frontFit.tpmValve, year, frontFit.keyless, orvr, xyb, savedLinks, removedLinkIds]);
   const assemblyParts = useMemo(() => {
     const items = new Map<string, NonNullable<ModelListItem["rear"]>>();
     if (!standardBody) return items;
@@ -478,7 +478,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
       }
     }
     return items;
-  }, [standardBody, meshesByAsm, savedLinks, removedLinkIds, version, year, northAmerica, japan, lightPack, padm, pasm, lampPr, frontFit.blade, frontFit.inlet, frontFit.sportExhaust, frontFit.chromeTip, frontFit.columnPr, orvr, batteryPr]);
+  }, [standardBody, meshesByAsm, savedLinks, removedLinkIds, version, year, northAmerica, japan, lightPack, padm, pasm, lampPr, frontFit.blade, frontFit.inlet, frontFit.sportExhaust, frontFit.chromeTip, frontFit.columnPr, frontFit.period, frontFit.bcmPr, frontFit.park, frontFit.rearOption, frontFit.camera, frontFit.startStop, frontFit.doorAudio, orvr, batteryPr]);
   const modelLinks = useMemo(() => standardBody ? savedLinks.map(link => {
     if (link.kind !== "mesh" || link.assemblyId !== "body" || link.note || link.skus.length !== 1 ||
         removedLinkIds.includes(link.id)) return link;
@@ -1455,7 +1455,8 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
                 if (keepSelection) {
                   if (selectedMeshName && ((selectedAssemblyId === "pm-fuel" && !exhaustVisible(selectedMeshName,next)) || !columnVisible(selectedMeshName,next) || !axleLevelVisible(selectedMeshName, next) || !brakeVisible(selectedMeshName,next) || !rearSuspensionVisible(selectedMeshName,next) || !doorPartVisible(selectedMeshName, next))) return clearSelection();
                   if (selectedMeshName && frontFit.keyless && !next.keyless &&
-                      rearExteriorRef(selectedMeshName, next) !== selectedMeshName) return clearSelection();
+                      (rearExteriorRef(selectedMeshName, next) !== selectedMeshName ||
+                       (selectedAssemblyId === "pm-fuel" && !serviceVisible("pm-fuel",selectedMeshName,orvr,next.version==="spyder",xyb,next.pasm,next)))) return clearSelection();
                   if (electronicView && selectedMeshName?.startsWith(frontPrefix) &&
                       !frontElectronics(next).has(selectedMeshName.slice(frontPrefix.length))) clearSelection();
                   if (selectedLampRegion && !lampRegionAvailable(selectedLampRegion, next))

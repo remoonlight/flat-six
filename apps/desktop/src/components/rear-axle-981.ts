@@ -209,95 +209,22 @@ function boxAt(x:number,y:number,z:number,w:number,h:number,d:number){
   return new THREE.BoxGeometry(w,h,d).translate(x,y,z);
 }
 
-function canShell(sport:boolean){
-  const sections=[
-    [130,106,242,-1910,-1814],[134,85,263,-1925,-1794],[145,70,279,-1935,-1780],
-    [162,61,290,-1939,-1771],[190,56,294,-1938,-1758],[230,54,293,-1930,-1745],
-    [254,54,289,-1924,-1737],[273,54,274,-1918,-1731],[294,54,247,-1910,-1724],
-    [317,53,235,-1902,-1717],[365,53,232,-1885,-1702],[411,54,233,-1867,-1689],
-    [433,54,236,-1857,-1682],[454,55,239,-1847,-1678],[477,55,245,-1837,-1675],
-    [507,57,257,-1825,-1672],[535,60,270,-1813,-1670],[562,63,275,-1800,-1669],
-    [580,66,273,-1791,-1671],[596,74,263,-1783,-1678],[608,88,249,-1772,-1689],
-    [614,106,228,-1759,-1703]
-  ];
-  const beads=sport?[174,194,336,361,386,570,588]:[174,194,321,346,371,396,555,577];
-  const xs=new Set(sections.map(s=>s[0]));
-  for(const b of beads)for(const offset of [-8,-4,0,4,8])xs.add(b+offset);
-  const rings=[...xs].sort((a,b)=>a-b);
-  const pos:number[]=[],uv:number[]=[],idx:number[]=[],segments=48;
-  const round=(n:number)=>Math.sign(n)*Math.pow(Math.abs(n),.59);
-  const smooth=THREE.MathUtils.smoothstep;
-  for(const [i,x] of rings.entries()){
-    const n=sections.findIndex(s=>s[0]>=x);
-    const a=sections[Math.max(n-1,0)],b=sections[n];
-    const t=n?(x-a[0])/(b[0]-a[0]):0;
-    const [,lo,hi,back,front]=a.map((v,k)=>THREE.MathUtils.lerp(v,b[k],t));
-    const recess=sport?smooth(x,411,477)*(1-smooth(x,509,562)):0;
-    const rib=beads.reduce((h,c)=>Math.max(h,3.6*(1-smooth(Math.abs(c-x),1,8))),0);
-    const waist=157+.04*(x-320);
-    for(let j=0;j<segments;j++){
-      const angle=j*2*Math.PI/segments,u=round(Math.cos(angle)),v=round(Math.sin(angle));
-      const step=Math.min(Math.abs(j-segments/4),Math.abs(j-3*segments/4));
-      const y=step<=2?waist+Math.sign(u)*[0,2.4,5.5][step]:waist+u*((u>0?hi-waist:waist-lo)+rib);
-      const pressed=back+recess*(49+15*(1-smooth(Math.abs(y-174),24,83)));
-      const lip=step===0?6:step===1?5:0;
-      const z=(pressed+front)/2+v*((front-pressed)/2+lip+rib*smooth(step,1,4));
-      pos.push(x,y,z);
-      uv.push((x-130)/484,j/segments);
-      if(i){
-        const k=i*segments+j,next=i*segments+(j+1)%segments;
-        idx.push(k-segments,next-segments,k,next-segments,next,k);
-      }
-    }
-  }
-  for(const right of [false,true]){
-    const start=right?(rings.length-1)*segments:0;
-    const pole=pos.length/3;
-    pos.push(right?617:127,167,right?-1731:-1861);
-    uv.push(right?1:0,.5);
-    for(let j=0;j<segments;j++){
-      const k=start+j,next=start+(j+1)%segments;
-      if(right)idx.push(pole,k,next);else idx.push(pole,next,k);
-    }
-  }
-  const g=new THREE.BufferGeometry();
-  g.setAttribute("position",new THREE.Float32BufferAttribute(pos,3));
-  g.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
 const flapPivot:XYZ=[481,174,-1824],rodX=460,rodZ=-1866;
 
-function silencer(sport:boolean,left:boolean){
-  const h=left?171:175;
-  const parts:Shape[]=[canShell(sport)];
-  const collar=(x:number,y:number,z:number,r:number,w:number)=>axisTube([x,y,z],[x+1,y,z],
-    [[0,r-3],[0,r-1],[1,r],[w-1,r],[w,r-1],[w,r-3]]);
-  parts.push(axisTube([73,h,-1903],[175,h,-1894],[[0,25],[0,27],[1,28],[94,28],[94,25]]),
-    collar(79,h,-1903,30,6),collar(128,h,-1898,31,9),
-    axisTube([2,254,-1898],[3,254,-1898],[[0,24.5],[0,26.5],[1,27],[45,27],[45,24.5]]),
-    pipe([[47,254,-1898],[64,254,-1898],[117,251,-1888],[172,249,-1883]],27),
-    collar(113,251,-1888,30,9),collar(143,249,-1886,31,7),
-    axisTube([494,162,-1731],[494,162,-1654],[[0,30],[0,34],[50,34],[53,37],[57,37],[60,34],
-      [70,34],[71,36],[77,36],[78,34],[78,30]]));
-  if(sport){
-    const [x,y,z]=flapPivot;
-    parts.push(pipe([[396,164,-1821],[429,172,-1824],[453,y,z],[509,y,z],[532,175,-1819],
-      [551,175,-1798],[562,175,-1754]],23),
-      collar(454,y,z,25,54),collar(454,y,z,27,4),collar(504,y,z,27,4),
-      exhaustEye(x,y,-1852,9,4,16,true),between([x,y,-1846],[x,y,rodZ],4));
-    const lever=outline([[-29,-9],[-26,-16],[-18,-17],[6,-6],[8,3],[3,8],[-23,0]],4);
-    lever.holes.push(new THREE.Path().absarc(-21,-8,3.8,0,2*Math.PI,true));
-    parts.push(cast(lever,4,.4,4).translate(x,y,rodZ+5));
-    const mount=outline([[-23,6],[-22,-23],[-12,-29],[12,-29],[22,-23],[23,6],[11,16],[-11,16]],7);
-    mount.holes.push(new THREE.Path().absarc(0,0,8,0,2*Math.PI,true));
-    parts.push(cast(mount,3,.45,5).rotateX(-Math.PI/2).translate(rodX,219,rodZ));
-    for(const dx of [-17,17]){
-      const web=outline([[-48,-27],[-34,-33],[-8,-11],[8,-6],[8,0],[-34,0]],5);
-      parts.push(cast(web,3,.45,3).rotateY(Math.PI/2).translate(rodX+dx,218,rodZ));
-    }
+function silencerValve(){
+  const [x,y,z]=flapPivot;
+  const parts:Shape[]=[exhaustEye(x,y,-1852,9,4,16,true),
+    between([x,y,z],[x,y,rodZ],4),
+    axisTube([x,y,z],[x,y,z-1],[[0,5],[0,13],[13,13],[15,9],[22,9],[24,7],[24,5]])];
+  const lever=outline([[-29,-9],[-26,-16],[-18,-17],[6,-6],[8,3],[3,8],[-23,0]],4);
+  lever.holes.push(new THREE.Path().absarc(-21,-8,3.8,0,2*Math.PI,true));
+  parts.push(cast(lever,4,.4,4).translate(x,y,rodZ+5));
+  const mount=outline([[-23,6],[-22,-23],[-12,-29],[12,-29],[22,-23],[23,6],[11,16],[-11,16]],7);
+  mount.holes.push(new THREE.Path().absarc(0,0,8,0,2*Math.PI,true));
+  parts.push(cast(mount,3,.45,5).rotateX(-Math.PI/2).translate(rodX,219,rodZ));
+  for(const dx of [-17,17]){
+    const web=outline([[-48,-27],[-34,-33],[-8,-11],[8,-6],[8,0],[-34,0]],5);
+    parts.push(cast(web,3,.45,3).rotateY(Math.PI/2).translate(rodX+dx,218,rodZ));
   }
   return parts;
 }
@@ -488,13 +415,13 @@ function exhaustFitting(name:string){
 }
 
 function exhaustDatum(left:boolean){
-  return left?{x:392,c:533,z:-738,end:-1006}:{x:416,c:573,z:-755,end:-1002};
+  return left?{x:392,c:533,z:-738,end:-1006}:{x:329,c:526,z:-836,end:-1084};
 }
 
 const headSeats:Pair[]=[[-32,23],[31,23],[98,26],[165,23],[228,23],[0,-26],[69,-24],[127,-24],[196,-26]];
 
-function exhaustPad(gasket:boolean){
-  const edge=gasket ? .2:.8;
+function exhaustPad(){
+  const edge=.2;
   const pad=outline([[-41,31],[39,32],[55,24],[76,27],[84,35],[112,35],[122,27],[141,24],[157,32],
     [237,31],[236,0],[222,-23],[206,-35],[181,-35],[155,-27],[137,-33],[113,-34],[98,-29],
     [83,-34],[59,-33],[41,-27],[15,-35],[-10,-35],[-27,-23],[-40,0]],10);
@@ -502,29 +429,36 @@ function exhaustPad(gasket:boolean){
     pad.holes.push(outline([[u-21,9],[u-14,16],[u+13,16],[u+21,9],[u+21,-8],[u+13,-16],[u-13,-16],[u-21,-9]],9));
   }
   for(const [u,v] of headSeats)pad.holes.push(new THREE.Path().absarc(u,v,4.5+edge,0,2*Math.PI,true));
-  if(gasket)for(const u of [49,147])pad.holes.push(outline([[u-6,6],[u+6,6],[u+6,-6],[u-6,-6]],1.5));
-  return cast(pad,gasket?1.2:10,edge,7).rotateY(Math.PI/2);
+  for(const u of [49,147])pad.holes.push(outline([[u-6,6],[u+6,6],[u+6,-6],[u-6,-6]],1.5));
+  return cast(pad,1.2,edge,7).rotateY(Math.PI/2);
+}
+
+// WM 261019: all three port mouths, the gasket and the nine seats share one inclined face.
+const portAngle=-Math.PI*66/180;
+const portHeight=156;
+function onHead(g:Shape,x:number,z:number){
+  return g.rotateZ(portAngle).translate(x,portHeight,z);
 }
 
 function manifoldSupports(left:boolean){
   const {x,c,z}=exhaustDatum(left);
-  const foot=x+29,at=z-208;
-  const plate=deck([[x-4,z-26],[x+18,z-26],[x+22,z-53],[x+17,z-83],[x+30,z-119],
-    [x+29,z-152],[foot+15,z-177],[foot+15,at-13],[foot-15,at-13],[foot-15,at+24],
-    [x-3,z-157],[x-3,z-117],[x+2,z-80],[x-4,z-51]],159,3,
-    [[x+7,z-38,4.5],[x+14,z-134,4.5],[foot,at,5]],6,.5,5);
+  const foot=x+58,at=z-208;
+  const plate=deck([[x+25,z-26],[x+47,z-26],[x+51,z-53],[x+46,z-83],[x+59,z-119],
+    [x+58,z-152],[foot+15,z-177],[foot+15,at-13],[foot-15,at-13],[foot-15,at+24],
+    [x+26,z-157],[x+26,z-117],[x+31,z-80],[x+25,z-51]],166,3,
+    [[x+36,z-38,4.5],[x+43,z-134,4.5],[foot,at,5]],6,.5,5);
   const bend=(g:Shape)=>{
     const p=g.attributes.position;
-    for(let i=0;i<p.count;i++)p.setY(i,p.getY(i)-36*THREE.MathUtils.smoothstep(z-p.getZ(i),150,192));
+    for(let i=0;i<p.count;i++)p.setY(i,p.getY(i)-43*THREE.MathUtils.smoothstep(z-p.getZ(i),150,192));
     g.computeVertexNormals();
     return g;
   };
   const ear=outline([[0,1],[0,8],[17,8],[23,4],[23,-4],[16,-5],[4,-5]],3);
   const rest=[bend(plate),exhaustEye(foot,123,at,9,5,6),
-    cast(ear,3,.4).rotateY(Math.PI/2).translate(x,154,z-114)];
+    cast(ear,3,.4).rotateY(Math.PI/2).translate(x+29,161,z-114)];
   for(const dx of [-13,13]){
     const lip=outline([[-6,0],[39,0],[39,6],[6,6],[-6,3]],3);
-    rest.push(bend(cast(lip,2.5,.4).rotateY(Math.PI/2).translate(foot+dx,159,z-179)));
+    rest.push(bend(cast(lip,2.5,.4).rotateY(Math.PI/2).translate(foot+dx,166,z-179)));
   }
   const toe=c-14;
   const tongue=deck([[foot-11,at-10],[foot+14,at-10],[foot+28,at-3],[toe+10,at-3],[toe+10,at+17],
@@ -558,30 +492,43 @@ function exhaustHardware(left:boolean):Record<Fitting,Finish[]>{
     const r=i%2?4.7:6.9;
     return [r*Math.cos(i*Math.PI/6),r*Math.sin(i*Math.PI/6)];
   }),1.1);
-  const head=[exhaustPad(true).translate(x-5.6,121,z)];
+  const head=[onHead(exhaustPad().translate(-5.6,0,0),x,z)];
   const {rest,brace}=manifoldSupports(left);
   const screws:Shape[]=[],nuts:Shape[]=[];
   for(const [u,v] of headSeats){
-    const y=121+v,t=z-u;
-    screws.push(between([x-16,y,t],[x+5,y,t],3.9),eyeX(x+6,y,t,8,3.5,2),
-      cast(star,6,.3).rotateY(Math.PI/2).translate(x+10,y,t));
+    screws.push(onHead(between([-16,v,-u],[5,v,-u],3.9),x,z),
+      onHead(eyeX(6,v,-u,8,3.5,2),x,z),
+      onHead(cast(star,6,.3).rotateY(Math.PI/2).translate(10,v,-u),x,z));
   }
   const hex=outline(Array.from({length:6},(_,i):Pair=>[7.5*Math.cos(i*Math.PI/3),7.5*Math.sin(i*Math.PI/3)]),.7);
   hex.holes.push(new THREE.Path().absarc(0,0,4.55,0,Math.PI*2,true));
   for(const dx of [-40,40]){
     const at=c+dx;
+    if(!left)nuts.push(between([at,164,end+3],[at,164,end-23],3.9),between([at,164,end+3.8],[at,164,end+6],6));
     nuts.push(cast(hex,7,.35,8).translate(at,164,end-17.75),
       bush(at,164,end-13.5,8,4,1.5,true));
   }
   const band=exhaustBand();
   const bolt=[between([535,150,-1638],[535,170,-1638],3.9),
     new THREE.CylinderGeometry(7.5,7.5,6,6).translate(535,173,-1638)];
-  return {
+  const hardware:Record<Fitting,Finish[]>={
     console:[[rest,steel]],brace:[[brace,steel]],
     head:[[head,iron]],outlet:[[[flange(c,164,end-4.5,1.4,.2)],iron]],
     screws:[[screws,steel]],nuts:[[nuts,steel]],band:[[band,steel]],bolt:[[bolt,iron]],
     upstream:oxygenSensor(c,z-40,true),downstream:oxygenSensor(c,end+36,false),
   };
+  if(!left){
+    const seat=(keys:Fitting[],from:XYZ,to:XYZ,tilt=0,turn=0)=>{
+      for(const key of keys)for(const [parts] of hardware[key])for(const g of parts)
+        g.translate(-from[0],-from[1],-from[2]).rotateX(tilt).rotateZ(turn).translate(...to);
+    };
+    seat(["head","screws","console","brace"],[x,portHeight,z],[x,112,z]);
+    seat(["outlet","nuts"],[c,164,end-4.5],[c,121,end],Math.PI/4);
+    seat(["upstream"],[c,222,z-40],[501,139,-1013]);
+    seat(["downstream"],[c,222,end+36],[514,292,-1308],0,-Math.PI/2);
+    seat(["band","bolt"],[494,162,-1638],[496,165,-1686]);
+  }
+  return hardware;
 }
 
 function prepareExhaustHardware(root:THREE.Object3D,spy:boolean){
@@ -607,58 +554,10 @@ function prepareExhaustHardware(root:THREE.Object3D,spy:boolean){
   });
 }
 
-function manifold(left:boolean){
-  const {x,c,z,end}=exhaustDatum(left);
-  const parts:Shape[]=[exhaustPad(false).translate(x,121,z)];
-  for(let i=0;i<3;i++){
-    const at=z-i*98,t=z-41-i*47;
-    const bend:XYZ[]=[[x+4,121,at],[x+19,121,at],[x+36,111,at],[x+57,96,at+4*i],[c-58,96,t+3],[c-26,116,t],[c-13,138,t]];
-    parts.push(pipe(bend,18.8),eyeX(x+7,121,at,20,16,5));
-  }
-  const length=z-end;
-  const shell=(p:Pair[])=>axisTube([c,164,z],[c,164,z-1],p);
-  parts.push(shell([[0,7],[4,23],[12,35],[24,42],[45,45],[52,50],[61,54],[length-90,54],
-    [length-82,52],[length-75,47],[length-62,34],[length-57,30],[length,30],
-    [length,27],[length-60,27],[length-89,51],[62,51],[28,39],[12,30],[4,7]]));
-  for(const t of [60,length-89])parts.push(shell([[t-4,53],[t-3,55],[t,56],[t+3,55],[t+4,53]]));
-  for(const t of [40,length-36])parts.push(axisTube([c,190,z-t],[c,191,z-t],[[0,8],[0,13],[24,13],[26,12],[32,12],[32,8]]));
-  parts.push(flange(c,164,end),exhaustEye(c-14,130,z-201,9,4.4,15),
-    pipe([[c-10,137,z-201],[c-18,137,z-194],[c-32,132,z-176]],5));
-  for(const dx of [-40,40])parts.push(between([c+dx,164,end+3],[c+dx,164,end-23],3.9),
-    between([c+dx,164,end+3.8],[c+dx,164,end+6],6));
-  return parts;
-}
-
 function flange(x:number,y:number,z:number,width=7.6,edge=1){
   const sh=outline([[-49,-16],[-24,-34],[21,-34],[49,-16],[49,16],[24,34],[-21,34],[-49,16]],13);
   for(const [p,r] of [[0,27],[-40,4.5],[40,4.5]])sh.holes.push(new THREE.Path().absarc(p,0,r+edge,0,2*Math.PI,true));
   return cast(sh,width,edge,8).translate(x,y,z);
-}
-
-function inlet(left:boolean){
-  const {c,end:z}=exhaustDatum(left);
-  const path:XYZ[]=[[c,164,z-8],[c,164,z-20],[c,181,z-46],[c-4,225,z-62],
-    ...(left?[[500,270,-1140],[441,301,-1212],[415,306,-1285],[425,303,-1360]]:
-        [[563,240,-1090],[502,292,-1190],[505,308,-1270],[498,310,-1350]]) as XYZ[],
-    [479,288,-1440],[494,231,-1518],[494,169,-1589],[494,162,-1610],[494,162,-1622],[494,162,-1653],[494,162,-1678]];
-  const curve=new THREE.CatmullRomCurve3(path.map(p=>new THREE.Vector3(...p)));
-  const shield=new THREE.TubeGeometry(curve,160,30,32);
-  const p=shield.attributes.position;
-  const v=new THREE.Vector3();
-  for(let i=0;i<=160;i++){
-    const t=i/160,center=curve.getPointAt(t);
-    const taper=THREE.MathUtils.smoothstep(t,.12,.15)*(1-THREE.MathUtils.smoothstep(t,.76,.79));
-    for(let j=0;j<=32;j++){
-      const n=i*33+j,angle=j*Math.PI/16;
-      const rib=THREE.MathUtils.smoothstep(Math.cos((t-.17)*Math.PI/.03),.22,.96);
-      const seam=Math.pow(Math.abs(Math.cos(angle)),24);
-      const r=30+taper*(1.6+2.4*rib*(1-seam)+3.2*seam);
-      v.fromBufferAttribute(p,n).sub(center).setLength(r).add(center);
-      p.setXYZ(n,v.x,v.y,v.z);
-    }
-  }
-  shield.computeVertexNormals();
-  return [flange(c,164,z-9),shield];
 }
 
 function mufflerCarrier(manual:boolean){
@@ -722,25 +621,161 @@ function stockOverlap(root:THREE.Object3D,entry?:XrayMeshEntry){
   if(vertex.distanceTo(new THREE.Vector3(-.537223,.141511,-.822406))<.0001)return old;
 }
 
+function refineLeftExhaust(mesh:THREE.Mesh,kind:"header"|"pipe"|"can"){
+  const header=kind==="header",can=kind==="can";
+  const scale=can?1.6032:1.67;
+  const basis=header?new THREE.Matrix4().set(
+    -.07288821,0,-1.668408616,.110443564,-1.668408616,0,.07288821,.188519559,0,-1.67,0,-.553816213,0,0,0,1):
+    new THREE.Matrix4().makeScale(-scale,scale,-scale)
+      .setPosition(can ? .1106 : .115721204,-.1502,can?-1.605:-1.609088404);
+  basis.premultiply(new THREE.Matrix4().makeScale(1000,1000,1000));
+  const raw=mesh.geometry.clone().applyMatrix4(basis);
+  raw.deleteAttribute("uv");raw.deleteAttribute("normal");
+  const skin=mergeVertices(raw,.001);
+  const pos=skin.attributes.position,index=skin.index!;
+  const verts=Array.from({length:pos.count},(_,i)=>new THREE.Vector3().fromBufferAttribute(pos,i));
+  const limits=new THREE.Box3().setFromPoints(verts);
+  const faces:number[]=[];
+  const cuts=new Map<number,number>();
+  const edgeKey=(a:number,b:number)=>Math.min(a,b)*pos.count+Math.max(a,b);
+  const trim=(a:number,b:number)=>{
+    const k=edgeKey(a,b),saved=cuts.get(k);
+    if(saved!==undefined)return saved;
+    const u=verts[a],v=verts[b];
+    const i=verts.push(u.clone().lerp(v,(105-u.x)/(v.x-u.x)))-1;
+    cuts.set(k,i);
+    return i;
+  };
+  for(let i=0;i<index.count;i+=3){
+    const a=index.getX(i),b=index.getX(i+1),c=index.getX(i+2);
+    if(!can||Math.min(verts[a].x,verts[b].x,verts[c].x)>=105){faces.push(a,b,c);continue;}
+    const loop=[a,b,c],poly:number[]=[];
+    for(let j=0;j<3;j++){
+      const u=loop[j],v=loop[(j+1)%3],keep=verts[u].x>=105;
+      if(keep)poly.push(u);
+      if(keep!==(verts[v].x>=105))poly.push(trim(u,v));
+    }
+    for(let j=2;j<poly.length;j++)faces.push(poly[0],poly[j-1],poly[j]);
+  }
+  if(can){
+    const old=verts.splice(0),slots=new Map<number,number>();
+    for(let i=0;i<faces.length;i++){
+      const id=faces[i];
+      if(!slots.has(id))slots.set(id,verts.push(old[id])-1);
+      faces[i]=slots.get(id)!;
+    }
+  }
+  const source=new THREE.BufferGeometry().setFromPoints(verts).setIndex(faces);
+  source.computeVertexNormals();
+  const normals=verts.map((_,i)=>new THREE.Vector3().fromBufferAttribute(source.attributes.normal,i));
+  const split=new Map<number,number>(),size=verts.length,triangles:number[]=[];
+  const mid=(a:number,b:number)=>{
+    const k=Math.min(a,b)*size+Math.max(a,b),saved=split.get(k);
+    if(saved!==undefined)return saved;
+    const p=verts[a],q=verts[b],n=normals[a],m=normals[b],d=q.clone().sub(p);
+    const h=p.clone().lerp(q,.5);
+    if(m.dot(n)>.52){
+      const lift=n.clone().multiplyScalar(-d.dot(n)).addScaledVector(m,d.dot(m));
+      h.add(lift.multiplyScalar(.125).clampLength(0,Math.min(1.3,d.length()*.06)));
+    }
+    const i=verts.push(h.clamp(limits.min,limits.max))-1;
+    split.set(k,i);
+    return i;
+  };
+  for(let i=0;i<faces.length;i+=3){
+    const a=faces[i],b=faces[i+1],c=faces[i+2],u=mid(a,b),v=mid(b,c),w=mid(c,a);
+    triangles.push(a,u,w,b,v,u,c,w,v,u,v,w);
+  }
+  const surface=new THREE.BufferGeometry().setFromPoints(verts).setIndex(triangles);
+  if(basis.determinant()<0)reverseWinding(surface);
+  surface.computeVertexNormals();
+  const pieces:Shape[]=[surface];
+  const bead=(center:XYZ,normal:XYZ,r:number,width:number)=>{
+    const axis=new THREE.Vector3(...normal).normalize(),origin=new THREE.Vector3(...center);
+    const side=new THREE.Vector3(0,1,0).cross(axis).normalize(),up=axis.clone().cross(side);
+    const ring:THREE.Vector3[]=[],plane=origin.dot(axis);
+    for(let i=0;i<faces.length;i+=3)for(let j=0;j<3;j++){
+      const a=verts[faces[i+j]],b=verts[faces[i+(j+1)%3]];
+      const p=a.dot(axis)-plane,q=b.dot(axis)-plane;
+      if((p<0)===(q<0))continue;
+      const v=a.clone().lerp(b,p/(p-q)).sub(origin);
+      if(Math.abs(v.length()-r)<r*.18)ring.push(v);
+    }
+    const angle=(v:THREE.Vector3)=>Math.atan2(v.dot(up),v.dot(side));
+    ring.sort((a,b)=>angle(a)-angle(b));
+    const path=ring.filter((v,i)=>!i||v.distanceToSquared(ring[i-1])>1);
+    if(path.length<12||path.some((v,i)=>v.distanceTo(path[(i+1)%path.length])>r*.7))return;
+    const curve=new THREE.CatmullRomCurve3(path.map(v=>v.add(origin)),true);
+    pieces.push(new THREE.TubeGeometry(curve,64,width,8,true));
+  };
+  if(header){
+    bead([507,65,-952],[0,0,1],62,1.65);
+    bead([511,65,-1073],[0,0,1],61,1.45);
+  }else if(can){
+    for(const [x,y,z,r] of [[22.1,236.3,-1882.4,27.6],[68.7,158.5,-1891,29]]){
+      const len=105-x;
+      pieces.push(spun([x,y,z],[x+1,y,z],[[0,r-2.6],[0,r-.5],[1,r+.7],[4,r+.7],[5,r],
+        [len-6,r],[len-4,r+1.1],[len+1,r+1.1],[len+3,r],[len+3,r-2.6]]));
+    }
+    bead([126,236,-1882],[1,0,0],27.5,1.6);
+  }else{
+    for(const z of [-1347,-1383,-1419,-1455]){
+      const t=-z-1332;
+      bead([480+.15*t,289-.22*t,z],[.15,-.22,-1],39,1.25);
+    }
+    bead([496,165,-1686],[0,0,1],32,1.4);
+  }
+  for(const g of pieces){
+    g.deleteAttribute("uv");
+    if(basis.determinant()<0)reverseWinding(g);
+  }
+  const result=mergeGeometries(pieces).applyMatrix4(basis.clone().invert());
+  result.computeBoundingBox();
+  result.computeBoundingSphere();
+  mesh.geometry.dispose();
+  mesh.geometry=result;
+  return basis;
+}
+
+function rightExhaust(mesh:THREE.Mesh,left:THREE.Mesh,datum:THREE.Matrix4,basis:THREE.Matrix4,valve=false){
+  const mirror=basis.clone().invert().multiply(new THREE.Matrix4().makeScale(-.001,.001,.001));
+  const local=mirror.clone().multiply(datum);
+  const shell=left.geometry.clone().applyMatrix4(local);
+  if(local.determinant()<0)reverseWinding(shell);
+  let result=shell;
+  if(valve){
+    const fittings=silencerValve().map(g=>{
+      g.deleteAttribute("uv");
+      const part=(g.index?g:mergeVertices(g,.00001)).applyMatrix4(mirror);
+      if(mirror.determinant()<0)reverseWinding(part);
+      return part;
+    });
+    result=mergeGeometries([shell,...fittings]);
+  }
+  result.computeBoundingBox();
+  result.computeBoundingSphere();
+  mesh.geometry.dispose();
+  mesh.geometry=result;
+}
+
 export function prepareRearExhaust(root:THREE.Object3D,fit:FrontFit,linked:boolean,entry?:XrayMeshEntry){
   const ids=["0","0_R","2","2_205","3_205","5_205","7_205","8_205"];
   const meshes=ids.map(i=>root.getObjectByName("tripo_part_"+i));
   const counts=[6506,6506,6128,3990,3444,1788,7100,7299];
   if(!meshes.every((m,i):m is THREE.Mesh=>m instanceof THREE.Mesh&&m.geometry.attributes.position.count===counts[i]))return;
   if(!linked)stockOverlap(root,entry)?.removeFromParent();
+  const headerDatum=refineLeftExhaust(meshes[1],"header");
+  const pipeDatum=refineLeftExhaust(meshes[4],"pipe");
+  const canDatum=refineLeftExhaust(meshes[7],"can");
   const vacuum=prepareExhaustHardware(root,fit.version==="spyder");
-  const datum=(x:number,y:number,z:number,scale=1.67)=>new THREE.Matrix4().makeScale(-scale,scale,-scale).setPosition(x,y,z);
   const transposed=(y:number,z:number)=>new THREE.Matrix4().set(0,-1.67,0,.1273,-1.67,0,0,y,0,0,-1.67,z,0,0,0,1);
-  const header=(left:boolean)=>new THREE.Matrix4().set(0,0,left?-1.67:1.67,left ? .1273:-.1399,-1.67,0,0,.1838,
-    0,-1.67,0,left ? -.4694:-.5195,0,0,0,1);
+  const header=new THREE.Matrix4().set(0,0,1.67,-.1399,-1.67,0,0,.1838,0,-1.67,0,-.5195,0,0,0,1);
   const right=transposed(.0669,-1.605);
-  install(meshes[0],[manifold(false)],true,header(false));
-  install(meshes[1],[manifold(true)],false,header(true));
+  rightExhaust(meshes[0],meshes[1],headerDatum,header);
   const carrierBasis=new THREE.Matrix4().makeRotationZ(-Math.PI/2)
     .multiply(new THREE.Matrix4().makeRotationX(-Math.PI*.5)).premultiply(new THREE.Matrix4().makeRotationX(-Math.PI/180))
     .scale(new THREE.Vector3(2.0207,2.0207,2.0207)).setPosition(.0605,.2172,-.5362);
-  install(meshes[3],[inlet(false)],true,right);
-  install(meshes[4],[inlet(true)],false,datum(.1273,-.1502,-1.605));
+  rightExhaust(meshes[3],meshes[4],pipeDatum,right);
   install(meshes[5],[crossSleeve()],false,transposed(.2506,-1.5215));
   let prior:boolean|undefined,manual:boolean|undefined;
   const update=(next:FrontFit)=>{
@@ -753,8 +788,7 @@ export function prepareRearExhaust(root:THREE.Object3D,fit:FrontFit,linked:boole
     const sport=sportSystem(next);
     if(sport===prior)return;
     for(const {mesh} of vacuum)mesh.visible=sport;
-    install(meshes[6],[silencer(sport,false)],true,right);
-    install(meshes[7],[silencer(sport,true)],false,datum(.1106,-.1502,-1.605));
+    rightExhaust(meshes[6],meshes[7],canDatum,right,sport);
     prior=sport;
   };
   update(fit);
@@ -1250,20 +1284,24 @@ class BendStations extends THREE.CatmullRomCurve3 {
   override getUtoTmapping(u:number){return u;}
 }
 
+function formedLine(points:THREE.Vector3[],radius:number){
+  const last=points.length-1,stations=[points[0]];
+  for(let i=1;i<last;i++){
+    const corner=points[i],a=points[i-1],b=points[i+1];
+    const reach=Math.min(23,.4*corner.distanceTo(a),.4*corner.distanceTo(b));
+    const trim=(end:THREE.Vector3)=>corner.clone().lerp(end,reach/corner.distanceTo(end));
+    stations.push(...new THREE.QuadraticBezierCurve3(trim(a),corner,trim(b)).getPoints(5));
+  }
+  stations.push(points[last]);
+  return new THREE.TubeGeometry(new BendStations(stations),stations.length-1,radius,10);
+}
+
 function rearFeeds(x:number,right:boolean):Record<"center"|"underbody",Finish[]>{
   const sign=right?-1:1,u=right?483:507,lane=right?-122:-102;
   const joint:XYZ=[lane,74,-310],wheel=sign*(x-263),h=rearY+115,z=rearZ+157;
   const line=(path:XYZ[]):Finish[]=>{
     const points=path.map(([a,b,c])=>new THREE.Vector3(sign*a-x,b-rearY,c-rearZ));
-    const last=points.length-1,stations=[points[0]];
-    for(let i=1;i<last;i++){
-      const corner=points[i],a=points[i-1],b=points[i+1];
-      const reach=Math.min(23,.4*corner.distanceTo(a),.4*corner.distanceTo(b));
-      const trim=(end:THREE.Vector3)=>corner.clone().lerp(end,reach/corner.distanceTo(end));
-      stations.push(...new THREE.QuadraticBezierCurve3(trim(a),corner,trim(b)).getPoints(5));
-    }
-    stations.push(points[last]);
-    const tube=new THREE.TubeGeometry(new BendStations(stations),stations.length-1,2.375,10);
+    const last=points.length-1,tube=formedLine(points,2.375);
     const socket=(i:number,j:number)=>axisTube(points[i].toArray(),points[j].toArray(),
       [[0,2.375],[0,6.3],[1,6.8],[9,6.8],[10,6.1],[10,4.2],[13,4.2],[14,3.5],[14,2.375]]);
     return [[[tube],iron],[[socket(0,1),socket(last,last-1)],steel]];
@@ -1487,8 +1525,11 @@ function driveStub(outer:XYZ){
     cast(teeth,62,.08,16).rotateY(Math.PI/2).translate(outer[0]+110,outer[1],outer[2])];
 }
 
-function rearHalfshaft(x:number,left:boolean,base:boolean):RunningGroup {
-  const inner:XYZ=[(left?125.7:127.1)+47,181,-1346],outer:XYZ=[x-125,rearY,rearZ];
+function rearHalfshaft(x:number,left:boolean,base:boolean,spy:boolean):RunningGroup {
+  // Local +X is mirrored by installRear for the vehicle's right side.
+  // The PDK short flange meets the inboard cap 20 mm inside the CV centre.
+  const inner:XYZ=!left&&!spy ? [267.2+20,193.275,-1305.9] : [(left?125.7:127.1)+47,181,-1346];
+  const outer:XYZ=[x-125,rearY,rearZ];
   const length=new THREE.Vector3(...outer).distanceTo(new THREE.Vector3(...inner));
   const pitch=base?43:47,rim=base?50:53.5,hole=base?5.5:5.25,start=base?41:45;
   const tau=2*Math.PI;
@@ -1617,7 +1658,7 @@ function chassisPart(target:string,fit:FrontFit,sku?:string){
     case "1_502":return row(spy?9:7,side+"后减振器防尘罩","981.333.505.00");
     case "3_502":return row(spy?4:2,side+"后减振器顶座","981.333.059.01");
     case "4_502":return row(1,side+"后减振器 · "+pr,spy?"981.333.980.17":fit.pasm?"981.333.045.18":"981.333.041.13");
-    case "5_502":return row(spy?6:4,side+"后弹簧定心环","","3 mm：981.333.509.00；6 mm：981.333.509.01");
+    case "5_502":return row(spy?6:4,side+"后弹簧定心环","","按弹簧单条色标选择：黄标 3 mm：981.333.509.00；蓝标 6 mm：981.333.509.01");
     case "6_502":return row(spy?7:3,side+"后弹簧座",spy?"981.333.504.01":"987.333.504.00");
     case "7_502":return row(8,side+"后辅助弹簧","987.333.301.00");
     case "8_502":return row(spy?2:9,side+"后减振器六角螺母","999.084.133.01","M14×1.5");
@@ -1832,40 +1873,49 @@ function radiusArm():Finish[]{
   return [[castings,alloy],[[bush(ex,ey,ez,15,9,32)],rubber],[pin,steel]];
 }
 
+// 501-001 #1: the slotted sill sits on the front plate seam. Only the ears rise to the side members.
+const beamEar:XYZ=[299,285,-1186];
 function rearCrossmember(){
-  const foot:Pair[]=[[0,-1489],[135,-1489],[189,-1501],[224,-1527],[253,-1572],[273,-1578],
-    [291,-1561],[280,-1533],[305,-1494],[337,-1486],[352,-1477],[352,-1453],[339,-1446],
-    [224,-1446],[167,-1450],[0,-1450]];
+  const [ex,ey,ez]=beamEar;
+  const foot:Pair[]=[[0,-1182],[174,-1182],[217,-1191],[258,-1228],[281,-1244],
+    [302,-1240],[306,-1224],[299,-1192],[306,-1171],[335,-1163],[341,-1148],[333,-1132],
+    [309,-1131],[242,-1141],[154,-1144],[0,-1144]];
   const mirrored=(half:Pair[]):Pair[]=>[...half,...half.slice(1,-1).reverse().map(([x,z]):Pair=>[-x,z])];
-  const flange=outline(mirrored(foot),15);
+  const flange=outline(mirrored(foot),12);
   const sides=[-1,1],parts:Shape[]=[];
   for(const s of sides){
-    flange.holes.push(outline([[s*222,-1471],[s*289,-1471],[s*260,-1520]],11));
-    for(const [x,z] of [[335,-1466],[269,-1558]])
+    flange.holes.push(outline([[s*222,-1161],[s*285,-1161],[s*278,-1208]],10));
+    for(const [x,z] of [plateSeat,...railSeats.slice(2)])
       flange.holes.push(new THREE.Path().absarc(s*x,z,6.2,0,2*Math.PI,true));
-    const stamping=outline([[s*205,-1463],[s*304,-1463],[s*260,-1537]],16);
-    stamping.holes.push(outline([[s*215,-1468],[s*295,-1468],[s*260,-1527]],13));
-    parts.push(cast(stamping,3.5,1).rotateX(Math.PI/2).translate(0,323,0));
+    const stamping=outline([[s*206,-1154],[s*294,-1154],[s*282,-1218]],15);
+    stamping.holes.push(outline([[s*219,-1159],[s*286,-1159],[s*279,-1209]],10));
+    parts.push(cast(stamping,3.5,.65).rotateX(Math.PI/2).translate(0,51.75,0));
   }
-  parts.push(cast(flange,4,.8,7).rotateX(Math.PI/2).translate(0,319.5,0));
-  const top:Pair[]=[[0,364],[96,364],[128,367],[159,377],[192,396],[242,431],
-    [282,460],[298,459],[305,451],[304,437]];
-  const wall=outline(mirrored([...top,[295,425],[208,352],[166,322],[0,322]]),12);
-  for(const s of sides)for(const [x,y,r] of [[291,445,6],[267,426,4],[255,424,3],[235,408,3],[214,395,3]])
+  parts.push(cast(flange,4,.8,7).rotateX(Math.PI/2).translate(0,48,0));
+  for(const g of parts){
+    const p=g.attributes.position;
+    for(let i=0;i<p.count;i++)p.setY(i,p.getY(i)-4*THREE.MathUtils.smoothstep(Math.abs(p.getX(i)),199,244));
+    g.computeVertexNormals();
+  }
+  const top:Pair[]=[[0,94],[96,94],[129,102],[159,119],[191,147],[223,190],[257,245],
+    [286,293],[ex,ey+14],[ex+12,ey+9],[ex+14,ey-8]];
+  const wall=outline(mirrored([...top,[288,231],[239,144],[204,86],[165,50],[0,50]]),12);
+  for(const s of sides)for(const [x,y,r] of [[ex,ey,5.6],[274,242,4],[257,215,3],[236,183,3],[214,151,3]])
     wall.holes.push(new THREE.Path().absarc(s*x,y,r+.65,0,2*Math.PI,true));
-  const lean=new THREE.Matrix4().makeShear(0,0,0,.43,0,0).setPosition(0,0,-.43*322);
-  for(const z of [-1487,-1453])parts.push(cast(wall,4,.7,5).translate(0,0,z).applyMatrix4(lean));
-  const lid=outline([[-96,-1489],[96,-1489],[96,-1451],[-96,-1451]],2);
+  const slope=(ez-plateSeat[1])/(ey-50);
+  const lean=new THREE.Matrix4().makeShear(0,0,0,slope,0,0).setPosition(0,0,plateSeat[1]-50*slope);
+  for(const z of [-17,17])parts.push(cast(wall,4,.7,5).translate(0,0,z).applyMatrix4(lean));
+  const lid=outline([[-96,-19],[96,-19],[96,19],[-96,19]],2);
   for(const s of sides){
-    lid.holes.push(outline([[s*3,-1478],[s*84,-1478],[s*84,-1462],[s*3,-1462]],9));
-    const path=top.slice(1,8).map(([x,y]):Pair=>[s*x,y]);
+    lid.holes.push(outline([[s*3,-8],[s*84,-8],[s*84,8],[s*3,8]],9));
+    const path=top.slice(1,9).map(([x,y]):Pair=>[s*x,y]);
     const returnEdge=path.map(([x,y]):Pair=>[x,y-4]).reverse();
-    parts.push(cast(outline([...path,...returnEdge],9),34,.7).translate(0,0,-1470).applyMatrix4(lean));
+    parts.push(cast(outline([...path,...returnEdge],8),34,.7).applyMatrix4(lean));
   }
-  parts.push(cast(lid,4,.85,6).rotateX(Math.PI/2).translate(0,362,0).applyMatrix4(lean));
-  const rib=outline([[-92,329],[92,329],[81,346],[-81,346]],6);
-  rib.holes.push(outline([[-81,333],[81,333],[77,341],[-77,341]],4));
-  parts.push(cast(rib,6,1.3).translate(0,0,-1489).applyMatrix4(lean));
+  parts.push(cast(lid,4,.85,6).rotateX(Math.PI/2).translate(0,92,0).applyMatrix4(lean));
+  const rib=outline([[-92,57],[92,57],[81,74],[-81,74]],6);
+  rib.holes.push(outline([[-81,61],[81,61],[77,69],[-77,69]],4));
+  parts.push(cast(rib,6,1.3).translate(0,0,-19).applyMatrix4(lean));
   return parts;
 }
 
@@ -1913,6 +1963,383 @@ function toeLinkWeb(end:XYZ){
   }
   const axis=new THREE.Matrix4().makeShear((y-161)/length,(z+1445)/length,0,0,0,0).setPosition(377,161,-1445);
   return rails.map(g=>g.applyMatrix4(axis));
+}
+
+export const clutchLinePrefix="RearSusp981__clutchLine";
+
+function spun(a:XYZ,b:XYZ,profile:Pair[]){
+  const direction=new THREE.Vector3(...b).sub(new THREE.Vector3(...a)).normalize();
+  return new THREE.LatheGeometry([...profile,profile[0]].map(([d,r])=>new THREE.Vector2(r,d)),20)
+    .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),direction)).translate(...a);
+}
+
+const shiftStand="RearSusp981__shiftStand";
+
+function cableStand():Finish[]{
+  const face=outline([[-37,247],[37,247],[37,275],[33,282],[28,282],[28,271],
+    [26,265],[22,262],[18,261],[14,262],[10,265],[8,271],[8,282],[-8,282],
+    [-8,271],[-10,265],[-14,262],[-18,261],[-22,262],[-26,265],[-28,271],
+    [-28,282],[-33,282],[-37,275]],2);
+  const web=cast(face,3.2,.45).translate(0,0,68);
+  const foot=deck([[-37,66],[37,66],[37,87],[32,91],[19,91],[14,82],
+    [-14,82],[-19,91],[-32,91],[-37,87]],247,3.2,[[-27,81,3.5],[27,81,3.5]],3,.5,6);
+  const gusset=outline([[69,248],[79,248],[69,259]],1.5);
+  const ribs=[-33,33].map(x=>cast(gusset,2.8,.4).rotateY(-Math.PI/2).translate(x,0,0));
+  return [[[web,foot,...ribs],steel]];
+}
+
+const shiftCables="RearSusp981__shiftCables";
+
+const shiftCarrier="RearSusp981__shiftHolder";
+const cableSeat=(upper:boolean):XYZ=>upper?[35,388,-1548]:[-35,378,-1502];
+
+const shiftLink="RearSusp981__shiftLink";
+
+const pdkShift="RearSusp981__shiftPDK";
+
+function pdkSelector():Chassis{
+  const foot=deck([[-60,146],[-15,146],[-15,137],[15,137],[15,146],[60,146],
+    [60,323],[-60,323]],248,8,[[-51,154,3.6],[51,154,3.6],[-51,314,3.6],[51,314,3.6],[0,142,2.6]],5,.65,8);
+  const shell:Pair[]=[[-55,174],[-32,174],[-28,169],[-14,169],[-14,197],[14,197],
+    [14,169],[33,169],[38,174],[55,174],[55,296],[48,304],[-48,304],[-55,296]];
+  const lid:Pair[]=[[-56,173],[-8,173],[-8,184],[8,184],[8,173],[56,173],
+    [56,218],[59,222],[59,244],[56,249],[56,300],[45,305],[-45,305],[-56,300]];
+  const walls=[foot,deck(shell,287,71,[],5,1.6),deck(lid,327,7,[],4,.8),
+    deck(shell,260,4,[],5,.7),deck(shell,319,4,[],5,.6)];
+  const cap:Shape[]=[],pads:Shape[]=[];
+  const panel=(path:Pair[],y:number,w:number)=>deck(path,y,w,[],4,.4);
+  const lug=outline([[-26,283],[-24,262],[-17,257],[17,257],[24,262],[26,283],
+    [13,288],[-13,288]],4);
+  lug.holes.push(outline([[-13,264],[13,264],[13,281],[-13,281]],3));
+  walls.push(cast(lug,11,.9).translate(0,0,157),
+    deck([[-11,177],[11,177],[11,200],[-11,200]],285,7,[],3,.6));
+  const crown=outline([[195,330],[198,341],[207,350],[217,353],[236,353],[248,350],
+    [258,345],[263,330],[253,329],[248,337],[233,343],[211,343],[206,338],[203,329]],5);
+  cap.push(cast(crown,87,1,6).rotateY(-Math.PI/2));
+  for(const s of [-1,1]){
+    const web=outline([[149,251],[155,278],[173,278],[179,251]],2);
+    walls.push(cast(web,4,.45).rotateY(-Math.PI/2).translate(s*22,0,0));
+    walls.push(deck([[s*54,162],[s*54,174],[s*28,185],[s*26,164]],257,11,[[s*42,168,3.7]],4,.6,7));
+    for(const z of [188,212,251,283]){
+      const rib=outline([[s*52,253],[s*58,253],[s*56,317],[s*52,320]],2);
+      walls.push(cast(rib,3,.45,2).translate(0,0,z));
+    }
+    cap.push(panel([[s*13,176],[s*49,176],[s*40,204],[s*13,196]],331,2.5),
+      panel([[s*42,244],[s*54,294],[s*51,296],[s*39,252]],331,3),
+      panel([[s*41,216],[s*53,178],[s*50,176],[s*38,211]],331,3));
+    const sill=outline([[195,330],[204,343],[220,350],[242,348],[256,343],[262,330]],7);
+    cap.push(cast(sill,4,.7).rotateY(-Math.PI/2).translate(s*42,0,0));
+  }
+  pads.push(panel([[-37,267],[37,267],[45,300],[-45,300]],331.5,3.4));
+  for(const z of [205,243]){
+    const patch=panel([[-36,-9],[36,-9],[36,9],[-36,9]],0,2);
+    patch.rotateX(z===205?-.55:.25).translate(0,z===205?348.5:352,z);
+    cap.push(patch);
+  }
+  const slot=outline([[-26,209],[-16,204],[18,204],[26,209],[26,236],[19,241],[-19,241],[-26,236]],6);
+  slot.holes.push(outline([[-13,210],[11,210],[11,229],[-13,229]],6));
+  cap.push(cast(slot,3,.5).rotateX(Math.PI/2).translate(0,353,0));
+  const start:XYZ=[1.1,349,216.4],end:XYZ=[1.1,462.75,248.85];
+  const length=Math.hypot(end[1]-start[1],end[2]-start[2]);
+  const shaft=spun(start,end,[[0,0],[0,10],[8,10],[10,8],[24,8],[26,9],[29,9],[30,6.6],
+    [length-10,6.6],[length-9,5],[length,5],[length,0]]);
+  const pin=spun([0,271,182],[0,272,182],[[-9,0],[-9,4.3],[-8,5],[10,5],[11,7],[14,7],[14,0]]);
+  const eye=spun([0,271,182],[0,272,182],[[-8,5.2],[-8,9],[-6,11],[6,11],[8,9],[8,5.2]]);
+  const neck=deck([[-7,154],[7,154],[7,165],[9,175],[5,176],[-5,176],[-9,175],[-7,165]],271,9,[],2,.5);
+  const lock=(p:Pair[])=>spun([0,271,0],[0,271,1],p);
+  const adjust:Shape[]=[lock([[105,3.4],[105,8],[107,10],[111,10],[112,8],[112,3.4]]),
+    lock([[149,3.4],[149,10],[157,10],[160,7],[160,0],[154,0],[154,3.4]]),
+    new THREE.LatheGeometry([[9,111],[9,150],[3.4,150],[3.4,111],[9,111]].map(([r,z])=>new THREE.Vector2(r,z)),
+      20,.51,2*Math.PI-1.02).rotateX(Math.PI/2).rotateZ(Math.PI).translate(0,271,0)];
+  for(const s of [-1,1])adjust.push(panel([[s*7,110],[s*12,111],[s*12,119],[s*7,124]],271,5));
+  for(const z of [150,153,156])adjust.push(lock([[z,9],[z,10.7],[z+1,10.7],[z+1,9]]));
+  const cradle=outline([[-43,287],[-14,287],[-14,271],[-11,262],[-6,258],[6,258],[11,262],[14,271],
+    [14,287],[43,287],[43,295],[19,295],[17,292],[11,292],[11,271],[9,265],[5,261],
+    [-5,261],[-9,265],[-11,271],[-11,292],[-17,292],[-19,295],[-43,295]],2);
+  const seat=[cast(cradle,5,.45).translate(0,0,68),
+    deck([[-45,66],[-18,66],[-18,79],[-22,91],[-43,91]],289,4,[[-32,75,3.5],[-32,85,2.8]],4,.45,6),
+    deck([[18,66],[45,66],[43,85],[26,85],[18,80]],289,4,[[32,75,3.5]],4,.45,6)];
+  return {Housing:[[walls,rubber],[cap,0x383b3e],[pads,iron],[[shaft,pin],steel]],
+    Stand:[[seat,steel]],Adjuster:[[adjust,graphite],[[neck,eye],iron]]};
+}
+
+function cabinShift():Chassis{
+  const side=(path:Pair[],x:number,w:number,r=3)=>cast(outline(path,r),w,.5).rotateY(-Math.PI/2).translate(x,0,0);
+  const foot=outline([[-60,146],[-43,146],[-36,158],[36,158],[43,146],[60,146],[60,322],[12,322],
+    [12,335],[-12,335],[-12,322],[-60,322]],5);
+  foot.holes.push(outline([[-40,169],[40,169],[40,293],[-40,293]],7),new THREE.Path().absarc(0,328,3.2,0,2*Math.PI,true));
+  const frame:Shape[]=[],pivot:Shape[]=[];
+  for(const s of [-1,1]){
+    const x=51*s;
+    for(const z of [154,314])foot.holes.push(new THREE.Path().absarc(x,z,4.1,0,2*Math.PI,true));
+    frame.push(side([[159,250],[308,250],[288,329],[177,329]],x,8,4),
+      side([[159,251],[174,251],[184,327],[177,327]],x-5*s,4),
+      side([[308,251],[290,251],[281,327],[288,327]],x-5*s,4),
+      spun([x,334,233],[x+s,334,233],[[-8,7],[-8,11],[-5,13],[5,13],[6,11],[10,11],[11,10],[11,7]]));
+    pivot.push(spun([0,334,233],[s,334,233],[[17,6],[17,14],[26,14],[27,11],[41,11],[43,9],[43,6]]));
+  }
+  frame.push(cast(foot,7,.5,8).rotateX(Math.PI/2).translate(0,247.5,0),
+    side([[300,250],[308,250],[288,329],[280,329]],0,99),
+    side([[171,299],[179,299],[185,329],[177,329]],0,99));
+  const rim=outline([[-55,176],[55,176],[55,289],[-55,289]],4);
+  rim.holes.push(outline([[-44,186],[44,186],[44,279],[-44,279]],4));
+  frame.push(cast(rim,6,.6).rotateX(Math.PI/2).translate(0,328,0));
+  const arch=(x:number,w:number,outer:number,inner:number)=>{
+    const band=new THREE.Shape();
+    band.absarc(233,333,outer,0,Math.PI,false);
+    band.absarc(233,333,inner,Math.PI,0,true);band.closePath();
+    return cast(band,w,.6,10).rotateY(-Math.PI/2).translate(x,0,0);
+  };
+  pivot.push(arch(4,37,36,31),arch(-13,4,39,34),arch(21,4,39,34),
+    between([-60,334,233],[60,334,233],6.9),
+    spun([4,334,233],[4,501.6,223.6],[[0,0],[0,14],[29,14],[35,16],[37,14],[45,12],[46,9],[46,0]]));
+  const lever=spun([4,378,230.5],[4,501.6,223.6],[[0,0],[0,8.7],[7,8.7],[9,7.1],[71,7.1],
+    [73,6.6],[79,6.6],[80,5.1],[118,5.1],[119,4.5],[123.8,4.5],[123.8,0]]);
+  const adjuster=(s:number):Finish[]=>{
+    const x=18*s,z=s>0?203:233,axis=(d:number):XYZ=>[x,271,d];
+    const arm=s>0?33:0;
+    pivot.push(side([[z-8,266],[z+6,262],[z+10,269],[242,328],[242,343],[224,343],[z-7,282]],arm,10),
+      between([arm,271,z],[x+(arm-x)*.2,271,z],4.4),new THREE.SphereGeometry(5,16,10).translate(x,271,z));
+    const collar=(path:Pair[])=>spun(axis(0),axis(1),path);
+    const cuff=collar([[129,3.35],[129,8],[131,10],[136,10],[137,8],[137,3.35]]);
+    const barrel=new THREE.LatheGeometry([[8,136],[9,138],[9,164],[10,165],[10,169],[3.35,169],[3.35,136],[8,136]]
+      .map(([r,d])=>new THREE.Vector2(r,d)),18,.52,Math.PI*2-1.04).rotateX(Math.PI/2).rotateZ(Math.PI).translate(x,271,0);
+    const end=collar([[168,3.35],[168,9.6],[170,10],[174,10],[176,8],[180,8],[182,6],[182,0],[174,0],[174,3.35]]);
+    const ring=spun(axis(z),[x+s,271,z],[[-7,5.2],[0,5.2],[5,5.2],[6,4],[6,0],[8,0],[8,7],[6,9],[3,11],[-4,11],[-7,9]]);
+    const neck=side([[178,265],[z-14,267],[z-7,263],[z-7,279],[z-14,275],[178,277]],x,8,2);
+    const keys=[-1,1].map(t=>side([[130,269],[135,269],[139,271],[138,274],[130,274]],x+t*9.7,3.4,1));
+    const ribs=[169,172,175].map(d=>collar([[d,9],[d,10.4],[d+1,10.4],[d+1,9]]));
+    return [[[cuff,barrel,end,...keys],0x303339],[[neck,ring,...ribs],graphite]];
+  };
+  const Short=adjuster(1),Long=adjuster(-1);
+  return {Housing:[[frame,rubber],[pivot,graphite],[[lever],iron]],Short,Long};
+}
+
+function externalShift():Chassis{
+  const eye=(upper:boolean):XYZ=>{
+    const [x,y,z]=cableSeat(upper);
+    return [x,y,z-119];
+  };
+  const crossA:XYZ=[0,411,-1590],crossB:XYZ=[108,411,-1590];
+  const rodA:XYZ=[134,305,-1566],rodB:XYZ=[134,305,-1680];
+  const stem=(p:XYZ,dir:XYZ,length:number)=>{
+    const axis=new THREE.Vector3(...dir);
+    const start=new THREE.Vector3(...p).addScaledVector(axis,-length);
+    return [spun(start.toArray(),p,[[0,0],[0,6.5],[2,6.5],[3,5.7],[4,4.1],
+      [length-5,3.6],[length-3,4.1],[length-3,0]]),new THREE.SphereGeometry(5.9,16,10).translate(...p)];
+  };
+  const socket=(p:XYZ,axial=false)=>spun(p,[p[0]+(axial?1:0),p[1]+(axial?0:1),p[2]],
+    [[-7,6.1],[-7,8],[-5,9.6],[4,9.6],[6,8.5],[7,6.3],[7,0],[5.9,0],[5.9,6.1]]);
+  const side=(g:Shape,x:number,y:number,z:number)=>g.rotateY(-Math.PI/2).translate(x,y,z);
+  const hub=(x:number,y:number,z:number,profile:Pair[])=>spun([x,y,z],[x+1,y,z],profile);
+  const relay=deck([[-44,-6],[-39,-10],[-11,-9],[-5,-13],[6,-12],[12,-5],[9,32],
+    [6,39],[-4,40],[-9,34],[-10,13],[-16,9],[-39,9],[-44,4]],395,6,[[0,0,4.3]],5,.7,6)
+    .translate(0,0,-1621);
+  const boss=spun([0,341,-1621],[0,395,-1621],[[0,4.3],[0,9],[1,10],[6,10],[8,8.4],
+    [34,8.4],[37,10],[48,10],[51,12],[59,12],[60,11],[60,4.3]]);
+  const bridge=outline([[0,-9],[108,-9],[115,-6],[117,0],[115,6],[108,9],[0,9],[-7,6],[-9,0],[-7,-6]],6);
+  for(const u of [0,108])bridge.holes.push(new THREE.Path().absarc(u,0,8.55,0,2*Math.PI,true));
+  const cross=[cast(bridge,6,.5).rotateX(Math.PI/2).translate(0,410,-1590),socket(crossA),socket(crossB)];
+  for(const u of [20,40,68,88]){
+    const w=10;
+    for(const s of [-1,1])cross.push(deck([[u-w,-6*s-1.1],[u-w,-6*s+1.1],[u+w,6*s+1.1],
+      [u+w,6*s-1.1]],414.5,3.5,[],.6,.28,2).translate(0,0,-1590));
+  }
+  for(const s of [-1,1])cross.push(deck([[5,-1],[103,-1],[103,1],[5,1]],414.5,3.6,[],1,.3,3)
+    .translate(0,0,-1590+7.6*s));
+  const rocker=outline([[-16,-8],[-16,15],[-4,41],[9,65],[24,69],[31,59],[23,29],
+    [18,10],[23,-2],[49,-17],[53,-25],[46,-34],[36,-32],[7,-18],[-6,-16]],8);
+  rocker.holes.push(new THREE.Path().absarc(0,0,8,0,2*Math.PI,true));
+  const shoulder=hub(108,330,-1610,[[-20.4,7],[-20.4,14],[-18,16],[-10,16],[-6,19],
+    [7,19],[10,16],[13,16],[14,14],[14,7]]);
+  const offset=deck([[26,-1669],[31,-1676],[69,-1676],[81,-1672],[111,-1618],
+    [112,-1594],[102,-1592],[98,-1614],[68,-1658],[31,-1658]],371,9,[],5,.8,5);
+  const lever=[side(cast(rocker,13,1,6),108,330,-1610),shoulder,offset,
+    side(cast(outline([[-3,15],[7,13],[24,57],[17,60]],3),4,.7),115,330,-1610),
+    hub(108,305,-1566,[[-7,0],[-7,9],[-5,10],[9,10],[11,8],[11,0]])];
+  const rod:Shape[]=[socket(rodA,true),socket(rodB,true)];
+  for(const s of [-1,1])rod.push(deck([[130,-1573],[138,-1573],[138,-1673],[130,-1673]],
+    305+s*4,2.4,[],1.2,.4,3));
+  rod.push(deck([[132,-1572],[136,-1572],[136,-1674],[132,-1674]],305,7,[],1,.45,3));
+  const mass=outline([[-46,-40],[-35,-52],[-17,-49],[-7,-29],[13,-13],[24,13],
+    [50,30],[52,43],[39,54],[22,55],[5,29],[-16,18],[-23,-1]],10);
+  mass.holes.push(new THREE.Path().absarc(0,0,10,0,2*Math.PI,true));
+  const weight=[side(cast(mass,15,1.6,5),108,264,-1720)];
+  for(const s of [-1,1]){
+    const web=pierced([[-2,16],[10,13],[16,1],[30,17],[49,30],[50,43],[35,52],[22,52],[6,26]],
+      [[[7,19],[17,13],[27,39],[21,35]],[[23,18],[44,34],[39,44],[32,41]]],6,2,.7);
+    weight.push(side(web.rotateZ(s<0?Math.PI:0),116,264,-1720));
+  }
+  const wheelHub=hub(108,264,-1720,[[-31.9,6],[-31.9,10],[-26,11],[-16,11],[-14,16],
+    [11,16],[13,14],[13,6]]);
+  return {
+    Relay:[[[relay,boss],iron],[[...stem(eye(false),[0,-1,0],15),...stem(crossA,[0,1,0],14)],steel]],
+    Lever:[[lever,alloy],[[...stem(eye(true),[0,1,0],14),...stem(crossB,[0,1,0],15),...stem(rodA,[1,0,0],16)],steel]],
+    Toggle:[[cross,graphite]],Rod:[[rod,0x303438]],
+    Weight:[[weight,0x484b4e],[[wheelHub,...stem(rodB,[1,0,0],16)],steel]]
+  };
+}
+
+function shiftCableCarrier(upper:boolean):Finish[]{
+  const [x,y,z]=cableSeat(upper);
+  const floor=upper?344.6:338.7,cx=upper?-11:22.5,side=upper?1:-1;
+  const turn=upper?4.4:8.6,h=turn+1.6,base=floor+h-y,r=10.15;
+  const face=new THREE.Shape();
+  if(upper){
+    face.moveTo(-r,0).absarc(0,0,r,Math.PI,Math.PI*2,false)
+      .lineTo(r,10).quadraticCurveTo(11,15,15,14).quadraticCurveTo(18,13,18,9)
+      .lineTo(18,-6).quadraticCurveTo(18,-10,12,-15)
+      .lineTo(2,-24).quadraticCurveTo(-1,-27,-1,base+4);
+  }else{
+    face.moveTo(0,-r).absarc(0,0,r,-Math.PI/2,Math.PI/2,false)
+      .lineTo(-11,r).quadraticCurveTo(-16,10.5,-16,14).quadraticCurveTo(-16,17,-12,17)
+      .lineTo(13,17).quadraticCurveTo(19,17,19,10).lineTo(19,-9)
+      .bezierCurveTo(19,-16,cx+10,-17,cx+10,base+4);
+  }
+  face.lineTo(cx+10,base).lineTo(cx-10,base);
+  if(upper){
+    face.lineTo(-21,-28).quadraticCurveTo(-21,-23,-18,-18).lineTo(-18,9)
+      .quadraticCurveTo(-18,14,-14,14).quadraticCurveTo(-r,14,-r,10);
+  }else{
+    face.lineTo(cx-10,-26).quadraticCurveTo(cx-10,-21,1,-19).lineTo(-12,-17)
+      .quadraticCurveTo(-16,-16,-16,-13).quadraticCurveTo(-16,-r,-12,-r);
+  }
+  const web=cast(face.closePath(),3.2,.42,7).translate(x,y,z);
+  const arc=new THREE.Shape().absarc(turn,h,h,Math.PI,Math.PI*1.5,false);
+  arc.absarc(turn,h,turn-1.6,Math.PI*1.5,Math.PI,true).closePath();
+  const bend=new THREE.ExtrudeGeometry(arc,{depth:20,bevelEnabled:false,curveSegments:8})
+    .translate(0,0,-10).rotateY(-side*Math.PI/2).translate(x+cx,floor,z);
+  const rim:Pair[]=[[-10,turn],[10,turn],[10,14],[6,19],[3,20],[-5,20],[-10,16]];
+  const foot=deck(rim.map(([u,v])=>[cx+u,side*v]),floor+1.6,3.2,[[cx,side*(upper?12:14.3),4.4]],1.8,.42,6)
+    .translate(x,0,z);
+  return [[[web,bend,foot],steel]];
+}
+
+function manualCables():Finish[]{
+  const jackets:Shape[]=[],ferrules:Shape[]=[],pins:Shape[]=[],ends:Shape[]=[],seals:Shape[]=[];
+  const gland=(w:number,h:number,z:number,depth:number)=>{
+    const section=outline([[-w+7,-h],[w-7,-h],[w,-7],[w,6],[w-9,h],[-w+9,h],[-w,6],[-w,-7]],7);
+    for(const x of [-13,13])section.holes.push(new THREE.Path().absarc(x,0,7.6,0,2*Math.PI,true));
+    return cast(section,depth,.7,6).translate(0,0,z).rotateX(Math.PI/4).translate(0,266,-532);
+  };
+  seals.push(gland(36,19,0,8),gland(32,16,5,3),gland(30,14,-6,5));
+  const path=(points:XYZ[],n:number,r:number)=>new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p))),n,r,12);
+  for(const s of [-1,1]){
+    const x=18*s,[rx,ry,rz]=cableSeat(s>0);
+    const front=(d:number):XYZ=>[x,271,68-d];
+    const rear=(d:number):XYZ=>[rx,ry,rz-d];
+    jackets.push(path([front(0),front(46),front(160),[s*16,218,-320],[13*s,225,-484],
+      [13*s,266,-532]],32,5.6));
+    seals.push(spun(front(61),front(62),[[0,5.5],[0,8],[3,9],[96,9],[99,8],[99,5.5]]));
+    jackets.push(path([[13*s,266,-532],[13*s,321,-568],[16*s,528,-638],[21*s,649,-752],
+      [23*s,682,-910],[24*s-43,679,-1093],[24*s-133,651,-1220],
+      [22*s-166,541,-1322],[26*s-127,ry+64,rz+136],[rx-29,ry+15,rz+83],
+      [rx-3,ry+1,rz+46],rear(-26),rear(-8)],101,9.4));
+    const lock=(axis:(d:number)=>XYZ,r:number)=>spun(axis(0),axis(1),[
+      [-14,4],[-14,9.6],[-12,10],[-6,10],[-5,12],[-2,12],[-2,9.6],[2,9.6],[2,12],
+      [6,12],[7,10],[11,10],[12,11],[15,11],[18,r],[18,4]]);
+    ferrules.push(lock(front,5.6),lock(rear,7.5));
+    pins.push(between(front(-102),front(-14),3.2),between(rear(18),rear(105),3.8));
+    ends.push(spun(front(-57),front(0),[[0,3.1],[0,4.8],[2,5.3],[41,5.3],[44,6],[44,3.1]]),
+      spun(rear(18),rear(30),[[0,3.7],[0,7.4],[4,7.4],[7,6],[45,6],[47,7],[52,7],[54,5],[54,3.7]]));
+    const [a,b,c]=rear(119);
+    const eye=deck([[-5,27],[-8,13],[-15,6],[-15,-7],[-7,-15],[7,-15],[15,-7],[15,6],[8,13],[5,27]],
+      0,11,[[0,0,8]],7,.8,6).translate(a,b,c);
+    ends.push(eye,spun([a,b,c],[a,b+1,c],[[-8,7.9],[-8,11],[-6,13],[6,13],[8,11],[8,7.9]]));
+    seals.push(spun([a,b,c],[a,b+1,c],[[-8,6],[-8,8],[8,8],[8,6]]));
+  }
+  return [[jackets,rubber],[seals,0x32363a],[ferrules,iron],[ends,graphite],[pins,steel]];
+}
+
+function clutchLines():Chassis{
+  const outlet=(d:number):XYZ=>[382,488-d*Math.sin(.58),857+d*Math.cos(.58)];
+  const inlet:XYZ=[97,340,-1344];
+  const jointA:XYZ=[-80,74,112],jointB:XYZ=[329,347,-1107];
+  const after=([x,y,z]:XYZ):XYZ=>[x,y,z-38];
+  const sleeve=(at:XYZ):Finish[]=>{
+    const turn=(path:Pair[])=>spun(at,after(at),path);
+    const body=turn([[0,3.4],[0,6.1],[1,7],[6,7],[7,6],[14,6],[15,7],[23,7],[24,6],
+      [31,6],[32,7],[37,7],[38,6.1],[38,3.4]]);
+    const lips=[7,29].map(d=>turn([[d,6],[d,7.2],[d+2,7.2],[d+2,6]]));
+    return [[[body],graphite],[lips,steel]];
+  };
+  const collar=(at:XYZ,to:XYZ,r=3)=>spun(at,to,[[0,r],[0,5.5],[1,6.2],[4,6.2],[5,5.4],
+    [10,5.4],[11,5.7],[14,5.7],[15,r+1],[15,r]]);
+  const hard=(path:XYZ[]):Finish[]=>{
+    const k=path.length-1;
+    return [[[formedLine(path.map(p=>new THREE.Vector3(...p)),3)],iron],
+      [[collar(path[0],path[1]),collar(path[k],path[k-1])],steel]];
+  };
+  const front=hard([outlet(189),outlet(222),[382,332,1049],[403,307,1049],[403,272,1021],
+    [388,174,911],[388,123,790],[388,91,703],[348,91,670],[289,91,670],
+    [242,74,588],[186,74,588],[151,74,557],[19,74,557],[-24,74,589],[-80,74,551],jointA]);
+  const rear=hard([after(jointA),[-80,74,-352],[-71,74,-393],[-21,82,-432],[42,89,-432],
+    [77,89,-467],[123,89,-467],[146,90,-437],[202,90,-437],[221,93,-462],
+    [254,93,-462],[298,96,-499],[298,122,-570],[328,156,-640],[328,177,-707],
+    [350,198,-750],[350,282,-897],[329,334,-991],[329,347,-1024],
+    [314,347,-1044],[329,347,-1060],jointB]);
+  const start=after(jointB),crimp:XYZ=[249,302,-1237];
+  const flexible=brakeTube([start,[329,347,-1170],[320,342,-1200],[295,316,-1229],
+    [274,302,-1237],crimp],5.1);
+  const coil:XYZ[]=[crimp,[224,302,-1237]];
+  for(let i=0;i<=72;i++){
+    const t=i*Math.PI/16;
+    coil.push([198-31*Math.sin(t),302+i/3,-1268+31*Math.cos(t)]);
+  }
+  coil.push([167,328,-1297],[167,337,-1330],[155,340,-1344],[127,340,-1344],inlet);
+  const ferrule=spun(crimp,coil[1],[[-12,5.1],[-12,7],[-10,7.5],[-7,7.5],[-6,6.8],
+    [2,6.8],[3,7.5],[5,7.5],[6,5],[9,5],[9,3],[-1,3],[-1,5.1]]);
+  const spiral=new THREE.TubeGeometry(new BendStations(coil.map(p=>new THREE.Vector3(...p))),
+    2*(coil.length-1),3,10);
+  const hose:Finish[]=[[[flexible],rubber],[[spiral],iron],
+    [[ferrule,collar(start,[329,347,-1170],5.1),collar(inlet,[127,340,-1344])],steel]];
+  const tank=new THREE.Vector3(316,575,1265),tankAxis=new THREE.Vector3(19,-4,0).normalize();
+  const intake=new THREE.Vector3(0,36,161).applyAxisAngle(new THREE.Vector3(1,0,0),.58)
+    .add(new THREE.Vector3(382,488,857));
+  const intakeAxis=new THREE.Vector3(0,Math.cos(.58),Math.sin(.58));
+  const fromTank=(d:number)=>tank.clone().addScaledVector(tankAxis,d);
+  const fromIntake=(d:number)=>intake.clone().addScaledVector(intakeAxis,d);
+  const bend=new THREE.Vector3(431,538,1142);
+  const path=new THREE.CurvePath<THREE.Vector3>();
+  path.add(new THREE.CubicBezierCurve3(fromTank(16),fromTank(111),new THREE.Vector3(431,552,1217),bend));
+  path.add(new THREE.CubicBezierCurve3(bend,new THREE.Vector3(431,524,1067),fromIntake(68),fromIntake(17)));
+  const supply:Finish[]=[[[new THREE.TubeGeometry(path,46,7,16)],rubber],[
+    [spun(tank.toArray(),fromTank(16).toArray(),[[-10,5],[-10,8],[-9,8.7],[-6,8.7],[-5,8],
+      [4,8],[5,8.6],[8,8.6],[10,7.6],[16,7],[16,5],[0,5]]),
+    spun(intake.toArray(),fromIntake(17).toArray(),[[-10,6],[-10,8.8],[-9,9.4],[-6,9.4],
+      [-5,8.9],[4,8.9],[6,9.5],[8,9.5],[11,8],[17,7],[17,5],[0,6]])],0x373b3d]];
+  return {Front:front,FrontJoint:sleeve(jointA),Rear:rear,RearJoint:sleeve(jointB),Hose:hose,Supply:supply};
+}
+
+const clutchSlave="RearSusp981__clutchSlave";
+
+function slaveCylinder():Finish[]{
+  const turn=(profile:Pair[])=>new THREE.LatheGeometry(
+    [...profile,profile[0]].map(([d,r])=>new THREE.Vector2(r,d)),24);
+  const barrel=(profile:Pair[])=>turn(profile).rotateX(Math.PI/2);
+  const port=(z:number,y:number,profile:Pair[])=>turn(profile).rotateZ(-Math.PI/2).translate(0,y,z);
+  const shell:Shape[]=[
+    barrel([[-65,0],[-65,7],[-63,11],[-59,14],[-53,15],[-49,15],[-48,15.8],
+      [-45,15.8],[-45,15],[-39,15],[-38,16],[-36,16],[-35,15.5],[-8,15.5],
+      [-7,16.5],[-5,16.5],[-5,15.4],[0,15.4],[1,16.6],[4,16.6],[5,14],[19,14],[19,0]]),
+    port(-28,5,[[9,8.3],[13,9.7],[24,9.1],[25,8.5],[25,6.2],[24,5.5],[9,5.5]]),
+    port(-55,5,[[0,10],[4,11],[20,11],[21,10],[21,5.5],[0,5.5]]),
+    mountFace([[-64,6],[-62,-25],[-58,-33],[-49,-34],[-18,-10],[-18,2],[-35,5]],
+      14,10,[[-54,-26,4.3]],6,.6),
+    port(-54,-26,[[7.5,4.3],[7.5,7.6],[8.5,8.6],[21.5,8.6],[22.5,7.6],[22.5,4.3]]),
+    mountFace([[-60,-5],[-59,-18],[-56,-20],[-53,-14],[-36,-9]],8,5,[],2,.4),
+    mountFace([[-47,-21],[-26,-8],[-29,-5],[-49,-16]],19,2,[],2,.3)
+  ];
+  const socket=port(-55,5,[[20,8.5],[22,9],[23,8],[25,8],[26,9.5],[28,9.5],[29,8.5],[29,5.5],[20,5.5]]);
+  for(let i=0;i<8;i++)shell.push(new RoundedBoxGeometry(5.2,1.8,2.25,1,.45)
+    .translate(24,8.9,0).rotateX(i*Math.PI/4).translate(0,5,-55));
+  const groups:Finish[]=[[shell,0x33373b],[[socket],graphite],
+    [[-28,-55].map(z=>port(z,5,[[17,0],[17,5.6],[18,5.6],[18,0]])),rubber],
+    [[barrel([[-5,15.4],[-5,15.9],[-3,15.9],[-3,15.4]])],iron]];
+  // G8120: estimated from PET 301-005 and WM 303019, not a bore on the shared case.
+  for(const [parts] of groups)for(const g of parts)g.translate(68,335,-1289);
+  return groups;
 }
 
 const transPrefix="RearSusp981__trans";
@@ -2089,9 +2516,13 @@ function rearSideMember(){
     wall([[1287,100],[1314,102],[1323,98],[1298,79],[1284,77]],331,21,5),
     wall([[1460,239],[1499,192],[1497,298],[1479,301]],360,8)];
   for(const [x,z] of bosses){
-    const base=z===-1226||z===-1149?42:46;
+    const base=z===plateSeat[1]?50:46;
     parts.push(bush(x,(base+68)/2,z,15,5.8,68-base));
   }
+  const [ex,ey,ez]=beamEar;
+  parts.push(bush(ex,ey,ez-29,15,5.6,20,true),
+    cast(outline([[ex+9,ey-11],[317,ey-31],[319,ey+9],[ex+9,ey+11]],4),12,.7)
+      .translate(0,0,ez-31));
   for(const z of [-1236,-1466])parts.push(bush(335,304,z,z===-1236?21:23,6.2,27));
   return parts;
 }
@@ -2129,7 +2560,7 @@ function rearLinks(x:number):Chassis {
 }
 
 const enginePrefix="RearSusp981__engine";
-const engineSeat:XYZ=[-3,144,-564];
+const engineSeat:XYZ=[-3,96,-628];
 
 function mountFace(points:Pair[],x:number,width:number,bores:XYZ[]=[],radius=4,edge=.8,segments=4){
   const shape=outline(points,radius);
@@ -2321,16 +2752,28 @@ function levelPlate(path:Pair[],x:number,width:number,holes:XYZ[]=[],r=3){
 }
 
 const sensorEars:XYZ[]=[[1365,321,2.75],[1386,289,2.75]];
+function faceFront(parts:Shape[]){
+  for(const g of parts){
+    g.scale(1,1,-1).translate(0,0,-2610);
+    reverseWinding(g);
+  }
+  return parts;
+}
+
 function rearLevelSupport():Shape[]{
-  return [
-    deck([[321,-1461],[324,-1476],[338,-1480],[349,-1471],[375,-1438],[375,-1393],
-      [364,-1393],[356,-1426],[344,-1447],[323,-1455]],322.75,2.5,[[335,-1466,5.6]],5,.35,6),
-    levelPlate([[1438,324],[1394,324],[1380,314],[1368,327],[1358,326],[1356,316],[1364,299],
-      [1381,282],[1394,283],[1406,298],[1425,300],[1438,308]],374,2.5,[...sensorEars,[1412,312,3]],4),
+  const [x,y,z]=beamEar;
+  const ear=outline([[x-12,y-3],[x-7,y-12],[x+5,y-12],[348,287],[373,295],
+    [375,315],[350,313],[x+4,y+12],[x-10,y+10]],5);
+  ear.holes.push(new THREE.Path().absarc(x,y,5.95,0,Math.PI*2,true));
+  const flange=cast(ear,2.5,.35,8).translate(0,0,z+20.25);
+  const mount=faceFront([
+    levelPlate([[1443,315],[1394,324],[1380,314],[1368,327],[1358,326],[1356,316],[1364,299],
+      [1381,282],[1394,283],[1406,298],[1425,295],[1443,295]],374,2.5,[...sensorEars,[1412,312,3]],4),
     levelPlate([[1377,297],[1394,294],[1405,301],[1425,303],[1435,309],[1435,312],
       [1424,307],[1403,304],[1393,298]],372.4,1.4,[],2),
     deck([[374,-1422],[374,-1405],[362,-1407],[361,-1419]],299.7,2,[[367,-1413,2.5]],2,.3,10)
-  ];
+  ]);
+  return [flange,...mount];
 }
 
 function rearLevelSender(integral:boolean):Finish[]{
@@ -2373,7 +2816,7 @@ function rearLevelSender(integral:boolean):Finish[]{
     link.push(new THREE.SphereGeometry(8.3,20,12).translate(x,y,z),
       between([x-13,y,z],[x-4,y,z],3.1),eyeX(x-6,y,z,7,3,4));
   }
-  return [[steelwork,steel],[shell,rubber],[crank,0x48875c],[link,graphite]];
+  return [[steelwork,steel],[faceFront(shell),rubber],[faceFront(crank),0x48875c],[faceFront(link),graphite]];
 }
 
 const rearGuide="RearSusp981__guide",rearBrace="RearSusp981__brace",rearClampBolts="RearSusp981__bolts";
@@ -2384,7 +2827,8 @@ export function rearSuspensionVisible(name:string,fit:FrontFit){
     if(name===rearLevel+"BracketL"||name===rearLevel+"BracketR")return spy&&fit.lampPr==="620";
     return name===rearLevel+"L"?(!spy||fit.lampPr==="620"):name===rearLevel+"R"&&!spy;
   }
-  if(name.startsWith(transPrefix+"Spacer"))return fit.version==="spyder";
+  if(name.startsWith(pdkShift))return !mountStyle(fit).manual;
+  if(name.startsWith(shiftLink)||name.startsWith(shiftCarrier)||name===shiftStand||name===shiftCables||name===clutchSlave||name.startsWith(clutchLinePrefix)||name.startsWith(transPrefix+"Spacer"))return fit.version==="spyder";
   if(name===rearBrace)return fit.version==="spyder";
   if(/^RearBrake981__boot30[LR]$/.test(name))return fit.version!=="spyder";
   if(name===rearGuide+"L"||name===rearGuide+"R")
@@ -2407,6 +2851,41 @@ function rearAccessory(target:string,fit:FrontFit){
     return row(spy?"501-001 · 23":"501-001 · 19",side+"后车身高度传感器",
       target.endsWith("L")?"981.333.021.00":"981.333.022.00",spy?"X73 · 620":"");
   }
+  if(target.startsWith(clutchLinePrefix)){
+    const pr="PR 480";
+    switch(target.slice(clutchLinePrefix.length)){
+      case "Supply":return row("702-008 · 12","离合器主缸进油管","991.423.137.03","PR 098 / 480");
+      case "Front":return row("702-008 · 2","离合器压力管 · 前段","991.423.107.04","PR 098 / 480");
+      case "Rear":return row("702-008 · 16","离合器压力管 · 后段","981.423.113.04",pr);
+      case "FrontJoint":return row("702-008 · 6","离合器压力管套管 · 前","991.423.153.00",pr);
+      case "RearJoint":return row("702-008 · 6","离合器压力管套管 · 后","991.423.153.00",pr);
+      case "Hose":return row("702-008 · 4","离合器从动缸管路","981.423.377.06",pr);
+    }
+  }
+  if(target.startsWith(pdkShift)){
+    switch(target.slice(pdkShift.length)){
+      case "Housing":return {...row("701-001 · 1","PDK 选挡机构（含壳体）","9G1.426.011.10","PR 250"),successor:"9G142601111"};
+      case "Stand":return {...row("701-001 · 2","驻车锁拉线中央通道支座","9G1.426.209.00","PR 250"),eur:13.44};
+      case "Adjuster":return {...row("701-001 · 6","驻车锁拉线可调端","9G1.426.035.00","PR 250"),eur:452.52};
+    }
+  }
+  if(target.startsWith(shiftLink)){
+    switch(target.slice(shiftLink.length)){
+      case "Housing":return row("701-000 · 1","换挡杆换挡机构支架","981.424.010.20","PR 480");
+      case "Short":return row("701-000 · 7","可调拉线端 · 短","991.424.145.00","PR 480");
+      case "Long":return row("701-000 · 8","可调拉线端 · 长","991.424.147.00","PR 480");
+      case "Relay":return row("701-000 · 10","换挡换向杆","987.424.037.00","PR 480");
+      case "Lever":return row("701-000 · 11","换挡轴操纵杆","981.424.023.00","PR 480");
+      case "Toggle":return row("701-000 · 12","换挡肘节杆","987.424.131.10","PR 480");
+      case "Rod":return row("701-000 · 13","换挡连接杆","981.424.035.00","PR 480");
+      case "Weight":return row("302-010 · 10","换挡机构配重飞轮","981.303.051.00","G8120");
+    }
+  }
+  if(target===shiftCarrier+"15")return row("701-000 · 15","变速箱侧拉线支架 · 上开口","981.424.065.02","PR 480");
+  if(target===shiftCarrier+"16")return row("701-000 · 16","变速箱侧拉线支架 · 侧开口","981.424.066.01","PR 480");
+  if(target===shiftStand)return row("701-000 · 5","换挡拉线轴承座","991.424.163.00","PR 480");
+  if(target===shiftCables)return row("701-000 · 3","换挡及选挡拉线总成","981.424.041.01","PR 480");
+  if(target===clutchSlave)return {...row("702-008 · 3","离合器从动缸","981.116.237.01","G8120 · 301-005 · 1"),eur:162.21};
   if(target.startsWith(transPrefix))return gearboxPart(target.slice(transPrefix.length),fit);
   if(target.startsWith(enginePrefix)){
     const spy=fit.version==="spyder";
@@ -2579,6 +3058,23 @@ function rearSpringPan(right:boolean){
   return parts.map(g=>g.applyMatrix4(tilt));
 }
 
+function rearCentringRing(){
+  const flange=new THREE.Shape(),step=2*Math.PI/3;
+  const radius=49.6,cut=9.2,edge=Math.asin(cut/radius);
+  for(let i=0;i<3;i++){
+    const a=i*step,b=a+step;
+    flange.absarc(0,0,radius,a+edge,b-edge,false);
+    flange.absarc(44*Math.cos(b),44*Math.sin(b),cut,b-Math.PI/2,b-3*Math.PI/2,true);
+  }
+  flange.closePath();
+  flange.holes.push(new THREE.Path().absarc(0,0,26.6,0,2*Math.PI,true));
+  const plate=cast(flange,3,.35,12).rotateX(Math.PI/2).translate(0,242.5,0);
+  const sleeve=axisTube([0,0,0],[0,1,0],[
+    [233,26.8],[233,28.3],[233.7,29],[239.8,29],[240.6,29.4],[241,30.2],[241,26.25],[233.6,26.25]
+  ]);
+  return [plate,sleeve];
+}
+
 function rearSpring(x:number,right:boolean,spy:boolean,pasm:boolean):Chassis {
   const origin=new THREE.Vector3(x-strutInset,rearY+121,rearZ-9);
   const axis=new THREE.Vector3(-12,46,-3).normalize();
@@ -2628,7 +3124,7 @@ function rearSpring(x:number,right:boolean,spy:boolean,pasm:boolean):Chassis {
     "1_502":[[[boot],rubber]],
     "3_502":[[top,alloy],[[bush(0,267,0,12,9,36)],rubber]],
     "4_502":[[damper,graphite],[stem,steel]],
-    "5_502":[[[turn([[233,23],[233,29],[241,29],[241,43],[244,43],[244,23]])],iron]],
+    "5_502":[[rearCentringRing(),iron]],
     "6_502":[[[turn([[216,28],[216,32],[226,35],[226,47],[222,48],[222,49],[233,49],[236,40],[236,29],[233,28]])],rubber]],
     "7_502":[[[stop],0xb39773]],
     "8_502":[[[bush(0,287,0,19,7,4),cast(nut,12,.5).rotateX(Math.PI/2).translate(0,295,0)],steel]]
@@ -2711,6 +3207,14 @@ function prepareRearSuspension(root:THREE.Object3D,initial:FrontFit){
   add(parkingControl,parkingHousing());
   const controller=add(suspensionControl,suspensionHousing()).mesh;
   let {manual,active}=mountStyle(initial);
+  const pdkParts=Object.entries(pdkSelector()).map(([key,parts])=>add(pdkShift+key,parts).mesh);
+  for(const mesh of pdkParts)mesh.visible=!manual;
+  const manualParts=[add(shiftCables,manualCables()).mesh,add(shiftStand,cableStand()).mesh,
+    add(shiftCarrier+"15",shiftCableCarrier(true)).mesh,add(shiftCarrier+"16",shiftCableCarrier(false)).mesh,
+    ...Object.entries({...externalShift(),...cabinShift()}).map(([key,parts])=>add(shiftLink+key,parts).mesh),
+    add(clutchSlave,slaveCylinder()).mesh,
+    ...Object.entries(clutchLines()).map(([key,parts])=>add(clutchLinePrefix+key,parts).mesh)];
+  for(const mesh of manualParts)mesh.visible=manual;
   const levels=[false,true].map(right=>{
     const side=right?"R":"L";
     const sender=add(rearLevel+side,rearLevelSender(right||!manual),right);
@@ -2746,6 +3250,8 @@ function prepareRearSuspension(root:THREE.Object3D,initial:FrontFit){
     if (body) for (const sync of diagonals) sync(body);
     const spy=fit.version==="spyder",pasm=fit.pasm&&!spy;
     controller.visible=rearSuspensionVisible(controller.name,fit);
+    for(const mesh of pdkParts)mesh.visible=!spy;
+    for(const mesh of manualParts)mesh.visible=spy;
     for(const {sender,bracket} of levels){
       if(spy!==manual&&!sender.right)installRear(sender.mesh,rearLevelSender(!spy),false,sender.basis);
       sender.mesh.visible=rearSuspensionVisible(sender.mesh.name,fit);
@@ -2814,7 +3320,7 @@ export function prepareRearRunning(root:THREE.Object3D,drive:boolean,fit:FrontFi
     if(spec===last)return;
     sides.forEach((side,i)=>{
       const x=rearFace(i===1,spy);
-      const parts=drive?rearHalfshaft(x,i===0,spec==="008"):rearUpright(x,spy,i===1);
+      const parts=drive?rearHalfshaft(x,i===0,spec==="008",spy):rearUpright(x,spy,i===1);
       side.forEach(({mesh,basis},j)=>{
         const group=parts[j];
         installRear(mesh,group,i===1,basis);

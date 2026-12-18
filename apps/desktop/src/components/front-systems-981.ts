@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { FrontFit } from "./exterior-981";
 import { axisTube, between, brakeTube, bush, cast, deck, install, masterSeats, openBush, outline, refit } from "./front-axle-981";
 
 type Geo=THREE.BufferGeometry;
@@ -9,6 +10,16 @@ const reservoirSeats=[["Service981__reservoirSealFront",1316,"前"],["Service981
 const masterSeal="Service981__masterSeal";
 const vacuumCenter="Service981__vacuumCenter",vacuumRear="Service981__vacuumRear";
 const servicePrices:Readonly<Record<string,number|undefined>>={
+  "991.423.171.00":267.89,"991.423.039.01":98.67,
+  "991.355.510.02":10.63,
+  "7PP.907.275.G":157.84,"WHT.010.188":29.4,"WHT.010.187":25.72,"WHT.006.913":2.05,
+  "991.618.259.00":8.96,"991.618.103.02":136.2,"7PP.907.283":131.47,"991.606.242.00":8.83,
+  "7PP.907.279.AN":573.72,"7PP.907.279.BD":306.25,"7PP.907.279.CH":306.25,
+  "991.618.185.04":436.92,"95B.919.475.B":624.08,"95B.919.475.C":274.3,
+  "981.618.133.00":30.36,"981.618.255.02":13.13,
+  "991.610.340.00":104.49,"7PP.907.064.EP":343.56,"7PP.907.064.GF":343.56,
+  "7PP.907.064.JL":343.56,"7PP.907.064.FK":653.62,"7PP.907.064.FL":653.62,
+  "991.610.101.00":61.61,"991.610.103.00":42.98,"999.650.750.40":7.66,"991.610.102.00":26.98,"991.610.120.00":22.46,
   "981.610.108.00":24.15,"999.656.311.40":12.03,"999.650.538.40":3.88,"958.615.010.00":21.74,"981.612.851.01":257.36,
   "9P1.201.543":33.76,"991.201.241.01":21.37,"000.044.001.91":178.51,"981.201.351.00":138.79,"991.201.251.00":54.18,
   "991.504.151.10":228.47,"9P1.804.825":263.92,"991.618.023.02":354.31,"991.611.212.00":39.32,"999.607.095.00":7.75,
@@ -54,23 +65,103 @@ export function batterySpec(spy:boolean,pr:string){
   return batteryChoices(spy).find(b=>b.code===pr)??batteries[1];
 }
 
+const dashPrefix="Service981__fuelDash";
+const dashParts=new Map<string,[number,string,string,string?]>([
+  ["Control",[1,"前端控制单元支架","991.610.111.00","PR 098"]],
+  ["Relay",[4,"仪表板继电器保持框架","991.610.105.00"]],
+  ["BlankR",[16,"右侧保险丝架上护盖","991.610.104.00"]],
+  ["ExtraL",[17,"左侧保险丝上支架","991.610.102.00"]],
+  ["ContactL",[24,"前盖紧急供电触点","991.610.340.00"]],
+  ["PlugL",[18,"诊断插头支座","991.610.120.00","PET 另列 9P1.937.539，按实车核对"]],
+]);
+for(const side of ["L","R"]){
+  const label=side==="L"?"左侧":"右侧";
+  dashParts.set("Rack"+side,[11,label+"保险丝盒支架","991.610.101.00"]);
+  dashParts.set("Shield"+side,[12,label+"保险丝盒后护盖","991.610.103.00"]);
+  dashParts.set("BankA"+side,[15,label+"保险丝支架 · A 排","999.650.750.40"]);
+  for(const row of ["B","C","D"])dashParts.set("Bank"+row+side,[14,label+"保险丝支架 · "+row+" 排","999.650.209.40"]);
+}
+
+const entryPrefix="Service981__fuelEntry";
+const tpmPrefix="Service981__fuelTpm";
 const rearElectrical="Service981__fuelRear";
-export function serviceVisible(id:string,name:string,orvr:boolean,spy=false,xyb=false,pasm=false){
+export function serviceVisible(id:string,name:string,orvr:boolean,spy=false,xyb=false,pasm=false,options?:ServiceOptions){
   if(id===fuel){
+    if(name.startsWith(entryPrefix))return !spy && !!options?.keyless && (options.year??0)>=2014;
+    if(name.startsWith(tpmPrefix))return !!options?.tpm;
+    if(name==="Service981__fuelParkAssist")return !spy && (options?.rearOption==="635" || !!options?.park);
+    if(name==="Service981__fuelStabilizer")return !spy && !!options?.startStop;
+    if(spy && name.startsWith(dashPrefix+"Shield"))return false;
     if(spy && name.startsWith(rearElectrical)){
       const key=name.slice(rearElectrical.length);
-      return key==="Frame" || key==="SocketK2" || (key==="Right" && pasm);
+      return key==="Bcm" || key==="BcmMount" || key==="Dme" || key==="DmeMount" || key==="Frame" || key==="SocketK2" || (key==="Right" && pasm);
     }
     if(name==="Service981__fuelNvld"||name==="Service981__fuelNvldMount")return orvr;
     if(name==="Service981__fuelBatteryFuse80")return !spy;
     if(name==="Service981__fuelCap")return !xyb;
     if(name==="Service981__fuelCapXYB")return xyb;
   }
+  if(id===brakes&&(name==="Service981__clutchSleeveL"||name==="Service981__clutchSleeveR"))return spy;
+  if(id===brakes&&(name==="Service981__clutchMaster"||name==="Service981__clutchHead"))return spy;
   if(id===brakes&&name==="Service981__supportRear2")return !spy;
   return orvr || id!==charcoal || !/^tripo_part_[126]$/.test(name);
 }
 
-export function servicePart(id:string,target:string,spy:boolean,orvr:boolean,sku?:string,batteryPr="195",northAmerica=false,options?:{pasm:boolean;padm:boolean}){
+type ServiceOptions=Pick<FrontFit,"pasm"|"padm"> & Partial<Pick<FrontFit,
+  "year"|"keyless"|"tpm"|"tpmValve"|"period"|"bcmPr"|"version"|"inlet"|"park"|"camera"|"rearOption"|"startStop"|"doorAudio">>;
+
+function dashModule(gateway:boolean,spy:boolean,options?:ServiceOptions,sku?:string){
+  const {year,period,bcmPr}=options??{};
+  const prefix=gateway?"7PP.907.530.":"7PP.907.064.";
+  const candidates=new Map<string,string>();
+  const add=(suffix:string,pr:string)=>candidates.set(prefix+suffix,pr);
+  if(gateway){
+    if(spy || (year && year>2014))add("S","MJ 2014 起");
+    else{
+      if((!year || year<2014) && period!=="IY2")add("L","−IY2");
+      if(period!=="IY1")add("Q","IY2 · 至 MJ 2014");
+      if(!year || year===2014)add("S","MJ 2014 起");
+    }
+  }else{
+    for(const [code,early,first,second,spyder] of [
+      ["523","","EN","GD","JJ"],["524","FK","ES","GE","JK"],["525","FL","EP","GF","JL"],
+    ]){
+      if(bcmPr && bcmPr!==code)continue;
+      const pr="PR "+code;
+      if(spy){add(spyder,pr);continue}
+      if(early && (!year || year<=2013))add(early,pr+" · 早期");
+      if(early && year && year<2013)continue;
+      const later=early && (!year || year===2013)?" · 后期":"";
+      if(period!=="IY2" || (year && year<2013))add(first,pr+later+" · −IY2");
+      if(period!=="IY1" && (!year || year>=2013))add(second,pr+later+" · IY2");
+    }
+  }
+  return moduleCandidate(candidates,sku);
+}
+
+function rearBcm(spy:boolean,options?:ServiceOptions,sku?:string){
+  const {year,period}=options??{};
+  const candidates=new Map<string,string>();
+  if(spy)candidates.set("7PP.907.279.CH","Spyder");
+  else{
+    if(!year || year<=2013)candidates.set("7PP.907.279.AN","按车架号 · 早期");
+    if(!year || year===2013)candidates.set("7PP.907.279.AR","按车架号 · 后期");
+    if(!year || year>=2014){
+      if(period!=="IY2")candidates.set("7PP.907.279.BD","MJ 2014 起 · −IY2");
+      if(period!=="IY1")candidates.set("7PP.907.279.BF","MJ 2014 起 · IY2");
+    }
+  }
+  return moduleCandidate(candidates,sku);
+}
+
+function moduleCandidate(candidates:Map<string,string>,sku?:string,hint="按生产信息核对："){
+  const keys=[...candidates.keys()];
+  const oem=(sku?keys.find(k=>"981-"+k.replaceAll(".","")===sku):keys.length===1?keys[0]:"")??"";
+  const alternate=oem?candidates.get(oem):hint+keys.map(k=>k+" ("+candidates.get(k)+")").join(" / ");
+  return {oem,alternate};
+}
+
+export function servicePart(id:string,target:string,spy:boolean,orvr:boolean,sku?:string,batteryPr="195",northAmerica=false,options?:ServiceOptions){
   const row=(pos:number|string,name:string,oem:string,alternate="",source=oem,
     group=id===fuel?"201-000":id===charcoal?"201-020":"604-000")=>{
     if(sku && sku!=="981-"+source.replaceAll(".",""))return;
@@ -78,9 +169,84 @@ export function servicePart(id:string,target:string,spy:boolean,orvr:boolean,sku
       successor:null,alternate,eur:servicePrices[oem]};
   };
   if(id===fuel){
+    if(target.startsWith(entryPrefix)){
+      if(!serviceVisible(id,target,orvr,spy,false,false,options))return;
+      const end=target.slice(entryPrefix.length);
+      if(end!=="Front" && end!=="Rear")return;
+      return row(25,(end==="Front"?"前":"后")+"包围无钥匙进入接近传感器","991.637.133.01","PR 625 · 2014 款起",undefined,"901-004");
+    }
+    if(target.startsWith(tpmPrefix)){
+      const pr=options?.tpm;
+      if(!pr)return;
+      const key=target.slice(tpmPrefix.length);
+      const item=(pos:number,name:string,oem:string)=>row(pos,name,oem,"PR "+pr,undefined,"601-005");
+      if(key==="Mount")return item(7,"胎压监测中央天线支架","991.618.259.00");
+      if(key==="Center"){
+        const code=pr==="482"?"104":"103";
+        return item(8,"胎压监测控制单元（中央天线）","991.618."+code+(spy?".02":".01"));
+      }
+      if(key==="RightHolder")return item(10,"右前胎压发送单元支架","991.606.242.00");
+      const corner=({FL:"左前",FR:"右前",RL:"左后",RR:"右后"} as Record<string,string>)[key.slice(-2)];
+      if(!corner)return;
+      const kind=key.slice(0,-2);
+      if(!kind)return item(9,corner+"胎压发送单元（触发天线）","7PP.907.283");
+      if(kind==="Sensor")return item(1,corner+"轮内胎压传感器",pr==="482"?"7PP.907.275.F":"7PP.907.275.G");
+      if(kind!=="Valve" && kind!=="Cap")return;
+      const cap=kind==="Cap",finish=options.tpmValve;
+      const variants=new Map<string,string>();
+      if(finish!=="UX7")variants.set(cap?"N.908.729.01":"WHT.010.188","UX6 · 银色");
+      if(finish!=="UX6")variants.set(cap?"WHT.006.913":spy?"9P1.601.361.G":"WHT.010.187","UX7 · 黑色");
+      const {oem,alternate}=moduleCandidate(variants,sku,"按气门嘴颜色核对：");
+      const paired=oem==="WHT.010.188"?"WHT.010.174":oem==="WHT.010.187"?"WHT.010.175":null;
+      const details=paired?alternate+" · 配套阀盖 "+paired:alternate;
+      return row(cap?3:2,corner+(cap?"气门嘴盖":"金属气门嘴"),oem,details,undefined,"601-005");
+    }
+    if(target==="Service981__fuelParkAssist"){
+      if(!serviceVisible(id,target,orvr,spy,false,false,options))return;
+      const rear=options?.rearOption==="635",gts=options?.version==="boxster-sport" && options.inlet==="011";
+      const code=rear?"635":options?.camera?"638":"636";
+      const oem=rear?"991.618.185.04":gts?"95B.919.475.C":"95B.919.475.B";
+      return row(14,"泊车辅助系统控制单元",oem,"PR "+code+(rear?"":gts?" · 011":" · −011"),undefined,"901-003");
+    }
+    if(target==="Service981__fuelStabilizer"){
+      if(!serviceVisible(id,target,orvr,spy,false,false,options))return;
+      const audio=options?.doorAudio,base="7PP.959.663.D",premium="7PP.959.663.E";
+      const oem=audio?(audio==="441"?base:premium):[base,premium].find(n=>"981-"+n.replaceAll(".","")===sku)??"";
+      const note=audio?"PR 642 · "+audio:"PR 642 · 441："+base+" / 490、680、682："+premium;
+      return row(15,oem===base?"自动启停电压转换器":"自动启停稳压器",oem,note,undefined,"901-003");
+    }
+    if(target.startsWith(dashPrefix)){
+      if(!serviceVisible(id,target,orvr,spy))return;
+      const part=target.slice(dashPrefix.length);
+      if(part==="Gateway"||part==="Bcm"){
+        const gateway=part==="Gateway";
+        const {oem,alternate}=dashModule(gateway,spy,options,sku);
+        return gateway?row(11,"网关控制单元",oem,alternate,undefined,"901-003"):
+          row(1,"前端车身控制单元 BCM",oem,alternate,undefined,"901-004");
+      }
+      const def=dashParts.get(part);
+      if(def)return row(def[0],def[1],def[2],def[3],undefined,"902-000");
+      return;
+    }
     if(target.startsWith(rearElectrical)){
       if(!serviceVisible(id,target,orvr,spy,false,options?.pasm))return;
       const key=target.slice(rearElectrical.length);
+      if(key==="Bcm"){
+        const {oem,alternate}=rearBcm(spy,options,sku);
+        return row(5,"后端车身控制单元（BCM）",oem,alternate,undefined,"901-004");
+      }
+      if(key==="BcmMount")return row(6,"后端 BCM 泡沫支架","991.618.325.00","",undefined,"901-004");
+      const unit=(pos:number,label:string,oem:string,pr="")=>row(pos,label,oem,pr,undefined,"901-003");
+      if(key==="Dme")return unit(1,"DME 发动机控制单元","991.618.602.03");
+      if(key==="DmeMount")return unit(2,"DME 控制单元支架","981.618.133.00");
+      if(key==="PdkMount")return unit(7,"PDK 控制单元支架","981.618.255.02","PR 250");
+      if(key==="Pdk"){
+        const early="991.618.270.03",late="991.618.270.04",year=options?.year;
+        const oem=year && year!==2013?(year<2013?early:late):
+          [early,late].find(n=>"981-"+n.replaceAll(".","")===sku)??"";
+        return unit(6,"PDK 变速箱控制单元",oem,oem?"PR 250":
+          "PR 250 · 按车架号核对："+early+"（早期） / "+late+"（后期）");
+      }
       const rear=(pos:number,label:string,oem:string,pr="")=>row(pos,label,oem,pr,undefined,"902-001");
       if(key==="Frame")return rear(1,"后行李厢中央继电器保持框架",spy?"981.610.108.01":"981.610.108.00");
       if(key==="Right"){
@@ -169,8 +335,10 @@ export function servicePart(id:string,target:string,spy:boolean,orvr:boolean,sku
     }
   }
   if(id!==brakes||!serviceVisible(id,target,orvr,spy))return;
+  if(target==="Service981__supportBridge")return row(spy?8:9,"制动硬管与助力真空管共用支架","991.355.510.02",
+    spy?"兼 604-010 · 3":"兼 604-010",undefined,"604-015");
   if(target==="Service981__supportComb")return row(6,"制动助力真空管 · 多槽支架","991.355.507.50","",undefined,"604-015");
-  const floor=/^Service981__supportFloor([1-4])$/.exec(target);
+  const floor=/^Service981__supportFloor([1-6])$/.exec(target);
   if(floor)return row(7,"制动助力真空管 · 底板支架 "+floor[1],"991.355.512.02","",undefined,"604-015");
   const rear=/^Service981__supportRear([12])$/.exec(target);
   if(rear)return row(5,"制动助力真空管 · 后段支架 "+rear[1],"999.591.964.40","15 mm",undefined,"604-015");
@@ -183,8 +351,12 @@ export function servicePart(id:string,target:string,spy:boolean,orvr:boolean,sku
   if(target==="Service981__vacuumRigid")return pumpPart(13,"制动助力真空硬管 · 泵端","9A1.110.065.21");
   if(target===vacuumRear)return row(3,"制动助力真空管 · 后段","981.355.575.02","",undefined,"604-015");
   const joint=(pos:number,name:string,oem:string,info="")=>row(spy?pos+1:pos,name,oem,info,oem,"702-000");
-  if(target==="Service981__pedalCarrier")return row(1,"踏板轴承座 · 制动侧","991.423.065.01","PR 098 · 仅制动侧",undefined,"702-000");
+  if(target==="Service981__clutchMaster")return row(13,"离合器主动缸","991.423.171.00","PR 480 · 含集成开关",undefined,"702-008");
+  if(target==="Service981__clutchHead")return row(3,"离合器踏板 · 上臂","991.423.039.01","PR 098 / 480 · 与内饰离合器踏板同件",undefined,"702-000");
+  if(target==="Service981__pedalCarrier")return row(1,"踏板轴承座","991.423.065.01","PR 098",undefined,"702-000");
   if(target==="Service981__pedalPivot")return joint(4,"制动踏板轴承螺栓","991.423.283.00","PR 098");
+  if(spy&&(target==="Service981__clutchSleeveL"||target==="Service981__clutchSleeveR"))
+    return row(7,"离合器踏板衬套 · "+(target.endsWith("L")?"左":"右"),"7PP.721.113","PR 480",undefined,"702-000");
   if(target==="Service981__pedalSleeves")return joint(6,"制动踏板衬套（2 件）",spy?"7PP.721.113":"7PP.721.113.A",
     spy?"PR 480":"PR 250 · 自 2013-11-06，早期为 7PP.721.113");
   if(target==="Service981__pedalLock")return row(spy?16:"−","制动踏板防松垫片","999.166.092.01",
@@ -741,16 +913,602 @@ function powerDistributor(add:(name:string,at:RoutePoint,...layers:Layer[])=>THR
   mount("Upper",[0x33383c,top],[nylon,stamp]);
 }
 
-function luggageElectrics(add:(name:string,at:RoutePoint,...layers:Layer[])=>THREE.Mesh){
-  type XY=THREE.Vector2Tuple;
-  const rect=(x:number,y:number,w:number,h:number,r=1)=>outline([
-    [x-w/2,y-h/2],[x+w/2,y-h/2],[x+w/2,y+h/2],[x-w/2,y+h/2],
-  ],r);
-  const mould=(face:THREE.Shape,z:number,depth:number,b=.23)=>
-    new THREE.ExtrudeGeometry(face,{depth:depth-2*b,bevelSize:b,bevelThickness:b,
-      bevelSegments:1,curveSegments:face.holes.length===1?6:2}).translate(0,0,z-depth/2+b);
-  const rib=(x:number,y:number,z:number,w:number,h:number,d:number)=>
-    new THREE.BoxGeometry(w,h,d).translate(x,y,z);
+type ServiceMount=(name:string,at:RoutePoint,...layers:Layer[])=>THREE.Mesh;
+type XY=THREE.Vector2Tuple;
+const rect=(x:number,y:number,w:number,h:number,r=1)=>outline([
+  [x-w/2,y-h/2],[x+w/2,y-h/2],[x+w/2,y+h/2],[x-w/2,y+h/2],
+],r);
+const mould=(face:THREE.Shape,z:number,depth:number,b=.23)=>
+  new THREE.ExtrudeGeometry(face,{depth:depth-2*b,bevelSize:b,bevelThickness:b,
+    bevelSegments:1,curveSegments:face.holes.length===1?6:2}).translate(0,0,z-depth/2+b);
+const rib=(x:number,y:number,z:number,w:number,h:number,d:number)=>
+  new THREE.BoxGeometry(w,h,d).translate(x,y,z);
+
+function dashElectrics(add:ServiceMount){
+  const pair=[-1,1];
+  const mount=(key:string,...layers:Layer[])=>{
+    for(const [, ...parts] of layers)for(const g of parts)g.rotateY(-Math.PI/2);
+    add("Dash"+key,[522,542,636],...layers);
+  };
+  const back=outline([[-89,-69],[-64,-69],[-58,-54],[78,-54],[82,-49],[82,52],
+    [91,59],[91,72],[68,72],[60,56],[-77,56],[-83,51],[-83,-42],[-89,-47]],5);
+  back.holes.push(rect(0,2,147,88,6),rect(-78,-58,12,7.6,3.7),rect(80,63,12,8,4));
+  const shell:Geo[]=[mould(back,-26,4)];
+  const channels:Geo[]=[];
+  for(const side of pair){
+    shell.push(rib(side*80,1,-3,3,101,46));
+    const gusset=outline([[-25,-45],[19,-45],[21,-40],[21,-35],[3,-33],[-15,-5],[-19,24],[-24,28]],4);
+    channels.push(mould(gusset,0,2.8).rotateY(-Math.PI/2).translate(side*78,0,0));
+    const ear=outline([[-11,-4],[-8,-12],[9,-12],[11,-6],[9,12],[-11,12]],2);
+    ear.holes.push(rect(0,0,13,9,4));
+    channels.push(mould(ear,-20,8).translate(side*(side>0?80:78),side>0?63:-58,0));
+  }
+  const band=outline([[-82,-47],[-82,-17],[-61,-17],[-54,-11],[-54,-3],[54,-3],
+    [58,-15],[82,-15],[82,-47]],3.5);
+  for(const side of pair){
+    band.holes.push(rect(side*36,-21,33,15,3),rect(side*30,-38,4,6,.8));
+    channels.push(rib(side*69,-43,-2,21,3,49));
+  }
+  shell.push(mould(band,21,3.2),rib(0,-50,-5,163,3,43),rib(0,51,-15,159,4,22));
+  const rail=rect(0,0,109,17,2);
+  for(const u of [-30,30])rail.holes.push(rect(u,0,12,7,1));
+  channels.push(mould(rail,0,3).rotateX(Math.PI/2).translate(0,-52,23),
+    rib(0,53,-6,68,3,11),rib(0,49,-7,44,5,4));
+  mount("Control",[rubber,...shell],[nylon,...channels]);
+
+  const tray=outline([[-69,-22],[-69,11],[-63,11],[-63,19],[63,19],[63,11],[69,11],
+    [69,-22],[60,-22],[60,-27],[22,-27],[18,-22],[-18,-22],[-22,-27],[-60,-27]],2);
+  const webs:Geo[]=[],tabs:Geo[]=[];
+  for(const side of pair){
+    for(const offset of [18,49]){
+      const u=side*offset;
+      tray.holes.push(rect(u,-2,28,28,1));
+      for(const k of pair)webs.push(rib(u+k*13,8,41,2.2,26,4),rib(u+k*12,-2,30,4,5,3));
+    }
+    const shoe=outline([[-12,-4],[10,-4],[13,-2],[13,2],[9,4],[-12,4]],1.6);
+    tabs.push(mould(shoe,19,10).translate(side*36,1,0),
+      rib(side*36,1,15,28,11,3));
+    const tab=outline([[-9,-14],[9,-14],[9,9],[5,14],[-5,14],[-9,10]],2);
+    tab.holes.push(rect(0,4,8,10,2));
+    tabs.push(mould(tab,25,3).translate(side*41,22,0),rib(side*41,26,28,2.3,17,5));
+    const hook=outline([[-5,-16],[6,-16],[6,8],[3,15],[-3,15],[-5,4]],2);
+    hook.holes.push(rect(0,7,5,9,1));
+    tabs.push(mould(hook,0,4).rotateX(Math.PI/2).translate(side*48,-12,73));
+  }
+  const bridge=outline([[-17,-10],[-16,3],[-13,7],[-7,10],[7,10],[13,7],[16,3],[17,-10],
+     [13,-10],[12,2],[9,5],[4,6],[-4,6],[-9,5],[-12,2],[-13,-10]],2);
+  tabs.push(mould(bridge,0,24).rotateX(Math.PI/2).translate(0,-1,68));
+  for(const g of [...webs,...tabs])g.translate(0,-22,0);
+  mount("Relay",[rubber,mould(tray,0,31).rotateX(-Math.PI/2).translate(0,-21,42),...webs],[nylon,...tabs]);
+
+  const housing=outline([[-76,-38],[-76,43],[-72,46],[71,46],[76,40],[76,-38],
+    [68,-38],[65,-47.5],[-65,-47.5],[-68,-38]],3);
+  const moduleBody:Geo[]=[mould(housing,-11.25,25.5,1),mould(housing,2.5,2,.5)];
+  const sockets:Geo[]=[];
+  for(const [x,y,w,h] of [[-47,-19,13,36],[-8,-34,31,10],[-1,0,34,39],[46,0,32,39]]){
+    const flange=rect(x,y,w,h,1.8);
+    flange.holes.push(rect(x,y,w-3.8,h-3.8,.9));
+    sockets.push(mould(flange,8,9),rib(x+w/2+.9,y,8,2,6,9));
+    moduleBody.push(rib(x-w/2+2.8,y+h*.18,7,2,2,7));
+    if(h>36)sockets.push(rib(x,y,7,2,h-3,7),rib(x,y+h/2,12,w-5,2,3));
+  }
+  const catchFace=rect(20,41,50,9,1.4);
+  catchFace.holes.push(rect(20,41,39,4,1));
+  mount("Bcm",[rubber,...moduleBody],[nylon,...sockets,mould(catchFace,7,7),
+    rib(4,41,11,6,10,3),rib(41,41,11,6,10,3)]);
+
+  const caseFace=outline([[-38,-39],[-38,21],[-32,27],[32,27],[38,21],[38,-39],
+    [17,-39],[14,-36],[-14,-36],[-17,-39]],3);
+  const caseParts:Geo[]=[mould(caseFace,89,20,1.2),mould(caseFace,81,1.7,.45)];
+  const rims:Geo[]=[];
+  for(const side of pair){
+    const ear=outline([[-11,-7],[-6,-10],[6,-10],[9,-5],[9,7],[-11,10]],2);
+    ear.holes.push(rect(0,0,5,9,1));
+    const foot=mould(ear,0,3).rotateX(Math.PI/2);
+    const fin=mould(outline([[-11,0],[7,0],[6,4],[-11,13]],1),0,1.8);
+    if(side<0){foot.rotateY(Math.PI);fin.rotateY(Math.PI)}
+    caseParts.push(foot.translate(side*48,-30.5,80),fin.translate(side*48,-29,86));
+    rims.push(rib(side*26,-40,89,15,3,14),rib(side*26,-42,87,10,1.5,6));
+  }
+  const port=rect(0,0,29,14,1.6);
+  port.holes.push(rect(0,0,25,10,.9));
+  rims.push(mould(port,0,8).rotateX(Math.PI/2).translate(0,-40,89),
+    rib(0,-41,96,7,4,2),rib(0,26,90,29,3,15));
+  mount("Gateway",[rubber,...caseParts],[nylon,...rims]);
+}
+
+function footwellElectrics(add:ServiceMount,side:"L"|"R"){
+  const left=side==="L", sign=left?1:-1;
+  const mount=(key:string,...layers:Layer[])=>{
+    for(const [, ...parts] of layers)for(const g of parts)g.rotateY(-sign*(Math.PI/2+Math.atan(.52)));
+    add("Dash"+key+side,[sign*592,286,681],...layers);
+  };
+  const rows=[["A",40,37],["B",7,23],["C",-20,23],["D",-47,23]] as const;
+  const rim=outline([[-48,-62],[48,-62],[48,57],[45,62],[-45,62],[-48,57]],2);
+  const tracks:Geo[]=[],teeth:Geo[]=[];
+  for(const [,y,h] of rows){
+    rim.holes.push(rect(0,y,89,h+1.2,1.4));
+    for(const k of [-1,1]){
+      tracks.push(rib(k*46,y,-25,3,h,39),rib(k*44,y,-50,8,7,5));
+      const latch=outline([[-4,-4],[4,-4],[4,1],[1,4],[-4,4]],.8);
+      teeth.push(mould(latch,0,4).rotateY(Math.PI/2).translate(k*49,y,-16));
+    }
+    tracks.push(rib(0,y-h/2-1.3,-26,94,2.2,44));
+  }
+  const top=rect(0,0,95,46,2);
+  for(const x of [-36,-25,25,36])top.holes.push(rect(x,0,5,22,1));
+  tracks.push(mould(top,0,2.4).rotateX(Math.PI/2).translate(0,60.5,-26));
+  for(const k of [-1,1]){
+    tracks.push(rib(k*46,0,-47,4,124,4),rib(k*41,65,-19,2,10,26));
+    const guide=rect(0,0,8,18,1);
+    guide.holes.push(rect(0,2,4,9,.6));
+    teeth.push(mould(guide,-39,2.4).translate(k*41,65,0));
+  }
+  mount("Rack",[nylon,mould(rim,-4,6),...tracks],[rubber,...teeth]);
+
+  const loops:Geo[]=[],ties:Geo[]=[];
+  for(const k of [-1,1]){
+    const path:XY[]=[];
+    for(const r of [22,19])for(let i=0;i<=12;i++){
+      const a=(r===22?i:12-i)*Math.PI/12;
+      path.push([k*23+r*Math.cos(a),-59-r*Math.sin(a)]);
+    }
+    const arch=new THREE.Shape(path.map(([x,y])=>new THREE.Vector2(x,y)));
+    loops.push(mould(arch,0,106,.16).rotateX(Math.PI/2));
+    for(const y of [-43,0,43]){
+      ties.push(rib(k*45,y,-53,4,7,14));
+      loops.push(mould(arch,0,3,.15).rotateX(Math.PI/2).translate(0,y,0).scale(1.014,1,1.01));
+    }
+    const wing=rect(0,0,13,49,2);
+    for(const y of [-12,12])wing.holes.push(rect(0,y,7,16,1.2));
+    ties.push(mould(wing,-58,3).translate(k*51,1,0));
+  }
+  loops.push(rib(0,0,-54,4,108,12));
+  for(const y of [-42,0,42])ties.push(rib(0,y,-49,12,6,4));
+  mount("Shield",[rubber,...loops],[nylon,...ties]);
+
+  for(const [id,y,h] of rows){
+    const maxi=id==="A";
+    const bank=rect(0,0,87.5,h,1.2);
+    const ledges:Geo[]=[],contacts:Geo[]=[];
+    const slots=maxi?[-20,20].flatMap(x=>[-8,8].map(v=>[x,v])):
+      Array.from({length:10},(_,i)=>[8.35*(i-4.5),0]);
+    for(const [x,v] of slots){
+      const w=maxi?33:6.9,b=maxi?12:19.8;
+      bank.holes.push(rect(x,v,w,b,.7));
+      ledges.push(rib(x,v,-13,w+.4,b+.4,2));
+      for(const pin of [-1,1]){
+        const u=maxi?x+pin*10:x,t=maxi?v:v+pin*5.5;
+        contacts.push(rib(u,t,-10,maxi?2.4:4.8,maxi?6:1.5,4));
+      }
+    }
+    const ribs=[-1,1].map(k=>rib(k*42,0,-45,3,h-4,6));
+    const move=(g:Geo)=>g.translate(0,y,0);
+    mount("Bank"+id,[maxi?0x423f40:0x353a3e,move(mould(bank,-23,42)),...ribs.map(move)],
+      [rubber,...ledges.map(move)],[0xa38654,...contacts.map(move)]);
+  }
+  if(left){
+    const cap=rect(0,0,78,21,1.6);
+    for(const x of [-19,19])cap.holes.push(rect(x,0,32,15,1));
+    const fins=[-31,-19,-7,7,19,31].map(x=>rib(x,84,-20,1.5,5,26));
+    mount("Extra",[nylon,mould(cap,-23,40).translate(0,72,0),...fins]);
+    const tongue=outline([[-14,-6],[14,-6],[14,4],[9,4],[8,6],[-8,6],[-9,4],[-14,4]],1.1);
+    for(const k of [-1,1])tongue.holes.push(rect(k*7,-1,8,4,1));
+    const blade=outline([[-11,0],[11,0],[11,-36],[8,-40],[8,-54],[-8,-54],[-8,-40],[-11,-36]],2);
+    blade.holes.push(rect(0,-47,7,6,2.8));
+    mount("Contact",[0xc9342b,mould(tongue,0,7).translate(-19,72,0),
+      ...[-1,1].map(k=>rib(-19+k*12,71,-22,3,12.5,38)),rib(-19,76,-20,23,2,36)],
+      [0xb18b51,mould(blade,0,1.5).rotateX(Math.PI/2).translate(-19,68,-3)]);
+    const jack=outline([[-32,10],[32,10],[27,-10],[-27,-10]],2.4);
+    jack.holes.push(outline([[-25,7],[25,7],[21,-7],[-21,-7]],1.4));
+    const feet=[-1,1].map(k=>rib(k*28,-64,-19,4,5,26));
+    mount("Plug",[rubber,mould(jack,-19,28).translate(0,-75,0),...feet],
+      [nylon,rib(0,-84,-15,17,2,7)]);
+  }else{
+    const cover=outline([[-39,-10],[-39,10],[39,10],[39,-10],[23,-10],[23,1],[-23,1],[-23,-10]],2);
+    const tongue=rect(0,0,30,23,2);
+    for(const x of [-8,8])tongue.holes.push(rect(x,1,6,13,.7));
+    mount("Blank",[nylon,mould(cover,-22,39).translate(0,72,0),mould(tongue,-40,3).translate(0,87,0)]);
+  }
+}
+
+function controllerHole(x:number,y:number,r:number){
+  return new THREE.Path(Array.from({length:16},(_,i)=>{
+    const a=i*Math.PI/8;
+    return new THREE.Vector2(x+r*Math.cos(a),y+r*Math.sin(a));
+  }));
+}
+
+function controllerSocket(width:number,depth:number){
+  const rim=outline([[-width/2,-10],[width/2,-10],[width/2,6],[width/2-4,10],
+    [6,10],[6,12],[-6,12],[-6,10],[-width/2+4,10],[-width/2,6]],1.5);
+  rim.holes.push(rect(0,0,width-5,15,2));
+  const key=rect(0,0,9,4,.5);
+  key.holes.push(rect(0,0,5,1.7,.3));
+  return [mould(rim,depth/2,depth),mould(rect(0,0,width+3,22,2),1,2),
+    mould(key,depth-3,4).translate(0,12,0),rib(0,0,depth*.42,2,16,depth*.8)];
+}
+
+function entrySensors(add:ServiceMount){
+  for(const front of [true,false]){
+    const face=outline([[-116,-14],[12,-14],[19,-10],[30,-9],[30,9],[19,10],[12,14],[-116,14]],2.4);
+    const neck:XY[]=[[17,0],[17,8.4],[22,9.5],[36,9.5],[38,8.1],[78,8.1],[80,9.6],
+      [94,9.6],[95,10.3],[99,10.3],[100,8.4],[113,8.4],[115,7.8],[115,6.3],[99,6.3],[99,0]];
+    const plug=new THREE.LatheGeometry(neck.map(([x,r])=>new THREE.Vector2(r,x)),24)
+      .rotateZ(-Math.PI/2).translate(0,0,-5);
+    const loop=outline([[29,3],[46,3],[48,37],[46,43],[41,46],[35,46],[30,43],[28,37]],4);
+    loop.holes.push(outline([[32,10],[43,10],[45,36],[42,41],[38,42],[33,41],[31,36]],3));
+    const pull=mould(loop,0,3.2,.46).rotateX(-1.12).translate(0,-6,-5);
+    const key=outline([[79,8],[83,11],[93,11],[94,8]],.7);
+    const shell:Geo[]=[mould(face,0,12,1),plug,pull,
+      mould(key,-5,6),mould(rect(89,-9.8,12,2.1,.6),-5,5.4),
+      mould(rect(22,0,9,19,2),-3,16,.6)];
+    const seal=[mould(rect(-50,0,130,26,2),6.8,1.6),mould(rect(-50,0,128,25,2),-6.6,1.2)];
+    for(const g of [...shell,...seal])g.rotateX(front?-.99:Math.PI+.76);
+    add(front?"EntryFront":"EntryRear",front?[0,476,2116]:[0,592,-2099],[nylon,...shell],[rubber,...seal]);
+  }
+}
+
+function pressureSensor():Layer[]{
+  const outer=outline([[-32,-31],[-13,-31],[-8,-27],[-4,-13],[-4,13],[-8,27],[-13,31],
+    [-32,31],[-32,15],[-29,12],[-29,-12],[-32,-15]],2.2);
+  const cover=outline([[-31,-30],[-14,-30],[-9,-26],[-5,-13],[-5,13],[-9,26],[-14,30],
+    [-31,30],[-31,15],[-28,12],[-28,-12],[-31,-15]],2);
+  const saddle=outline([[-26,-5],[-12,-6],[-12,6],[-26,5]],1.5);
+  outer.holes.push(saddle);
+  cover.holes.push(rect(-19,0,14,11,1.8));
+  const shell:Geo[]=[mould(outer,4,8,1.2),mould(cover,9,2,.6)];
+  const shoulders:Geo[]=[];
+  for(const side of [-1,1]){
+    const wing=outline([[-27,7],[-11,7],[-9,13],[-13,26],[-26,27]],2);
+    const part=mould(wing,11,3,1);
+    if(side<0)part.rotateX(Math.PI).translate(0,0,22);
+    shoulders.push(part);
+    shell.push(mould(rect(-9,side*8,10,3),11,5,.6));
+  }
+  for(const g of [...shell,...shoulders])g.rotateX(-Math.PI/2);
+  shell.push(mould(outline([[-28,0],[-12,0],[-12,3],[-25,6],[-28,5]],1),0,12,.5));
+  const boss=axisTube([0,0,0],[1,-1,0],[[-15,3],[-15,6],[-13,7],[-9,7],[-7,5],[-7,3],[-15,3]]);
+  return [[0x42464a,...shell,boss],[0x64696b,...shoulders]];
+}
+
+function wheelPressureUnits(root:THREE.Object3D){
+  root.updateWorldMatrix(true,false);
+  const local=root.matrixWorld.clone().invert();
+  for(const corner of ["FL","FR","RL","RR"]){
+    const pivot=new THREE.Group();
+    pivot.visible=false;
+    pivot.matrixAutoUpdate=false;
+    root.add(pivot);
+    const part=(kind:string,...layers:Layer[])=>{
+      const mesh=new THREE.Mesh();
+      mesh.name=tpmPrefix+kind+corner;
+      pivot.add(mesh);
+      fit(mesh,new THREE.Matrix4(),...layers);
+      return mesh;
+    };
+    const sensor=part("Sensor",...pressureSensor());
+    const turn=(path:XY[])=>axisTube([0,0,0],[1,-1,0],path);
+    const stem=turn([[-11,2],[-11,4.5],[-9,6.8],[-7,7.2],[-6,7.2],[-5,5.3],[6,5.3],
+      [7,4.1],[12,4.1],[13,4.6],[21,4.6],[22,4],[22,2],[-11,2]]);
+    const valve=part("Valve",[steel,stem]);
+    const capParts:Geo[]=[turn([[14,4.7],[14,6.1],[15,6.3],[16,5.7],[25,5.5],[26,.1],[24,.1],[23,4.7],[14,4.7]])];
+    for(let i=0;i<16;i++){
+      capParts.push(rib(20.5,5.6,0,9,.65,.8).rotateX(i*Math.PI/8).rotateZ(-Math.PI/4));
+    }
+    const cap=part("Cap",[steel,...capParts]);
+    let last:THREE.Matrix4|undefined;
+    sensor.userData.fitTpm=(seats:Map<string,THREE.Matrix4>|undefined,finish:FrontFit["tpmValve"])=>{
+      const seat=seats?.get(corner);
+      pivot.visible=!!seat;
+      if(seat && last!==seat){
+        pivot.matrix.multiplyMatrices(local,seat);
+        pivot.matrixWorldNeedsUpdate=true;
+        last=seat;
+      }
+      const color=finish==="UX7"?rubber:finish==="UX6"?steel:0x656b70;
+      valve.userData.serviceColors[0]=cap.userData.serviceColors[0]=color;
+    };
+  }
+}
+
+function tpmReceiver(add:ServiceMount){
+  const mount=(key:string,...layers:Layer[])=>{
+    for(const [, ...parts] of layers)for(const g of parts)g.rotateX(-Math.PI/2).rotateY(-Math.PI/2);
+    add("Tpm"+key,[0,53,-282],...layers);
+  };
+  const rim=rect(0,0,99,68,4);
+  rim.holes.push(rect(0,0,94,63,3));
+  const shell:Geo[]=[mould(rect(0,0,97,66,4),4,8,.8),mould(rim,7,2),
+    mould(outline([[-48,-32],[44,-32],[48,-27],[48,26],[41,32],[-48,32]],3),14,13,1),
+    mould(rect(34,0,30,58,3),21,4,1)];
+  const base=outline([[-70,-22],[-64,-30],[-53,-30],[-53,-36],[-23,-36],[-23,-28],
+    [6,-28],[6,-36],[55,-36],[55,-28],[48,-28],[48,12],[64,12],[70,21],
+    [65,32],[21,32],[21,26],[-22,26],[-22,34],[-58,34],[-58,-6],[-70,-6]],2);
+  base.holes.push(rect(-2,0,40,39,3));
+  const cradle:Geo[]=[];
+  for(const side of [-1,1]){
+    const lug=outline([[38,9],[56,10],[65,14],[69,20],[67,26],[60,30],[38,31]],3);
+    lug.holes.push(controllerHole(59,20,4));
+    shell.push(mould(lug,17,6,.5).rotateZ(side<0?Math.PI:0));
+    base.holes.push(controllerHole(59*side,20*side,3.6));
+    const boss=rect(59*side,20*side,14,14,6);
+    boss.holes.push(controllerHole(59*side,20*side,3.6));
+    cradle.push(mould(boss,21.5,3));
+    for(const x of [-37,0,37])shell.push(rib(x,side*33,10,6,2.5,6));
+    for(const x of [-43,35]){
+      const rail=outline([[24,24],[24,30],[15,37],[12,46],[15,55],[19,59],[17,52],
+        [17,45],[22,39],[30,36],[33,24]],1.8);
+      for(const t of [-7,0,7])cradle.push(mould(rail,0,2.8,.35)
+        .rotateX(Math.PI/2).rotateZ(side*Math.PI/2).translate(x+t,0,0));
+      cradle.push(rib(x,side*27,30,18,4,4));
+    }
+  }
+  const plug=rect(0,0,16,30,6);
+  plug.holes.push(rect(0,0,11,25,4));
+  const port=[mould(plug,9,18,.5).rotateY(Math.PI/2).translate(47,0,12),
+    rib(53,0,12,11,2,11),mould(rect(54,0,13,8),20,3)];
+  mount("Center",[rubber,...shell],[nylon,...port]);
+  cradle.push(mould(base,25,4,.6));
+  for(const x of [-23,19])cradle.push(rib(x,0,35,3,47,19),rib(x,0,45,6,46,2));
+  mount("Mount",[0x4c5054,...cradle]);
+}
+
+function tpmWheelUnit():Layer[]{
+  const caseFace=outline([[-30,-23],[30,-23],[29,21],[26,25],[-26,25],[-29,21]],2.5);
+  const body:Geo[]=[mould(caseFace,9,16,1),mould(rect(0,-23,62,4,1),9,18,.6),
+    mould(rect(0,1,55,42,3),17,1.4,.4)];
+  const ears:Geo[]=[];
+  for(const side of [-1,1]){
+    const lug=outline([[-30,17],[-30,33],[-27,39],[-21,41],[-15,38],[-13,33],[-11,17]],3);
+    lug.holes.push(controllerHole(-21,32,3.9));
+    ears.push(mould(lug,2,4,.55).rotateZ(side<0?Math.PI:0));
+    for(const x of [-29,-13]){
+      const web=outline([[22,3],[35,3],[24,13],[22,13]],1);
+      ears.push(mould(web,0,1.7).rotateX(Math.PI/2).rotateZ(Math.PI/2)
+        .translate(x,0,0).rotateZ(side<0?Math.PI:0));
+    }
+  }
+  const socket=rect(0,0,21,14,5);
+  socket.holes.push(rect(0,0,17,10,4));
+  const port=[mould(socket,8,16,.4).rotateX(Math.PI/2).translate(0,-24,8),
+    rib(0,-29,8,1.8,10,10),rib(0,-35,15,7,3,2)];
+  return [[rubber,...body],[nylon,...ears,...port]];
+}
+
+function tpmRightHolder(){
+  const plate=outline([[-36,-30],[-36,44],[32,44],[36,40],[36,-41],[20,-44],
+    [12,-35],[12,-24],[-14,-24],[-14,-30]],3);
+  plate.holes.push(rect(0,0,48,36,3),controllerHole(-21,32,4),controllerHole(21,-32,4));
+  const base:Geo[]=[mould(plate,-2,4,.6)];
+  for(const side of [-1,1]){
+    const rail=outline([[-26,-8],[34,-8],[42,-3],[42,1],[35,4],[-26,4]],2);
+    base.push(mould(rail,0,4,.6).rotateX(Math.PI/2).rotateZ(Math.PI/2).translate(side*34,0,0));
+  }
+  const lip=outline([[27,-2],[40,-2],[40,18],[25,20],[19,17],[27,14],[34,14],[34,3],[27,3]],2);
+  base.push(mould(lip,0,11,.7).rotateX(Math.PI/2).rotateZ(Math.PI/2),rib(0,39,1,60,4,4));
+  return base;
+}
+
+function tirePressureElectrics(add:ServiceMount){
+  tpmReceiver(add);
+  for(const [key,x,angle,r] of [
+    ["FL",690,117,391],["FR",-704,162,380],["RL",632,9,386],["RR",-632,9,386],
+  ] as const){
+    const rear=key.startsWith("R"),a=angle*Math.PI/180;
+    const at:RoutePoint=[x,249+r*Math.sin(a),(rear?-1241:1224)+r*Math.cos(a)];
+    const mount=(name:string,...layers:Layer[])=>{
+      for(const [, ...parts] of layers)for(const g of parts){
+        if(rear)g.rotateY(Math.PI);
+        g.rotateX((rear?0:Math.PI)-a);
+      }
+      add("Tpm"+name,at,...layers);
+    };
+    mount(key,...tpmWheelUnit());
+    if(key==="FR")mount("RightHolder",[0x474b4e,...tpmRightHolder()]);
+  }
+}
+
+function rearBcmElectrics(add:ServiceMount){
+  const mount=(key:string,...layers:Layer[])=>{
+    for(const [, ...parts] of layers)for(const g of parts)
+      g.rotateX(-Math.PI/2).rotateZ(-.06).rotateY(Math.PI/2);
+    add("RearBcm"+key,[318,50,-123],...layers);
+  };
+  const lid=rect(0,0,177,144,3);
+  lid.holes.push(
+    outline([[-49,12],[-31,12],[-31,4],[-13,4],[-13,13],[6,13],[6,42],
+      [-11,42],[-11,59],[-40,59],[-40,47],[-49,47]],2),
+    outline([[21,4],[31,4],[31,17],[57,17],[57,4],[66,4],[66,58],[21,58]],2),
+    rect(43,65,54,4,1)
+  );
+  for(const x of [-77,77])lid.holes.push(controllerHole(x,-59,5));
+  const seam=rect(0,0,179,146,3);
+  seam.holes.push(rect(0,0,173,140,2));
+  const casing:Geo[]=[mould(rect(0,0,176,143,3),7.5,15,1),mould(seam,14,1.6),mould(lid,16.5,3,.45)];
+  for(const side of [-1,1]){
+    casing.push(mould(rect(side*89,2,3,99,1),6,10));
+    for(const y of [-48,36,59])casing.push(rib(side*88,y,10,3,9,6));
+  }
+  const ports:Geo[]=[],keys:Geo[]=[];
+  for(const [x,y,w,h] of [[-6,23,55,28],[48,23,55,28],[-62,36,38,15],[-30,60,40,12],[42,-59,48,14],[76,-60,16,12]]){
+    const face=rect(0,0,w,h,1.6);
+    face.holes.push(rect(0,0,w-4,h-4,1));
+    const depth=y<0?5:14;
+    const socket=[mould(face,-depth/2,depth),rib(0,0,-depth*.44,2,h-3,depth*.88)];
+    if(h>20){
+      for(const side of [-1,1]){
+        socket.push(rib(side*12,-5,-5,2,15,10),rib(side*25,4,-7,4,3,12));
+        keys.push(rib(x+side*4,y,-4,3,46,8));
+      }
+      socket.push(mould(rect(0,-h/2,9,5),-10,6));
+    }
+    for(const g of socket)ports.push(g.rotateZ(y>0 && y<55?Math.PI/2:0).translate(x,y,0));
+  }
+  mount("",[rubber,...casing],[0x15191e,...ports],[nylon,...keys]);
+
+  const frame=outline([[-106,-89],[107,-89],[107,90],[87,90],[87,76],
+    [9,76],[9,81],[-31,81],[-31,76],[-93,76],[-93,88],[-106,88]],3);
+  frame.holes.push(outline([[-80,-69],[82,-69],[82,68],[24,68],[24,57],
+    [-2,57],[-2,69],[-80,69]],3));
+  const foam=[mould(frame,-10,20,1)];
+  const tongue=outline([[-76,-87],[75,-87],[75,-152],[52,-178],[41,-178],[37,-173],[-39,-173],
+    [-43,-178],[-54,-178],[-76,-154]],5);
+  foam.push(mould(tongue,-21,8,1));
+  for(const side of [-1,1]){
+    const cheek=outline([[-157,-18],[-157,-7],[-145,2],[-117,2],[-100,14],[-87,14],[-87,-18]],3);
+    foam.push(mould(cheek,0,17,1).rotateX(Math.PI/2).rotateZ(Math.PI/2).translate(side*66,0,0),
+      mould(rect(side*99,-6,12,164,2),7,14,1),
+      mould(rect(side*76,-81,29,11,2),6,12,1));
+    foam.push(mould(rect(side*54,-130,10,22,2),-13,9,1));
+    for(const y of [-67,-32,4,41,76])foam.push(mould(rect(side*107,y,5,7),-8,23,.7));
+  }
+  foam.push(mould(rect(-50,79,80,8,2),4,8,.8),mould(rect(36,79,47,8,2),4,8,.8));
+  mount("Mount",[0x414346,...foam]);
+}
+
+function parkingElectrics(add:ServiceMount){
+  const shell=outline([[-53,-32],[-50,-36],[50,-36],[53,-32],[53,38],
+    [48,43],[-48,43],[-53,38]],4);
+  const cover=rect(0,5,107,77,3.8);
+  const seam=rect(0,4,108,78,4);
+  seam.holes.push(rect(0,4,102,72,3));
+  const body:Geo[]=[mould(shell,-2,19,1),mould(cover,10,6,.9),mould(seam,7,1.6)];
+  const ears:Geo[]=[],sockets:Geo[]=[];
+  for(const side of [-1,1]){
+    const tab=outline([[-10,-19],[4,-19],[11,-12],[11,6],[6,12],[6,19],[-10,19]],2.2);
+    tab.holes.push(controllerHole(1,-6,4.4));
+    const post=rect(0,0,10,10,3);
+    post.holes.push(controllerHole(0,0,2.3));
+    const foot=mould(tab,-9,3.2);
+    if(side<0)foot.rotateZ(Math.PI);
+    ears.push(foot.translate(side*61,side*4,0),mould(post,-2,12).translate(side*62,side*17,0));
+    for(const y of [-23,32])ears.push(rib(side*53,y,-2,3,7,14));
+    body.push(rib(side*33,43,1,15,2,5));
+  }
+  for(const [x,w] of [[-32,31],[2,29],[34,25]]){
+    for(const g of controllerSocket(w,15))sockets.push(g.rotateX(Math.PI/2).translate(x,-35,-1));
+  }
+  for(const g of [...body,...ears,...sockets])g.rotateX(-Math.PI/2-.08);
+  add("ParkAssist",[360,92,137],[rubber,...body],[nylon,...ears],[0x1c2024,...sockets]);
+}
+
+function startStopElectrics(add:ServiceMount){
+  const caseFace=outline([[-40,-36],[-38,-40],[38,-40],[40,-36],[40,38],
+    [36,42],[-36,42],[-40,38]],4);
+  const body:Geo[]=[mould(caseFace,-5,16,1.2),mould(rect(0,-8,82,63,4),6,7,1.3),
+    mould(rect(0,-12,80,52,4),10.5,3,.8)];
+  const tabs:Geo[]=[],sockets:Geo[]=[];
+  for(const side of [-1,1]){
+    const lug=outline([[-7,-12],[4,-12],[12,-5],[12,5],[4,12],[-7,12]],3);
+    lug.holes.push(controllerHole(3,0,3.5));
+    const ear=mould(lug,-10,4);
+    if(side<0)ear.rotateZ(Math.PI);
+    tabs.push(ear.translate(side*46,-7,0),rib(side*36,32,4,3,18,4));
+    for(const y of [-17,3]){
+      const fin=outline([[-6,-9],[6,-9],[-6,4]],1);
+      const web=mould(fin,0,2).rotateX(Math.PI/2);
+      if(side<0)web.rotateZ(Math.PI);
+      tabs.push(web.translate(side*45,y,0));
+    }
+  }
+  for(const y of [27,32,37])tabs.push(rib(0,y,4,69,1.5,3));
+  for(const g of controllerSocket(46,18))sockets.push(g.rotateX(Math.PI/2).translate(0,-39,-1));
+  for(const g of [...body,...tabs,...sockets])g.rotateY(Math.PI/2+Math.atan(.48));
+  add("Stabilizer",[-439,308,1747],[rubber,...body],[nylon,...tabs],[0x1d2024,...sockets]);
+}
+
+function dmeElectrics(add:ServiceMount){
+  const mount=(key:string,...layers:Layer[])=>{
+    for(const [, ...parts] of layers)for(const g of parts)g.rotateX(-.22);
+    add("RearDme"+key,[0,551,-1246],...layers);
+  };
+  const bridge=outline([[-82,-82],[-82,-59],[-73,-43],[-73,65],[-68,78],[-54,78],
+    [-54,91],[-13,91],[-13,78],[71,78],[84,73],[124,73],[120,36],[111,30],[74,30],[74,-25],
+    [111,-44],[116,-55],[116,-82],[76,-82],[76,-65],[69,-65],[69,-77],[-38,-77],[-38,-66],[-45,-66],[-45,-82]],4);
+  bridge.holes.push(rect(8,0,63,80,9));
+  const plate:Geo[]=[],pads:Geo[]=[];
+  for(const y of [-69,69])for(const x of [-18,24,62]){
+    const hole=()=>controllerHole(x,y,3.65);
+    bridge.holes.push(hole());
+    const shoulder=rect(x,y,15,14,6);
+    shoulder.holes.push(hole());
+    pads.push(mould(shoulder,-2,4));
+  }
+  plate.push(mould(bridge,1.2,2.4));
+  for(const x of [-63.5,96]){
+    const foot=rect(0,0,37,44,6);
+    foot.holes.push(rect(0,-7,8,14,3.9));
+    const fold=outline([[-81,0],[-81,2.4],[-85,3],[-94,14],[-98,15],[-98,12.6],[-96,12],[-87,1]],1);
+    plate.push(mould(foot,13.8,2.4).translate(x,-119,0),
+      mould(fold,0,37).rotateZ(Math.PI/2).rotateY(Math.PI/2).translate(x,0,0));
+  }
+  for(const [x,y] of [[-33,90],[103,72]]){
+    const shelf=rect(0,0,40,36,5);
+    shelf.holes.push(rect(0,2,10,8,4));
+    plate.push(mould(shelf,0,2.4).rotateX(Math.PI/2).translate(x,y,17));
+  }
+  mount("Mount",[steel,...plate]);
+
+  const base=rect(0,0,177,185,9);
+  const lid=rect(0,0,163,170,12);
+  lid.holes.push(rect(0,0,149,156,9));
+  const metal:Geo[]=[mould(base,-17,26,2.4),mould(rect(0,0,180,188,9),-28,3,.7),
+    mould(rect(0,0,174,182,9),-32,4,1),mould(lid,-35,3,1),...pads];
+  const stamp=rect(-42,0,33,35,4);
+  stamp.holes.push(rect(-42,0,28,30,3));
+  metal.push(mould(stamp,-34.6,1.5,.45));
+  for(const sign of [-1,1]){
+    metal.push(mould(rect(0,0,29,3,1.5),-34.7,1.8,.5).rotateZ(sign*.79).translate(-42,0,0));
+    for(const x of [-65,-33,0,33,65])metal.push(rib(x,sign*90,-15,4,6,19));
+  }
+  const sockets:Geo[]=[];
+  for(const [y,w] of [[28,84],[-44,54]]){
+    for(const g of controllerSocket(w,27))
+      sockets.push(g.rotateZ(Math.PI/2).rotateY(-Math.PI/2).translate(-88,y,-17));
+  }
+  mount("",[0xb4b7b7,...metal],[rubber,...sockets]);
+}
+
+function pdkElectrics(add:ServiceMount){
+  const mount=(key:string,...layers:Layer[])=>{
+    for(const [, ...parts] of layers)for(const g of parts)g.rotateY(-Math.PI/2).rotateZ(-1.29);
+    add("RearPdk"+key,[565,565,-1696],...layers);
+  };
+  const frame=outline([[-92,-56],[-60,-56],[-60,-70],[-36,-70],[-36,-56],
+    [9,-56],[9,-68],[41,-68],[41,-56],[92,-56],[92,55],[-92,55]],4);
+  frame.holes.push(rect(0,0,148,85,4),rect(25,-61,20,7,1.5),
+    controllerHole(-48,-62,4));
+  const tray:Geo[]=[mould(frame,-2,4),rib(0,53,5,172,4,11),rib(0,-53,1,147,3,3)];
+  const clips:Geo[]=[];
+  for(const side of [-1,1]){
+    const rail=outline([[-55,0],[-55,9],[-49,15],[-30,15],[-26,9],[-12,9],
+      [-8,17],[7,17],[11,8],[25,8],[30,16],[52,16],[54,0]],2);
+    tray.push(mould(rail,0,4).rotateZ(Math.PI/2).rotateY(Math.PI/2).translate(89*side,0,0));
+    for(const y of [-41,0,39]){
+      const hook=outline([[-6,11],[-1,11],[-1,3],[3,3],[3,16],[-4,16]],.9);
+      const lip=mould(hook,0,10).rotateX(Math.PI/2);
+      if(side<0)lip.rotateZ(Math.PI);
+      clips.push(lip.translate(side*88,y,0));
+    }
+    tray.push(rib(80*side,-53,5,15,4,10));
+  }
+  mount("Mount",[rubber,...tray],[nylon,...clips]);
+
+  const flange=outline([[-85,-50],[-75,-50],[-75,-23],[56,-23],[56,-50],[85,-50],[85,50],[-85,50]],2);
+  const lid=outline([[-80,-23],[58,-23],[62,-18],[78,-18],[81,-13],[81,45],[-80,45]],5);
+  const alloy:Geo[]=[mould(flange,3,6,1),mould(rect(0,13,166,69,5),8,6,1),
+    mould(lid,19,18,2.8),mould(rect(-4,12,135,44,4),28.4,1.6,.5)];
+  for(const y of [2,19])alloy.push(mould(rect(-6,y,97,3,1.4),29.6,1.4,.45));
+  const sockets:Geo[]=[];
+  for(const x of [-42,23]){
+    for(const g of controllerSocket(58,27))
+      sockets.push(g.rotateX(Math.PI/2).translate(x,-23,17));
+  }
+  mount("",[0xa2a6a6,...alloy],[rubber,...sockets]);
+}
+
+function luggageElectrics(add:ServiceMount){
   const centre=(key:string,...layers:Layer[])=>{
     for(const [, ...elements] of layers)for(const g of elements)g.rotateX(-Math.PI/2);
     add("Rear"+key,[0,548,-1351],...layers);
@@ -893,6 +1651,17 @@ function tankService(root:THREE.Object3D){
   resize(false,"195");
   powerDistributor(add);
   luggageElectrics(add);
+  entrySensors(add);
+  wheelPressureUnits(root);
+  tirePressureElectrics(add);
+  rearBcmElectrics(add);
+  parkingElectrics(add);
+  startStopElectrics(add);
+  dmeElectrics(add);
+  pdkElectrics(add);
+  dashElectrics(add);
+  footwellElectrics(add,"L");
+  footwellElectrics(add,"R");
   add("PumpControl",[-119,502.5,1104],...pumpController());
   const mount:RoutePoint=[51,504,1128];
   add("NvldMount",mount,...nvldBracket());
@@ -950,7 +1719,78 @@ function tank([body,shield,filler]:THREE.Mesh[]){
       [-2,30],[0,28],[0,21],[-3,20]]),between([-570,409,878],[-561,401,879],23)]);
 }
 
-function pedalJoint(body:THREE.Mesh,pose:THREE.Matrix4){
+function pedalBridge(){
+  const frame:Geo[]=[
+    deck([[302,861],[330,855],[351,840],[404,841],[418,858],[421,907],[407,943],[357,963],[305,950]],
+      589,6,[[377,909,14],[336,901,7]],8,.65,10),
+    deck([[300,943],[343,947],[406,930],[409,939],[355,958],[306,954]],596,11,[],3,.65)
+  ];
+  for(const x of [353,411]){
+    const cheek=outline([[827,562],[839,545],[864,546],[881,560],[946,561],[926,590],[843,590]],6);
+    cheek.holes.push(new THREE.Path().absarc(847,563,9.2,0,Math.PI*2,true),
+      outline([[877,581],[891,567],[924,567],[916,581]],3));
+    frame.push(cast(cheek,7,.65,12).rotateY(-Math.PI/2).translate(x,0,0),
+      axisTube([x,563,847],[x+1,563,847],[[-5,8.4],[-5,14],[-4,15],[4,15],[5,14],[5,8.4]]),
+      deck([[x-2,855],[x+2,855],[x+2,937],[x-2,937]],596,10,[],2,.5));
+  }
+  for(const z of [868,937])frame.push(deck([[301,z-2],[416,z-2],[416,z+2],[301,z+2]],596,10,[],1,.45));
+  return frame;
+}
+
+function clutchUpperArm(){
+  const hub=axisTube([382,563,847],[383,563,847],[[-24,11],[-24,17],[-22,19],[22,19],[24,17],[24,11]]);
+  const web=outline([[825,433],[863,433],[874,476],[870,505],[858,555],[833,555],[827,499]],4);
+  const parts=[hub,cast(web,5,.7).rotateY(-Math.PI/2).translate(382,0,0),
+    deck([[364,825],[392,825],[392,863],[364,863]],434,3,[],1,.45)];
+  for(const x of [367,397]){
+    const wall=outline([[825,435],[863,435],[874,476],[869,509],[857,553],[832,553],[827,488]],4);
+    wall.holes.push(outline([[837,507],[858,507],[850,538],[839,538]],4),
+      outline([[834,445],[856,445],[861,464],[834,464]],3));
+    parts.push(cast(wall,4,.55).rotateY(-Math.PI/2).translate(x,0,0));
+  }
+  for(const y of [440,469,502,543])parts.push(deck([[366,832],[398,832],[398,858],[366,858]],y,3,[],1,.45));
+  for(const [y,z,d] of [[440,832,25],[469,861,-28],[505,833,22],[522,855,-20]]){
+    const rib=outline([[z,y],[z+d,y+19],[z+d,y+22],[z,y+3]],1);
+    parts.push(cast(rib,29,.45).rotateY(-Math.PI/2).translate(382,0,0));
+  }
+  parts.push(bush(382,488,857,15,9.5,29,true));
+  return parts;
+}
+
+// WM 300519: the switch is integral. Fit the pushrod to the stock pedal;
+// the firewall angle is estimated, not a measured mounting dimension.
+function clutchMaster():Layer[]{
+  const tube=(profile:XY[])=>axisTube([0,0,0],[0,0,1],profile);
+  const shell:Geo[]=[
+    tube([[78,7],[78,10],[83,12],[99,17],[109,18],[112,21],[118,21],[118,28],[120,29],
+      [124,29],[125,21],[131,21],[133,18],[168,17],[178,15],[180,12],[180,7]]),
+    tube([[179,5],[179,11],[184,11],[185,12],[188,12],[189,10],[189,5]]),
+    axisTube([0,14,161],[0,15,161],[[0,4],[0,8],[5,8],[7,6],[18,6],[19,7],[22,6],[22,4]])
+  ];
+  for(const a of [0,Math.PI*.5,Math.PI,Math.PI*1.5]){
+    shell.push(cast(outline([[13,130],[22,130],[20,164],[15,176],[13,176]],1.6),3,.4)
+      .rotateX(Math.PI/2).rotateZ(a));
+  }
+  for(const a of [0,Math.PI*2/3,Math.PI*4/3]){
+    shell.push(cast(outline([[17,-6],[24,-6],[25,5],[17,6]],1),6,.4).translate(0,0,108).rotateZ(a));
+  }
+  const port=outline([[-11,-7],[11,-7],[11,4],[7,8],[-8,8],[-11,4]],2);
+  port.holes.push(outline([[-9,-5],[9,-5],[9,3],[6,6],[-7,6],[-9,3]],1));
+  const socket=[
+    cast(port,33,.36).translate(0,-19,174),
+    cast(outline([[-11,-24],[11,-24],[11,-12],[6,-6],[-6,-6],[-11,-12]],2),32,.6).translate(0,0,143),
+    deck([[-5,161],[5,161],[5,183],[-5,183]],-27,3,[],1,.45),
+    tube([[72,5],[72,9],[75,11],[83,11],[86,13],[89,13],[89,6]])
+  ];
+  const rod=[tube([[9,.1],[9,5],[29,5],[31,6],[47,6],[47,8],[50,8],[50,5],[68,5],[69,7],[77,7],[77,.1]]),
+    cast(outline([[-7,-7],[7,-7],[7,5],[4,8],[-6,8],[-7,5]],1.6),23,.7).translate(0,0,4)];
+  const pins=[-6,-2,2,6].map(x=>between([x,-19,158],[x,-19,184],.75));
+  const layers:Layer[]=[[0x32373c,...shell],[0x202428,...socket],[0x73797b,...rod],[0xb4a181,...pins]];
+  for(const [, ...parts] of layers)for(const g of parts)g.rotateX(.58).translate(382,488,857);
+  return layers;
+}
+
+function pedalJoint(body:THREE.Mesh,pose:THREE.Matrix4,spy:boolean){
   const add=(name:string,color:number,...pieces:Geo[])=>{
     const m=new THREE.Mesh();
     m.name="Service981__"+name;
@@ -994,10 +1834,18 @@ function pedalJoint(body:THREE.Mesh,pose:THREE.Matrix4){
       between([x,600,864],[265+43*s,593,994],3.5));
     const insert=shaft([[4,8.1],[4,10.2],[6,10.95],[23,10.95],[23,15],[25,15],[26,14],[26,8.1]]);
     if(s<0)insert.rotateY(Math.PI).translate(530,0,1694);
+    if(spy)add(s>0?"clutchSleeveL":"clutchSleeveR",rubber,insert.clone().translate(382-265+s,0,0));
     sleeve.push(insert);
   }
   for(const z of [882,940,992])carrier.push(box(265,596,z,84,9,4));
-  add("pedalCarrier",nylon,...carrier);
+  add("pedalCarrier",nylon,...carrier,...pedalBridge());
+  if(spy){
+    add("clutchHead",nylon,...clutchUpperArm());
+    const cylinder=new THREE.Mesh();
+    cylinder.name="Service981__clutchMaster";
+    body.add(cylinder);
+    fit(cylinder,pose,...clutchMaster());
+  }
   add("pedalSleeves",rubber,...sleeve);
   add("pedalPivot",steel,shaft([[-42,.1],[-42,6],[-40,7.9],[-39,7.9],[-39,7.2],[-37,7.2],
     [-37,7.9],[37,7.9],[37,11.5],[41,11.5],[42,10],[42,.1]]));
@@ -1125,6 +1973,25 @@ function supportEye(radius:number,bore:number,height:number){
   return new THREE.LatheGeometry(profile.map(([r,y])=>new THREE.Vector2(r,y)),24);
 }
 
+function brakeVacuumBridge(){
+  // 604-015 and 604-010 share this carrier; distances are relative to the vacuum pipe.
+  const base=deck([[-6,-6],[-1,-8],[12,-8],[17,-10],[23,-8],[35,-7],[40,-5],[54,-6],
+    [57,-4],[57,4],[54,6],[40,5],[35,7],[23,8],[17,10],[12,8],[-1,8],[-6,6]],
+    -10.4,2.8,[[17,0,3.1]],2.6,.3,8);
+  const parts:Geo[]=[base,supportEye(6.3,2.85,16).translate(17,-3,0),
+    vacuumSaddle(7.5,15,.93,Math.PI/2)];
+  for(const x of [32,52]){
+    parts.push(vacuumSaddle(2.375,11,.8,Math.PI/2).translate(x,-1,0));
+  }
+  for(const z of [-4.3,4.3]){
+    const cheek=outline([[3,-10],[7,-5],[10,-2],[15,-2],[15,-10]],1);
+    const rib=outline([[20,-10],[20,-1],[24,-2],[30,-5],[35,-5],[39,-7],
+      [45,-7],[50,-5],[55,-4],[56,-10]],1.2);
+    parts.push(cast(cheek,1.6,.22).translate(0,0,z),cast(rib,1.6,.22).translate(0,0,z));
+  }
+  return parts;
+}
+
 function vacuumComb(){
   const beam=deck([[-48,-5],[-44,-6],[36,-6],[43,-4],[43,4],[36,6],[-44,6],[-48,5]],
     -10.9,6,[[-15,0,2.8],[37,0,2.8]],2,.35,8);
@@ -1182,10 +2049,12 @@ function vacuumSupports(body:THREE.Mesh,mount:THREE.Matrix4,center:THREE.TubeGeo
     fit(mesh,mount,[nylon,...parts]);
   };
   place(make("Comb"),center,2.42/16,0,vacuumComb());
+  place(make("Bridge"),center,14.88/16,0,brakeVacuumBridge());
   const floor=vacuumFloorBracket();
   [10.84,13.36,14.38,15.32].forEach((k,i)=>{
     place(make("Floor"+(i+1)),center,k/16,i===0 ? .62 : 0,i===3?floor:floor.map(g=>g.clone()));
   });
+  const rearFloor=[make("Floor5"),make("Floor6")];
   const near=make("Rear1"),far=make("Rear2");
   return (rear:THREE.TubeGeometry,spy:boolean)=>{
     const path=rear.parameters.path;
@@ -1195,6 +2064,11 @@ function vacuumSupports(body:THREE.Mesh,mount:THREE.Matrix4,center:THREE.TubeGeo
       const i=distances.findIndex(d=>d>=distance);
       return (i-1+(distance-distances[i-1])/(distances[i]-distances[i-1]))/(distances.length-1);
     };
+    const length=distances[distances.length-1];
+    // PET 604-015: the two upright saddles on #3 match #7 (six total), not the single multi-slot #6.
+    for(const [i,mm] of [39,183].entries()){
+      place(rearFloor[i],rear,at(mm/length),0,vacuumFloorBracket());
+    }
     place(near,rear,at(spy ? .56 : .47),spy ? -.12 : .48,vacuumRearBracket());
     if(!spy||!far.userData.frontAxle)place(far,rear,at(.78),0,vacuumRearBracket());
     far.visible=!spy;
@@ -1257,7 +2131,7 @@ function servo([body,reservoir,master,vacuum,seal,boot]:THREE.Mesh[],spy:boolean
     [1154,136],[1164,126],[1172,104],[1198,63],[1202,49],[1202,17]]);
   const ribs=[1082,1093,1124,1135].map(z=>axial([[z,138],[z+1,141],[z+4,142],[z+6,138]]));
   const mount=pose(358.79,464.76,1104.04).multiply(new THREE.Matrix4().makeRotationZ(Math.PI/12));
-  pedalJoint(body,mount);
+  pedalJoint(body,mount,spy);
   fit(body,mount,[0x34373a,drum,...ribs,
     axial([[1197,34],[1203,43],[1209,42],[1211,40],[1211,21],[1207,21],[1207,17],[1197,17]]),
     between([172,512,1164],[172,512,1195],22,15),between([358,512,1164],[358,512,1191],21,15)],

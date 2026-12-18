@@ -207,5 +207,11 @@ export function fitRimStyle(rim: THREE.Mesh, cap: THREE.Mesh, hub: THREE.Vector3
         mat.needsUpdate = true;
       }
     }
+    const angle = key === "429" ? .9 * Math.PI : Math.PI;
+    const seat = new THREE.Matrix4().makeRotationX(angle);
+    if (side < 0) seat.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+    const center = new THREE.Vector3(0, wheels[key].inch * .0127 + .003, 0).applyMatrix4(seat).add(hub);
+    center.x += side * (face - 24) / 1000;
+    return { corner: (rear ? "R" : "F") + (side > 0 ? "L" : "R"), seat: seat.setPosition(center) };
   };
 }

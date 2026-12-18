@@ -1,4 +1,4 @@
-import { sharedRear, exhaustVacuumKey, exhaustVisible, prepareRearRunning, exhaustFinish, exhaustOwner, rearSuspensionVisible, isExhaust, prepareRearExhaust, syncExhaustTip } from "./rear-axle-981";
+import { clutchLinePrefix, sharedRear, exhaustVacuumKey, exhaustVisible, prepareRearRunning, exhaustFinish, exhaustOwner, rearSuspensionVisible, isExhaust, prepareRearExhaust, syncExhaustTip } from "./rear-axle-981";
 import { batteryChoices, batterySpec, prepareFrontSystems, serviceVisible } from "./front-systems-981";
 import { axleLevelVisible, brakeVisible, columnVisible, prepareFrontAxle, finishFrontAxle } from "./front-axle-981";
 import { prepareRoof } from "./console-roof-981";
@@ -18,7 +18,7 @@ import { doorExterior, doorPartVisible, doorLayers, doorOverlay, fitDoorDetails,
 import { isDoorPane, fitOutlets, badgeVisible, stockBodyLink, prepareRear, rearBucket, rearExteriorRef, rearKey, rearLining, rearCamera, rearCameraPort, rearElectrics } from "./rear-981";
 import { prepareLampRegions, type LampHit, type LampRegion } from "./front-lamp-regions";
 import { prepareCooling } from "./cooling-981";
-import { type FrontFit, darkTailLamps, defaultFrontFit, hasFrontDrl, lampRegionAvailable, frontPartVisible, electronicKeys, rearPark, frontKeys, frontPrefix, editEquipment, equipmentChoices, allowsComfortSeat, guardAllowed, modelEquipment, consolePadAllowed, slushAvailable, wheels, wheelCode, wheelAllowed, wheelPrLabel, isWheel, wideWheel, type WheelKey, tireWidth, visiblePlate, ensurePlate, split, prepareStandardFront } from "./exterior-981";
+import { type FrontFit, darkTailLamps, defaultFrontFit, hasFrontDrl, lampRegionAvailable, frontPartVisible, electronicKeys, rearPark, frontKeys, frontPrefix, editEquipment, equipmentChoices, vehicleChoices, vehicleRow, allowsComfortSeat, guardAllowed, modelEquipment, consolePadAllowed, slushAvailable, wheels, wheelCode, wheelAllowed, wheelPrLabel, isWheel, wideWheel, type WheelKey, tireWidth, visiblePlate, ensurePlate, split, prepareStandardFront } from "./exterior-981";
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { createCapMap, fitRimStyle } from "./wheel-981";
@@ -67,14 +67,16 @@ export function xrayMeshSection(id:string,name:string) {
     if (name==="Axle981__steeringHarness" || /^Brake981__harness[LR]$/.test(name)) return "wiring";
     if (/^Column981__(screw|lockScrew|frameNuts)$/.test(name) || /^Axle981__pipe(Clip|Bolt|Carrier(?:Bolt)?|Tab(?:Bolt|Nut))[LR]$/.test(name)) return "mechanical";
     if (name==="tripo_part_2_4036" || name==="tripo_part_4_4036") return "electronics";
+    if (name.startsWith(clutchLinePrefix)) return "lines";
     if (/^(?:Rear)?Brake981__(pipe|hose|feed|bridge|center|underbody)[LR]$/.test(name) || /^Brake981__master[89]$/.test(name)) return "lines";
     if (/^(RearBrake981__(wear|parkMotor)[LR]|RearHub981__speed[LR]|RearSusp981__(level[LR]|chassisControl|parkingControl)|Axle981__(speed|bodyAccel|levelSensor)[LR]|Brake981__(hydraulic|wear[LR]))$/.test(name)) return "electronics";
   }
   if (id==="pm-fuel") {
     if(/^Service981__fuel(Coupling|Pressure|Purge)$/.test(name))return "lines";
-    if(name.startsWith("Service981__fuelRear"))return "electronics";
+    if(/^Service981__fuelTpm(?:Valve|Cap)/.test(name))return "mechanical";
+    if(/^Service981__fuel(?:Rear|Dash|Tpm|Entry)/.test(name))return "electronics";
     if(name.startsWith("Service981__fuelDistributor"))return /(?:Lower|Upper)$/.test(name)?"wiring":"electronics";
-    if(name.startsWith("Service981__fuel"))return /^Service981__fuel(Sender|Nvld|PumpControl|Battery(Fuse(Box|60A|60B|80))?)$/.test(name)?"electronics":"mechanical";
+    if(name.startsWith("Service981__fuel"))return /^Service981__fuel(Sender|Nvld|PumpControl|ParkAssist|Stabilizer|Battery(Fuse(Box|60A|60B|80))?)$/.test(name)?"electronics":"mechanical";
     const control=exhaustVacuumKey(name);
     if (control) return control==="changeover" ? "electronics" : control==="holder" ? "mechanical" : "vacuum";
   }
@@ -284,6 +286,46 @@ function meshLabel(obj: THREE.Object3D): string {
   if (obj.userData.rearSection) return obj.name;
   return obj.userData.hingeRef || obj.userData.exteriorGrille || namedPartRoot(obj)?.userData.garagePartName ||
     obj.name || `unnamed:${obj.type}:${obj.uuid.slice(0, 8)}`;
+}
+
+// Only the audited, unassigned fragments of each stock GLB. The same
+// tripo number in another file can be a catalog part or a silencer inlet.
+const unnamedXrayFragments: Record<string, readonly string[]> = {
+  "petka-models/merged/cooling.glb": ["5", "5_R", "7", "7_R"],
+  "petka-models/merged/fuel.glb": ["1", "3", "4", "5", "7", "8", "9", "11"],
+  "petka-models/merged/intake.glb": ["1", "4", "7", "11", "12"],
+  "petka-models/merged/engine.glb": ["6", "10"],
+  "petka-models/merged/suspension.glb": ["10", "3_5010", "3_R_5010"],
+  "petka-models/merged/driveline.glb": ["11", "12", "31", "35"],
+  "petka-models/merged/oil-cooling.glb": ["13"],
+};
+
+function alignIntake981(scene: THREE.Group) {
+  // PET 106-000: fit the duct rim to the throttle in body space; the same GLB also contains a 105-020 coolant hose.
+  const parts = ["0", "3", "5", "6", "8"].map(id => scene.getObjectByName("tripo_part_" + id));
+  const duct = parts[3];
+  if (!(duct instanceof THREE.Mesh) || duct.geometry.attributes.position.count !== 6159) return;
+  const parent = duct.parent;
+  if (!parent || !parts.every((p): p is THREE.Mesh => p instanceof THREE.Mesh && p.parent === parent)) return;
+  parent.updateWorldMatrix(true, false);
+  const delta = new THREE.Vector3(.0043, .0346, -.0034).applyMatrix3(new THREE.Matrix3().setFromMatrix4(parent.matrixWorld).invert());
+  for (const part of parts) part.position.add(delta);
+}
+
+function removeUnnamedXrayMeshes(scene: THREE.Group, layer: XrayAssembly, links: readonly ModelOemLink[]) {
+  const refs = new Set(unnamedXrayFragments[layer.glbRel]?.map(id => "tripo_part_" + id));
+  for (const link of links) {
+    if (link.kind === "mesh" && link.assemblyId === layer.id) refs.delete(link.ref);
+  }
+  // The loader owns the source resources. Detach only leaves of this instance,
+  // before shading, picking and list publication, never during traversal.
+  const discard: THREE.Mesh[] = [];
+  scene.traverse(o => {
+    if (!(o instanceof THREE.Mesh) || o.children.length || o.userData.coolingKey) return;
+    const name = meshLabel(o).trim();
+    if (!name || name.startsWith("unnamed:") || refs.has(name)) discard.push(o);
+  });
+  for (const mesh of discard) mesh.removeFromParent();
 }
 
 export const towLayers = new Map<string, { peer: string; rim: boolean }>();
@@ -573,8 +615,9 @@ function fitWheelSections(root: THREE.Group, spyder: boolean, invalidate: () => 
     const cap = rim.getObjectByName(names.cap);
     if (cap instanceof THREE.Mesh) style.push(fitRimStyle(rim, cap, hub, side, rear, axis + side * offset));
   }
+  const valveSeats = new Map<string, THREE.Matrix4>();
   let current: WheelKey | undefined;
-  return (fit: FrontFit) => {
+  return Object.assign((fit: FrontFit) => {
     frontSizes.forEach(set => set(fit.blade === "008" && !(fit.version === "boxster-sport" && fit.inlet === "011")));
     const key = wheelCode(fit) ?? "423";
     if (current === key) return;
@@ -583,9 +626,12 @@ function fitWheelSections(root: THREE.Group, spyder: boolean, invalidate: () => 
       resize.forEach(set => set(key));
     }
     const enamel = capMap(key);
-    style.forEach(set => set(key, enamel));
+    for (const set of style) {
+      const result = set(key, enamel);
+      if (result) valveSeats.set(result.corner, result.seat);
+    }
     current = key;
-  };
+  }, { valveSeats });
 }
 
 // PET 905-005: the standard red unit has two banks of red prisms above a
@@ -1284,6 +1330,7 @@ async function parseScene(rel: string, readGlb: LocatorGlbViewerProps["readGlb"]
   return scene;
 }
 
+const powercaseUrl = new URL("../assets/powercase-981.glb", import.meta.url).href;
 const boxsterPanels = new URL("../assets/boxster-981-ordinary.glb", import.meta.url).href;
 
 function sceneSources(readGlb: LocatorGlbViewerProps["readGlb"], reuse: boolean) {
@@ -1297,7 +1344,7 @@ function sceneSources(readGlb: LocatorGlbViewerProps["readGlb"], reuse: boolean)
   }
   let closed = false;
   async function read(rel: string) {
-    const scene = rel === boxsterPanels || rel === leftDoorUrl || rel === selectorUrl || rel === steerUrl
+    const scene = rel === powercaseUrl || rel === boxsterPanels || rel === leftDoorUrl || rel === selectorUrl || rel === steerUrl
       ? (await new GLTFLoader().loadAsync(rel)).scene
       : await parseScene(rel, readGlb);
     const materials = new Set<THREE.Material>();
@@ -1422,6 +1469,10 @@ type Runtime = {
   gizmoDragging: () => boolean;
 };
 
+const codeOrder = new Intl.Collator("en", { numeric: true });
+const sortKey = (code: string) => wheelPrLabel(code).replace(/^-/, "");
+const compareEquipment = (a: { code: string }, b: { code: string }) => codeOrder.compare(sortKey(a.code), sortKey(b.code));
+
 const orvrOption = { code: "664", name: "ORVR 加油油气回收" };
 
 function FrontConfiguration({ fit, selected, onChange, orvr, onOrvrChange, xyb, onXybChange, batteryPr, onBatteryPrChange }: {
@@ -1454,6 +1505,7 @@ function FrontConfiguration({ fit, selected, onChange, orvr, onOrvrChange, xyb, 
     setExpanded(true);
   }
   useEffect(() => cancelClose, []);
+  const model = vehicleRow(fit);
   const rows = modelEquipment(fit, selected);
   const batteries=onBatteryPrChange?batteryChoices(fit.version==="spyder"):[];
   const current=onBatteryPrChange?batterySpec(fit.version==="spyder",batteryPr):undefined;
@@ -1463,10 +1515,13 @@ function FrontConfiguration({ fit, selected, onChange, orvr, onOrvrChange, xyb, 
     { code: "XYB", name: "铝质外观燃油箱盖", enabled: xyb, change: onXybChange },
   ].filter(option => option.change);
   for (const option of extras) if (option.enabled) rows.push(option);
+  rows.sort(compareEquipment);
+  rows.unshift(model);
   const fixedWheel = equipmentChoices.some(({ code }) =>
     Object.hasOwn(wheels, code) && wheelAllowed(fit, code) && code !== wheelCode(fit)
   ) ? null : wheelCode(fit);
-  const fixed = (code: string) => code === fixedWheel || code === "250" || code === "480";
+  const fixed = (code: string) => code === fixedWheel || code === "250" || code === "480" ||
+    (code === "XAT" && model.code === "011");
   const toggler = useRef<HTMLButtonElement | null>(null);
   function toggle(code: string, button: HTMLButtonElement) {
     setInch(null);
@@ -1477,7 +1532,8 @@ function FrontConfiguration({ fit, selected, onChange, orvr, onOrvrChange, xyb, 
     if (editing !== null) panel.current?.querySelector<HTMLButtonElement>(".front981-options button")?.focus({ preventScroll: true });
   }, [editing]);
   const wheelMenu = editing && isWheel(editing);
-  const options = current && editing===current.code ? batteries : [...equipmentChoices, ...extras.filter(option => !option.enabled)];
+  const options = editing === model.code ? vehicleChoices :
+    current && editing === current.code ? batteries : [...equipmentChoices, ...extras.filter(option => !option.enabled)];
   const choices = options.filter(({ code }) => (wheelMenu || !rows.some(row => row.code === code)) &&
     (code !== "113" && code !== "484" || (fit.northAmerica && editing !== "553")) &&
     guardAllowed(fit,code) && steerAllowed(fit,code) && trimAllowed(fit,code) && consolePadAllowed(fit,code) && (code !== "XHG" || fit.version !== "spyder") &&
@@ -1486,14 +1542,15 @@ function FrontConfiguration({ fit, selected, onChange, orvr, onOrvrChange, xyb, 
     (code !== "XLM" || fit.version === "spyder") && (code !== "XLN" || fit.version !== "spyder") &&
     (code !== "P06" || allowsComfortSeat(fit)) &&
     (code !== "541" && code !== "583" || fit.version !== "spyder") &&
+    (code !== "UX6" && code !== "UX7" || !!fit.tpm && editing !== fit.tpm) &&
     (code !== "IY1" && code !== "IY2" || fit.version !== "spyder" && (fit.year === 2014 || fit.year === 2015)) &&
     (code !== "788" || slushAvailable(fit)) && wheelAllowed(fit, code) &&
     !(code === "XLF" && (fit.version === "spyder" || (fit.version === "boxster-sport" && fit.inlet === "011"))) &&
     (!wheelMenu || (isWheel(code) && (!inch || wheels[code].inch === inch))) &&
     !((fit.version === "spyder" || fit.blackPack) && (code === "546" || code === "547")) &&
-    !(fit.version === "spyder" && ["648", "656", "551", "255", "257", "258", "259", "260", "261", "625", "153", "456", "635", "636", "638", "075", "601", "603", "-601,-603,-620"].includes(code)) &&
+    !(fit.version === "spyder" && ["XAT", "089", "648", "656", "551", "255", "257", "258", "259", "260", "261", "625", "153", "456", "635", "636", "638", "642", "075", "601", "603", "-601,-603,-620"].includes(code)) &&
     !(fit.version !== "spyder" && (code === "800" || code === "7X9" || code === "581")) &&
-    !(fit.version === "boxster-sport" && fit.inlet === "XAT" && code === "605"));
+    !(fit.version === "boxster-sport" && fit.inlet === "XAT" && code === "605")).sort(compareEquipment);
 
   useEffect(() => {
     if (!expanded) return;
@@ -1550,7 +1607,6 @@ function FrontConfiguration({ fit, selected, onChange, orvr, onOrvrChange, xyb, 
           <path d="m3.5 6 4.5 4.5 4.5-4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {fit.version === "boxster" && !fit.blade && <p className="muted" data-front-style="boxster">普通版前包围 · 008/009 未选</p>}
       <ul aria-label="车辆配置" aria-live="polite">
         {rows.map(({ code, name }) => (
           <li key={code} data-code={code}>
@@ -1559,7 +1615,7 @@ function FrontConfiguration({ fit, selected, onChange, orvr, onOrvrChange, xyb, 
               aria-expanded={editing === code} onClick={event => toggle(code, event.currentTarget)}>
               <b>{code === "-601,-603,-620" ? "无" : wheelPrLabel(code)}</b> <span>{name}</span>
             </button>
-            {!fixed(code) && code!=="195" && <button type="button" className="front981-remove" aria-label={`删除 ${code} ${name}`}
+            {code !== model.code && !fixed(code) && code !== "195" && <button type="button" className="front981-remove" aria-label={`删除 ${code} ${name}`}
               onClick={() => apply(code, null)}>−</button>}
           </li>
         ))}
@@ -1884,6 +1940,7 @@ export function LocatorGlbViewer({
         sizeBrakes?.(fit);
         fitServoVacuum?.(fit.version==="spyder");
         fitRearDrive?.(fit);
+        for (const apply of caseFits) apply(fit);
       }
       const units = garageMode === "xray" && garageStructure === "electronics";
       if (selectionOnly && selected && units) {
@@ -2099,6 +2156,7 @@ export function LocatorGlbViewer({
             if (reveal) surface(mat, 1, true, false);
           }
         }
+        if (garageMode === "xray" && fit.tpm) mesh.userData.fitTpm?.(sizeWheelsAndDiscs?.valveSeats, fit.tpmValve);
         const isLinked =
           (linked?.has(name) || (peer && linked?.has(peer))) || (asmLinked && !isSel);
         const mats = materialsOf(mesh);
@@ -2237,6 +2295,8 @@ export function LocatorGlbViewer({
     let fitFrontRims: (() => void) | undefined;
     let singleWrap: THREE.Group | null = null;
     let fitServoVacuum: ReturnType<typeof prepareFrontSystems>;
+    let powercases: Promise<THREE.Group | null> | undefined;
+    const caseFits: ((fit: FrontFit) => void)[] = [];
     let fitRearHubs: ReturnType<typeof prepareRearRunning>;
     let fitRearDrive: ReturnType<typeof prepareRearRunning>;
     let fitExhaust: ReturnType<typeof prepareRearExhaust>;
@@ -2291,7 +2351,7 @@ export function LocatorGlbViewer({
               const route=o.geometry.groups[live.current.orvr ? 1 : 0];
               o.geometry.setDrawRange(route.start,route.count);
             }
-            o.visible=(!standardFront || serviceVisible(id,name,live.current.orvr,fit.version==="spyder",live.current.xyb,fit.pasm)) &&
+            o.visible=(!standardFront || serviceVisible(id,name,live.current.orvr,fit.version==="spyder",live.current.xyb,fit.pasm,fit)) &&
               !(openPanel && name==="Service981__fuelDistributorCover") &&
               !(openGuide && name==="Service981__fuelDistributorUpper") &&
               (id!=="pm-fuel" || exhaustVisible(name,fit)) &&
@@ -2539,6 +2599,7 @@ export function LocatorGlbViewer({
       if (layerEntries.has(layer.id)) return;
       let glbScene: THREE.Group;
       const drive = standardFront && layer.id==="pm-302-000" && layer.glbRel==="petka-models/merged/driveline.glb";
+      const block = standardFront && layer.id==="pm-engine" && layer.glbRel==="petka-models/merged/engine.glb";
       const serviceLayer = standardFront && (layer.glbRel === "petka-models/merged/fuel.glb" ||
         layer.glbRel === "petka-models/201-020.glb" || layer.glbRel === "petka-models/604-000.glb");
       try {
@@ -2548,6 +2609,28 @@ export function LocatorGlbViewer({
         return;
       }
       if (disposed) return disposeObject(glbScene);
+      if (drive || block) {
+        const mesh = glbScene.getObjectByName(block ? "tripo_part_20" : "tripo_part_18");
+        if (mesh instanceof THREE.Mesh && mesh.geometry.attributes.position.count === (block ? 904042 : 47299)) {
+          const shells = await (powercases ??= store.load(powercaseUrl, false).catch(error => {
+            console.warn("powercase_load_fail", error);
+            return null;
+          }));
+          if (disposed) return disposeObject(glbScene);
+          const replacement = shells?.getObjectByName(mesh.name);
+          if (replacement instanceof THREE.Mesh) {
+            const original = mesh.geometry;
+            const apply = (fit: FrontFit) => {
+              const target = fit.version === "spyder" ? original : replacement.geometry;
+              if (target === mesh.geometry) return;
+              mesh.geometry.dispose();
+              mesh.geometry = target;
+            };
+            caseFits.push(apply);
+            apply(live.current.fit);
+          }
+        }
+      }
       if (drive) fitRearDrive=prepareRearRunning(glbScene,true,live.current.fit);
       if (serviceLayer) {
         const update=prepareFrontSystems(glbScene,layer.id,live.current.fit.version==="spyder");
@@ -2566,6 +2649,9 @@ export function LocatorGlbViewer({
       if (standardFront && layer.id === "pm-cooling" && layer.glbRel === "petka-models/merged/cooling.glb")
         prepareCooling(glbScene, frontVersion);
       if (layer.interiorZone === "liner") rebuildLuggage(glbScene, layer.id, standardFront);
+      if (garageUnified && standardFront && !layer.interiorZone) {
+        removeUnnamedXrayMeshes(glbScene, layer, live.current.reviewedInterior.links);
+      }
       shadeLoadedModel(glbScene, bases);
       applyGlassMaterials(glbScene, bases);
       const preview = live.current.preview;
@@ -2579,13 +2665,15 @@ export function LocatorGlbViewer({
       for (const side of sideList) {
         const piece = side === 1 ? glbScene.clone(true) : glbScene;
         if (side === 1) shadeLoadedModel(piece, bases);
-        piece.traverse(o => bindAssembly(o, layer.id));
         const wrap = new THREE.Group();
         wrap.name = side === 0 ? parent.name : parent.name + (side < 0 ? ":L" : ":R");
         wrap.userData.assemblyId = layer.id;
         wrap.userData.placementSide = side;
         wrap.add(piece);
         placeAssembly(wrap, { ...layer, transform: t }, side);
+        if (garageUnified && standardFront && layer.id === "pm-intake" && layer.glbRel === "petka-models/merged/intake.glb")
+          alignIntake981(piece);
+        piece.traverse(o => bindAssembly(o, layer.id));
         if (layer.id === "susp") {
           applyManualTransform(wrap, preview?.driveline ?? null);
         }

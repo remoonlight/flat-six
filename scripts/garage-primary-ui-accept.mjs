@@ -348,7 +348,8 @@ try{
   const canvas=page.locator(".locator-glb canvas");
   const config=page.locator('.front981-config');
   const configRows=()=>config.locator('.front981-edit').evaluateAll(rows=>rows.map(r=>r.innerText.replace(/\s+/g,' ').trim()));
-  const initialCodes=['009 Boxster S 普通版','423 20″ Carrera S 亮黑','250 PDK 双离合变速箱','153 中央散热器','288 大灯清洗','551 挡风罩','810 前排脚垫','605 LED 日间行车灯'];
+  const initialCodes=['009 Boxster S','153 中央散热器','195 70 Ah 蓄电池','250 PDK 双离合变速箱','288 大灯清洗','423 20″ Carrera S 亮黑','551 挡风罩','605 LED 日间行车灯','810 前排脚垫'];
+  const vehicleCodes=['008','009','011','981SP'];
   const arrow=config.locator('.front981-arrow');
   const reveal=async()=>{await arrow.hover({timeout:4000});await config.locator('ul').waitFor({state:'visible',timeout:2000})};
   await arrow.waitFor({state:'visible',timeout:4500});
@@ -384,24 +385,27 @@ try{
   const addCode=config.getByRole('button',{name:'添加配置'});
   const choice=async(from,to)=>{
     await reveal();
-    await (from?config.locator('[data-code="'+from+'"] .front981-edit'):addCode).click();
+    const row=from ? config.locator('[data-code="'+from+'"] .front981-edit') :
+      vehicleCodes.includes(to) ? config.locator('.front981-edit').first() : addCode;
+    await row.click();
     const option=config.locator('.front981-options [data-value="'+to+'"]');
     await option.click({timeout:4000});
   };
   const removeCode=async code=>{await reveal();await config.locator('[data-code="'+code+'"] .front981-remove').click()};
-  assert.equal(await config.locator('.front981-remove').count(),initialCodes.length-1);
+  assert.equal(await config.locator('.front981-remove').count(),initialCodes.length-3);
   await reveal();await addCode.click();
-  assert.equal(await config.locator('[data-value="009"]').count(),0);
+  const addOptions=await config.locator('.front981-options [data-value]').evaluateAll(nodes=>nodes.map(n=>n.dataset.value));
+  assert(!addOptions.some(code=>vehicleCodes.includes(code)));
+  assert(addOptions.includes('XAT'));
+  const key=code=>code.replace(/^-/, '').replace(/^423-.*/, '423');
+  assert.deepEqual(addOptions,[...addOptions].sort((a,b)=>key(a).localeCompare(key(b),'en',{numeric:true})));
   await page.keyboard.press('Escape');
   assert.equal(await config.locator('.front981-options').count(),0);
   if(process.argv.includes('--ordinary-entry-roundtrip')){
-    await removeCode('009');
-    assert.equal(await config.locator('[data-front-style="boxster"]').innerText(),'普通版前包围 · 008/009 未选');
-    await reveal();await addCode.click();
-    for (const label of ['008 Boxster 普通版','009 Boxster S 普通版']) {
-      const option=config.locator('[data-value="'+label.slice(0,3)+'"]');
-      assert.equal((await option.innerText()).replace(/\s+/g,' ').trim(),label);
-    }
+    assert.equal(await config.locator('li:first-child .front981-remove').count(),0);
+    await config.locator('li:first-child .front981-edit').click();
+    const alternatives=await config.locator('.front981-options [data-value]').evaluateAll(nodes=>nodes.map(n=>n.dataset.value));
+    assert.deepEqual(alternatives,vehicleCodes.filter(code=>code!=='009'));
     await page.keyboard.press('Escape');
     const changeStyle=async(from,to)=>{
       await choice(from,to);
@@ -410,13 +414,23 @@ try{
         (code==='981SP'?46:code==='XAT'?36:43),to,{timeout:20000});
     };
     await changeStyle(null,'XAT');
-    await changeStyle('XAT','008');
-    assert((await configRows()).includes('008 Boxster 普通版'));
-    assert.equal(await config.locator('[data-front-style]').count(),0);
+    assert.equal((await configRows())[0],'009 Boxster S');
+    await choice('009','008');
+    assert.equal((await configRows())[0],'008 Boxster');
+    assert.equal(await config.locator('[data-code="XAT"]').count(),1);
+    await removeCode('XAT');
+    assert.equal((await configRows())[0],'008 Boxster');
+    assert.equal(await config.locator('[data-code="XAT"]').count(),0);
+    await choice('008','011');
+    assert.equal((await configRows())[0],'011 GTS');
+    assert(await config.locator('[data-code="XAT"] .front981-edit').isDisabled());
+    await choice('011','008');
+    assert.equal(await config.locator('[data-code="XAT"]').count(),0);
     await changeStyle('008','981SP');
+    assert.equal(await config.locator('[data-code="XAT"]').count(),0);
     await changeStyle('981SP','009');
     assert.deepEqual(await configRows(),initialCodes);
-    checks.push('ordinary Boxster/Boxster S named entries, explicit deleted-code state and XAT/Spyder return');
+    checks.push('single non-removable first model row, XAT/Boxster/Spyder round trip');
   }
   const discSizes=(visible=true)=>page.evaluate(visible=>{
     const rows={front:[],rear:[]};
@@ -441,7 +455,7 @@ try{
   checks.push('WM 660319: PR008/009 #12 lip price, full-width apron joint and both mounting rings');
   await choice(null,'456');
   await choice(null,'638');
-  assert.deepEqual(await configRows(),['008 Boxster 普通版','423 20″ Carrera S 亮黑','250 PDK 双离合变速箱','153 中央散热器','288 大灯清洗','551 挡风罩','810 前排脚垫','456 自适应巡航','638 前后泊车辅助及倒车影像','605 LED 日间行车灯']);
+  assert.deepEqual(await configRows(),['008 Boxster','153 中央散热器','195 70 Ah 蓄电池','250 PDK 双离合变速箱','288 大灯清洗','423 20″ Carrera S 亮黑','456 自适应巡航','551 挡风罩','605 LED 日间行车灯','638 前后泊车辅助及倒车影像','810 前排脚垫']);
   assert.equal(await list.locator('[data-oem="981.505.010.55"]').count(),1);
   await choice(null,'636');
   assert(!(await configRows()).some(r=>r.startsWith('638 ')));
@@ -517,7 +531,7 @@ try{
     return count===4;
   },null,{timeout:3500});
   assert.equal(await list.locator('[data-model-key="Front981__upperR"]').getAttribute('data-oem'),'981.505.764.00');
-  assert((await configRows()).includes('008 Boxster 普通版'));
+  assert((await configRows()).includes('008 Boxster'));
   const equipped=await model();
   assert.deepEqual(inserts(equipped.parts).filter(p=>p.visible&&!p.ignored).map(p=>p.key).sort(),
     ['Front981__insertL','Front981__insertR']);
@@ -1637,8 +1651,10 @@ try{
     await front.click();
     checks.push((spyder?'981SP':'XAT')+' complete exterior: intake OEM, CNY, isolated geometry and cooling behind both openings');
   };
+  const baseModel=(await configRows())[0];
+  assert.match(baseModel,/^00[89] /);
   await switchFront('boxster-sport','spoiler');
-  assert.deepEqual(await configRows(),['XAT Sport Design','423 20″ Carrera S 亮黑','250 PDK 双离合变速箱','153 中央散热器','288 大灯清洗','551 挡风罩','810 前排脚垫']);
+  assert.deepEqual(await configRows(),[baseModel,'153 中央散热器','195 70 Ah 蓄电池','250 PDK 双离合变速箱','288 大灯清洗','423 20″ Carrera S 亮黑','551 挡风罩','810 前排脚垫','XAT Sport Design']);
   await checkFasciaMounts(false);
   const xat=allParts.filter(r=>!r.model&&['801-070','802-002','802-020','901-004'].includes(r.figure)&&r.pr!=='-011,-XAT');
   const xatKeys=[...new Set(xat.map(r=>'Front981__'+r.key)),'Front981__drlL','Front981__drlR'].sort();
@@ -1787,7 +1803,8 @@ try{
     else assert.equal(await row.locator('.front981-price').count(),0,'do not borrow a GTS price for a kit number');
     const other=key==='inletL'?'inletR':'inletL';
     assert((await list.locator('[data-model-key="Front981__'+other+'"]').innerText()).includes(pr==='011'?'011 GTS':'XAT Sport Design'));
-    assert.equal((await configRows())[0],pr==='011'?'011 GTS':'XAT Sport Design');
+    assert.equal((await configRows())[0],pr==='011'?'011 GTS':baseModel);
+    assert.equal(await config.locator('[data-code="XAT"]').count(),1);
     const actual=await inletState();
     assert.deepEqual(actual.map(r=>r.key).sort(),['inletL','inletR']);
     assert(actual.every(r=>r.pr===pr&&r.lit===(r.key===key)&&!r.blocked&&!r.interference),JSON.stringify(actual));
@@ -1797,7 +1814,7 @@ try{
   checks.push('WM 278519 #36: both folded ears meet beam at eight locations; centre duct relief only with ACC on standard and XAT');
   checks.push('XAT ENU 32/14 Fig.2 #13/16 and PET 813-020 PR 011: paired fit, separate price sources, right probe aperture, beam relief and lip contact');
   await exteriorTab.click();
-  assert.match((await configRows())[0],/^(011|XAT) /);
+  assert.equal((await configRows())[0],baseModel);
   await choice(null,'011');
   if(!await config.locator('[data-code="605"]').count())await choice(null,'605');
   const cap=list.locator('[data-model-key="Front981__drlCap"]');
@@ -1818,6 +1835,7 @@ try{
     assert.equal(await config.locator('[data-code="605"]').count(),1);
   }
   await exteriorTab.click();
+  await choice('011',baseModel.slice(0,3));
   await choice(null,'XAT');
   assert.equal(await cap.count(),0);
   checks.push('011+605 PET 905-002 #23 modules and #25 cap: independent left/right, CNY, PR restore, XAT isolation');
@@ -1825,7 +1843,7 @@ try{
   await switchFront('spyder','grilleCentre');
   assert.deepEqual(await discSizes(false),{front:[[34,340,340],[34,340,340]],rear:[[28,330,330],[28,330,330]]});
   checks.push('981SP non-PCCB: both axles 340 x 34 and 330 x 28 mm');
-  const spyderCodes=['981SP Spyder','393 20″ Spyder 哑黑','480 6 速手动变速箱','288 大灯清洗','810 前排脚垫','605 LED 日间行车灯'];
+  const spyderCodes=['981SP Spyder','195 70 Ah 蓄电池','288 大灯清洗','393 20″ Spyder 哑黑','480 6 速手动变速箱','605 LED 日间行车灯','810 前排脚垫'];
   assert.deepEqual(await configRows(),spyderCodes);
   assert(await config.locator('[data-code="393"] .front981-edit').isDisabled());
   await reveal();await addCode.click();
@@ -1860,7 +1878,7 @@ try{
   assert.deepEqual(spyderLights.filter(r=>r.pos===26).map(r=>[r.pricedAs,r.eur]),[['98163118701',272.63],['98163118801',274.66]]);
   assert.deepEqual(await jointContacts([['frameL','drlL'],['frameR','drlR']]),[160,160]);
   await removeCode('605');
-  assert.deepEqual(await configRows(),spyderCodes.slice(0,-1));
+  assert.deepEqual(await configRows(),spyderCodes.filter(row=>!row.startsWith('605 ')));
   assert(!(await model()).parts.some(p=>p.visible&&p.key.startsWith('Front981__drl')));
   await chooseFront(spyder.find(r=>r.key==='floorFront'));
   await choice(null,'605');
@@ -2412,7 +2430,7 @@ try{
     await reveal();await config.locator('[data-code="400"] .front981-edit').click();
     await config.getByRole("button",{name:"20 寸",exact:true}).click();
     const styles=["423-340","423-XDH","423","427","XRT","429"];
-    assert.deepEqual(await config.locator(".front981-options [data-value]").evaluateAll(ns=>ns.map(n=>n.dataset.value)),styles);
+    assert.deepEqual(await config.locator(".front981-options [data-value]").evaluateAll(ns=>ns.map(n=>n.dataset.value)),["423-340","423-XDH","423","427","429","XRT"]);
     await config.locator('[data-value="423-340"]').click();
     let previous="423-340";
     const ids=["981.362.163.12 88Z","981.362.163.12 OB5","981.364.163.12 041","981.362.163.14 OC6","981.362.164.40 M7Z","981.362.163.06 OC6"];

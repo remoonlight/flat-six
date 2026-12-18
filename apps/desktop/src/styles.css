@@ -1056,9 +1056,16 @@ button.chip:disabled {
   margin: 0;
   max-height: min(38vh, 300px);
   overflow-y: auto;
+  scroll-padding-top: 22px;
 }
 
 .front981-config li { display: flex; align-items: center; }
+.front981-config li:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fff;
+}
 .front981-config button {
   background: none;
   border: 0;

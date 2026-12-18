@@ -39,7 +39,10 @@ export type FrontFit = {
   cabin: InteriorAppearance;
   year: number;
   media: "665" | "696" | null;
+  tpmValve: "UX6" | "UX7" | null;
+  tpm: "482" | "483" | null;
   period: "IY1" | "IY2" | null;
+  bcmPr: "523" | "524" | "525" | null;
   climate: "572" | "573" | null;
   navigation: boolean;
   bluetooth: boolean;
@@ -103,6 +106,7 @@ export type FrontFit = {
   voice: boolean;
   acc: boolean;
   park: boolean;
+  startStop: boolean;
   washer: boolean;
   blade: "008" | "009" | null;
   drl: boolean;
@@ -113,7 +117,7 @@ export type FrontFit = {
   inlet: "XAT" | "011";
 };
 export const defaultFrontFit: FrontFit = {
-  media: null, period: null, climate: null, navigation: false, bluetooth: false, changer: null,
+  media: null, tpm: null, tpmValve: null, period: null, bcmPr: null, climate: null, navigation: false, bluetooth: false, changer: null,
   heated: false, ventilated: false, powerSeat: null,
   cabin: resolveInteriorAppearance(null), year: 2014, chrono: null, doorAudio: null, floorMats: "810", windbreak: true, rollBar: null, frontConsole: false, slush: false,
   steering: null, multiWheel: false, columnLeather: false, sillLeather: false, entryGuard: null, bagLeather: false,
@@ -121,7 +125,7 @@ export const defaultFrontFit: FrontFit = {
   glass: null, diversity: false, signs: false, highBeam: false,
   tailPr: null, sportExhaust: false, chromeTip: false,
   version: "boxster", lampPr: null, lampTraffic: null, amberLens: false, spyderMarkerUS: false, blackPack: false, paintedSpoiler: false, paintedTrim: false,
-  middle: true, cruise: false, voice: false, acc: false, park: false, washer: true, drl: true, camera: false, rearOption: null, northAmerica: false, plate: "", blade: "009", inlet: "XAT",
+  middle: true, cruise: false, voice: false, acc: false, park: false, startStop: false, washer: true, drl: true, camera: false, rearOption: null, northAmerica: false, plate: "", blade: "009", inlet: "XAT",
 };
 type Part = typeof catalog[number];
 export const electronicKeys = new Set(["sensorOuter", "sensorInner", "temp", "accSensor", "drlModuleL", "drlModuleR", "sideBulb", "sideSocket"]);
@@ -380,6 +384,10 @@ export function guardAllowed(fit: FrontFit, code: string) {
 
 export const allowsComfortSeat=(fit:FrontFit)=>fit.version!=="spyder" && !(fit.version==="boxster-sport" && fit.inlet==="011");
 const consoleCodes = {
+  UX6:"银色气门嘴", UX7:"黑色气门嘴",
+  "482":"胎压监测 · 433 MHz", "483":"胎压监测 · 315 MHz",
+  "642":"自动启停系统",
+  "523":"前端 BCM · 规格 523", "524":"前端 BCM · 规格 524", "525":"前端 BCM · 规格 525",
   P06:"14 向电动运动座椅", P07:"18 向自适应运动座椅 Plus",
   ...guardOptions,
   "140": "PADM 动态发动机支承系统", "193": "日本版",
@@ -418,7 +426,7 @@ const prNames: Record<string, string> = {
   "601": "氙气大灯", "603": "氙气大灯及动态弯道灯", "620": "黑色双氙气大灯及动态弯道灯",
   "800": "黑色双氙气动态 AHBA", "492": "左行交通大灯", "-492": "非左行交通大灯",
   "-601,-603,-620": "601/603/620 · 卤素",
-  "008": "Boxster 普通版", "009": "Boxster S 普通版", "011": "GTS", "981SP": "Spyder", XAT: "Sport Design",
+  "008": "Boxster", "009": "Boxster S", "011": "GTS", "981SP": "Spyder", XAT: "Sport Design",
   "553": "美国、加拿大版", "7X9": "倒车影像",
   "089": "黑色车身套装", "635": "后泊车辅助", "070": "行人保护", "075": "中国版", "153": "中央散热器",
   "209": "第 1 版牌照架", "210": "第 2 版牌照架", "211": "第 3 版牌照架",
@@ -434,16 +442,23 @@ export function visiblePlate(fit: FrontFit, selected: string | null) {
   return selected?.startsWith(frontPrefix + "plate") ? selected.slice(frontPrefix.length) : plateCodes[fit.plate];
 }
 
+export const vehicleChoices = ["008", "009", "011", "981SP"].map(code => ({ code, name: prNames[code] }));
+
+export function vehicleRow(fit: FrontFit) {
+  const code = fit.version === "spyder" ? "981SP" : fit.version === "boxster-sport" && fit.inlet === "011" ? "011" : fit.blade;
+  return code ? { code, name: prNames[code] } : { code: "车型", name: "普通版 · 008/009 未选" };
+}
+
 export const equipmentChoices = [
   ...boxsterWheels,
-  "XXR", "-XXR", "XLF", "XLS",
+  "XAT", "XXR", "-XXR", "XLF", "XLS",
   "601", "603", "620", "800", "492", "-492", "-601,-603,-620",
-  "008", "009", "XLN", "XLM", "475", "647", "648", "655", "656", "XAT", "011", "981SP", "089", "153", "288", "456", "605", "635", "636", "638", "7X9", "553",
+  "XLN", "XLM", "475", "647", "648", "655", "656", "089", "153", "288", "456", "605", "635", "636", "638", "7X9", "553",
   "567", "568", "440", "631", "632", "852", "625", "498", "686", "690", ...mirrorModes, "607", "608", "630", "275", "276", "263", "265", ...Object.keys(plateCodes), ...Object.keys(doorAudio), "546", "547", "551", "810", "XX1", "581", "788", "639", "640", ...Object.keys(consoleCodes),
 ].map(code => ({ code, name: prNames[code] }));
 
 const equipmentFlags = {
-  "551": "windbreak", "581": "frontConsole", "454": "cruise", "671": "voice", "630": "lightPack",
+  "642": "startStop", "551": "windbreak", "581": "frontConsole", "454": "cruise", "671": "voice", "630": "lightPack",
   "489": "multiWheel", "991": "bagLeather", "XTG": "sillLeather", "XNS": "columnLeather",
   "XNG": "clusterLeather", "583": "smoker", "475": "pasm", "140": "padm", "193": "japan", "XLF": "sportExhaust", "XLS": "chromeTip",
   "153": "middle", "288": "washer", "456": "acc", "625": "keyless",
@@ -453,6 +468,12 @@ const equipmentFlags = {
 export function editEquipment(fit: FrontFit, remove: string | null, add: string | null): FrontFit {
   const next = { ...fit };
   if (remove === add) return next;
+  if (vehicleChoices.some(v => v.code === remove) && !vehicleChoices.some(v => v.code === add)) return next;
+  if (fit.version === "spyder" && (add === "XAT" || add === "089")) return next;
+  if (remove === "XAT") {
+    if (!sportKit(fit)) return next;
+    next.version = "boxster";
+  }
   if (remove === next.columnPr) next.columnPr = null;
   if (add === "647" || add === "648" || add === "655" || add === "656") next.columnPr = add;
   if (remove === next.entryGuard) next.entryGuard = null;
@@ -483,6 +504,11 @@ export function editEquipment(fit: FrontFit, remove: string | null, add: string 
   if (remove === next.climate) next.climate = null;
   if (remove === next.powerSeat) next.powerSeat = null;
   if (add === "P06" || add === "P07") next.powerSeat = add;
+  if (remove === next.bcmPr) next.bcmPr = null;
+  if (remove === next.tpm) next.tpm = null;
+  if (add === "482" || add === "483") next.tpm = add;
+  if (!next.tpm || remove === next.tpmValve) next.tpmValve = null;
+  if (next.tpm && (add === "UX6" || add === "UX7")) next.tpmValve = add;
   if (remove === next.period) next.period = null;
   if (remove === "342") next.heated = next.ventilated = false;
   if (remove === "541") next.ventilated = false;
@@ -492,6 +518,7 @@ export function editEquipment(fit: FrontFit, remove: string | null, add: string 
   if (remove === next.changer) next.changer = null;
   if (add === "665" || add === "696") next.media = add;
   if (add === "572" || add === "573") next.climate = add;
+  if (add === "523" || add === "524" || add === "525") next.bcmPr = add;
   if (add === "IY1" || add === "IY2") next.period = add;
   if (add === "342" || add === "541") next.heated = true;
   if (add === "541") next.ventilated = true;
@@ -520,7 +547,6 @@ export function editEquipment(fit: FrontFit, remove: string | null, add: string 
   if (add && Object.hasOwn(equipmentFlags, add)) next[equipmentFlags[add as keyof typeof equipmentFlags]] = true;
   if (add === "454") next.acc = false;
   if (next.acc) next.cruise = false;
-  const nextStyle = add === "XAT" || add === "011" || add === "981SP" || add === "089";
   if (remove === next.homeLink) next.homeLink = null;
   if (add === "607" || add === "608") next.homeLink = add;
   if (remove === next.interiorMirror) next.interiorMirror = null;
@@ -538,8 +564,6 @@ export function editEquipment(fit: FrontFit, remove: string | null, add: string 
       break;
     case "601": case "603": case "620": case "800": case "-601,-603,-620": next.lampPr = null; break;
     case "492": case "-492": next.lampTraffic = null; break;
-    case "008": case "009": if (!nextStyle) next.blade = null; break;
-    case "011": case "XAT": case "981SP": next.version = "boxster"; break;
     case "089": next.blackPack = false; break;
     case "605": next.drl = false; break;
     case "553": next.northAmerica = false; next.amberLens = true; next.spyderMarkerUS = false; break;
@@ -566,19 +590,21 @@ export function editEquipment(fit: FrontFit, remove: string | null, add: string 
     case "601": case "603": case "620": case "800": case "-601,-603,-620": next.lampPr = add; break;
     case "492": case "-492": next.lampTraffic = add; break;
     case "008": case "009":
-      next.version = "boxster";
+      next.version = sportKit(next) ? "boxster-sport" : "boxster";
       next.blade = add;
       break;
-    case "011": case "XAT":
+    case "011":
       next.version = "boxster-sport";
-      next.inlet = add;
+      next.inlet = "011";
       break;
     case "981SP": next.version = "spyder"; break;
-    case "089":
+    case "XAT": case "089":
       if (next.version !== "boxster-sport") next.inlet = "XAT";
       next.version = "boxster-sport";
-      next.blackPack = true;
-      next.paintedTrim = false;
+      if (add === "089") {
+        next.blackPack = true;
+        next.paintedTrim = false;
+      }
       break;
     case "605":
       if (next.version === "boxster-sport" && next.inlet !== "011") next.version = "boxster";
@@ -607,7 +633,7 @@ export function editEquipment(fit: FrontFit, remove: string | null, add: string 
     if (next.columnPr === "648" || next.columnPr === "656") next.columnPr = null;
     if (next.mirrorMode !== "254" && next.mirrorMode !== "256") next.mirrorMode = null;
     next.middle = true;
-    next.acc = next.park = next.camera = false;
+    next.startStop = next.acc = next.park = next.camera = false;
     if (next.plate === "075") next.plate = "";
   }
   if (next.version === "spyder" || (next.version === "boxster-sport" && next.inlet === "011")) next.sportExhaust = false;
@@ -653,10 +679,8 @@ export function modelEquipment(fit: FrontFit, selected: string | null) {
   if (fit.sportExhaust) codes.add("XLF");
   if (fit.chromeTip) codes.add("XLS");
   if (fit.lampTraffic) codes.add(fit.lampTraffic);
-  if (fit.version === "boxster" && fit.blade) codes.add(fit.blade);
-  if (fit.version === "spyder") codes.add("981SP");
   if (fit.version === "boxster-sport") {
-    codes.add(fit.inlet);
+    codes.add("XAT");
     if (fit.blackPack) codes.add("089");
   }
   const wheel = wheelCode(fit);
@@ -707,12 +731,16 @@ export function modelEquipment(fit: FrontFit, selected: string | null) {
   if (fit.navigation) codes.add("672");
   if (fit.bluetooth) codes.add("619");
   if (fit.changer) codes.add(fit.changer);
+  if (fit.tpm) codes.add(fit.tpm);
+  if (fit.tpm && fit.tpmValve) codes.add(fit.tpmValve);
   if (fit.period) codes.add(fit.period);
+  if (fit.bcmPr) codes.add(fit.bcmPr);
   if (fit.powerSeat) codes.add(fit.powerSeat);
   if (fit.climate) codes.add(fit.climate);
   if (fit.heated) codes.add("342");
   if (fit.ventilated) codes.add("541");
   if (fit.chrono) codes.add(fit.chrono);
+  if (fit.startStop && fit.version !== "spyder") codes.add("642");
   if (fit.doorAudio) codes.add(fit.doorAudio);
   if (fit.frontConsole && fit.version === "spyder") codes.add("581");
   if (fit.slush) codes.add("788");
