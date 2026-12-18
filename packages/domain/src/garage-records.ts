@@ -11,10 +11,24 @@ export type Vehicle = {
   paint_code: string | null;
   interior: string | null;
   top: string | null;
+  profile_id?: string | null;
+  body_style?: string | null;
+  transmission?: string | null;
+  brakes?: string | null;
+  options_note?: string | null;
   updated_at: string;
 };
 
 export type VehicleSettings = Pick<Vehicle, "paint_name" | "paint_code" | "interior" | "top">;
+
+export type VehicleProfilePatch = {
+  profile_id: string;
+  year?: number;
+  body_style?: string | null;
+  transmission?: string | null;
+  brakes?: string | null;
+  options_note?: string | null;
+};
 
 export type ServiceRecord = {
   id: number;

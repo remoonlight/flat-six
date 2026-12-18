@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld("porsche981", {
   setAvgKmPerDay: (avg) => ipcRenderer.invoke("vehicle:setAvgKmPerDay", avg),
   setVin: (vin) => ipcRenderer.invoke("vehicle:setVin", vin),
   setVehicleSettings: (payload) => ipcRenderer.invoke("vehicle:setSettings", payload),
+  setVehicleProfile: (payload) => ipcRenderer.invoke("vehicle:setProfile", payload),
   catalogSnapshot: (version) => ipcRenderer.invoke("parts:catalog", version),
   listParts: () => ipcRenderer.invoke("parts:list"),
   updatePartPrices: (payload) => ipcRenderer.invoke("parts:updatePrices", payload),
@@ -90,7 +91,7 @@ contextBridge.exposeInMainWorld("porsche981", {
     ipcRenderer.invoke("cms:removeMeshLink", { zoneId, meshName }),
   xrayList: () => ipcRenderer.invoke("xray:list"),
   xrayLayers: () => ipcRenderer.invoke("xray:layers"),
-  xrayGarageLayers: () => ipcRenderer.invoke("xray:garageLayers"),
+  xrayGarageLayers: (profileId) => ipcRenderer.invoke("xray:garageLayers", profileId),
   xrayGetTransforms: () => ipcRenderer.invoke("xray:getTransforms"),
   xraySetTransform: (assemblyId, transform) =>
     ipcRenderer.invoke("xray:setTransform", { assemblyId, transform }),

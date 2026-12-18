@@ -1,9 +1,14 @@
 import { useEffect, useState, type ComponentType } from "react";
+import {
+  DEFAULT_VEHICLE_PROFILE_ID,
+  resolveVehicleProfile,
+  type VehicleProfile,
+} from "@porsche981/domain";
 import { GaragePage } from "./pages/GaragePage";
 import { LocatorPage } from "./pages/LocatorPage";
 import { PartsBrowserPage } from "./pages/PartsBrowserPage";
 import { VehicleSettingsPage } from "./pages/VehicleSettingsPage";
-import type { BridgeStatus } from "./api";
+import type { BridgeStatus, Vehicle } from "./api";
 import type { LocatorFocus } from "./locator-focus";
 import porscheWordmark from "./assets/porsche-wordmark.svg";
 import porsche981Mark from "./assets/porsche-981.svg";
@@ -73,10 +78,31 @@ export function App() {
   const [pendingTab, setPendingTab] = useState<Tab | null>(null);
   const [locatorFocus, setLocatorFocus] = useState<LocatorFocus | null>(null);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
+  const [vehicleProfile, setVehicleProfile] = useState<VehicleProfile>(() =>
+    resolveVehicleProfile(DEFAULT_VEHICLE_PROFILE_ID),
+  );
 
   useEffect(() => {
     void window.porsche981?.setCodingDraftDirty?.(codingDirty);
   }, [codingDirty]);
+
+  useEffect(() => {
+    let cancelled = false;
+    window.porsche981?.getVehicle?.()
+      .then((v) => {
+        if (!cancelled && v) setVehicleProfile(resolveVehicleProfile(v));
+      })
+      .catch(() => {});
+    const onVehicleUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<Vehicle | undefined>).detail;
+      if (detail) setVehicleProfile(resolveVehicleProfile(detail));
+    };
+    window.addEventListener("porsche-vehicle-updated", onVehicleUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("porsche-vehicle-updated", onVehicleUpdated);
+    };
+  }, []);
 
   useEffect(() => {
     const api = window.porsche981;
@@ -113,7 +139,7 @@ export function App() {
   return (
     <div className="app-shell">
       <nav className="side">
-        <div className="brand" aria-label="Porsche 981">
+        <div className="brand" aria-label={`Porsche ${vehicleProfile.shortBadge}`}>
           <img
             className="brand-wordmark"
             src={porscheWordmark}
@@ -122,15 +148,21 @@ export function App() {
             height={12}
             decoding="async"
           />
-          <img
-            className="brand-model"
-            src={porsche981Mark}
-            alt=""
-            width={32}
-            height={13}
-            decoding="async"
-            aria-hidden="true"
-          />
+          {vehicleProfile.id === "981-boxster-s" ? (
+            <img
+              className="brand-model"
+              src={porsche981Mark}
+              alt=""
+              width={32}
+              height={13}
+              decoding="async"
+              aria-hidden="true"
+            />
+          ) : (
+            <span className="brand-model-badge" data-testid="brand-model-badge">
+              {vehicleProfile.shortBadge}
+            </span>
+          )}
         </div>
         {TABS.map((t) => (
           <button

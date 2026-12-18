@@ -268,7 +268,7 @@ function applyEpc(row: BundledPart, rec: PetkaEpcRecord): BundledPart {
   return {
     ...row,
     oem_number: rec.oem || row.oem_number,
-    name_zh: rec.name_zh || row.name_zh,
+    name_zh: row.generation === "991" ? row.name_zh : rec.name_zh || row.name_zh,
     name_en: rec.name_en || row.name_en,
     petka_note: rec.petka_note || row.petka_note,
     pr_label: rec.pr_label || row.pr_label,

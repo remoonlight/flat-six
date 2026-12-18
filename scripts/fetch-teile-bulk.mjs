@@ -28,6 +28,11 @@ const MODELS = {
     index: "https://www.teile.com/en/porsche-parts-shop/model-Boxster-982-718/36",
     prefix: "/en/porsche-parts-shop/model-Boxster-982-718/36/",
   },
+  "991": {
+    generation: "991",
+    index: "https://www.teile.com/en/porsche-parts-shop/model-911-991/27",
+    prefix: "/en/porsche-parts-shop/model-911-991/27/",
+  },
 };
 
 const UA =

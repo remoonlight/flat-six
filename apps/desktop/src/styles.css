@@ -85,6 +85,17 @@ nav.side .brand-model {
   opacity: 0.9;
 }
 
+nav.side .brand-model-badge {
+  display: block;
+  margin: 8px auto 0;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: #f0ece6;
+  opacity: 0.9;
+}
+
 nav.side button {
   text-align: left;
   border: 0;
