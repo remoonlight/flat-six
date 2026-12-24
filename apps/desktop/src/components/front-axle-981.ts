@@ -2605,10 +2605,17 @@ export function prepareFrontAxle(root:THREE.Object3D,fit:BrakeFit){
   };
 }
 
+export const blackSteel=0x202327;
+
 export function finishFrontAxle(mat:THREE.MeshStandardMaterial,index:number,mesh:THREE.Mesh,fit:StrutFit & BrakeFit){
   const colors=mesh.userData.serviceColors;
   if(colors){
     mat.color.setHex(colors[index]);
+    if(colors[index]===blackSteel){
+      mat.metalness=.78;
+      mat.roughness=.34;
+      return;
+    }
     mat.metalness=colors[index]===0x989da0||colors[index]===0xc19147 ? .69 : .08;
     mat.roughness=colors[index]===0x989da0 ? .38 : .61;
     return;

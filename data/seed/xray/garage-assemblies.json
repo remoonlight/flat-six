@@ -54,6 +54,7 @@
     },
     {
       "id": "pm-intake",
+      "hideInUnified": ["tripo_part_3", "tripo_part_6", "tripo_part_8"],
       "label": "intake",
       "label_zh": "进气系统",
       "glbRel": "petka-models/merged/intake.glb",
@@ -71,6 +72,7 @@
     },
     {
       "id": "pm-engine",
+      "hideInUnified": ["tripo_part_3"],
       "label": "engine",
       "label_zh": "引擎系统",
       "glbRel": "petka-models/merged/engine.glb",

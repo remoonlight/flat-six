@@ -1,3 +1,4 @@
+import { pdkPart, pdkPartVisible, replacedPdkCooler, replacedIntake107 } from "../components/pdk-parts-981";
 import { sharedRear, exhaustVisible, rearRunningPart, rearSuspensionVisible, exhaustOwner, exhaustPart } from "../components/rear-axle-981";
 import { servicePart, serviceVisible } from "../components/front-systems-981";
 import { axleLevelPart, axleLevelVisible, brakePart, brakeVisible, columnPart, columnVisible, frontAxlePart, steeringPart, strutPart, wheelCarrierPart } from "../components/front-axle-981";
@@ -8,7 +9,7 @@ import { trimAllowed } from "../components/console-trim-981";
 import { storageRef, pocketVisible } from "../components/console-storage-981";
 import { cabinBackdrop, pedalVisible, allDoorOwner, centerOwner, centerPart, timer } from "../components/console-981";
 import { doorExterior, doorParts, doorPartVisible, legacyStriker } from "../components/door-981";
-import { isDoorPane, badgeVisible, rearExteriorRef, rearKey, rearParts, rearSeeds } from "../components/rear-981";
+import { isSideIntakeFrame, isDoorPane, badgeVisible, rearExteriorRef, rearKey, rearParts, rearSeeds } from "../components/rear-981";
 import { readPartsGlb as readGlb } from "../glb-read";
 import { PetBumpers } from "../components/PetBumpers";
 import { type FrontFit, consolePadAllowed, slushAvailable, wheelCode, wheelPrLabel, wheels, tireSize, tireQuote, inletFrames, inletMeshes, controlKeys, parkSeals, defaultFrontFit, equipment, frontRows, matchesFit, frontLampPart, hasFrontDrl, lampRegionAvailable, coolingKeys, frontElectronics, frontKeys, frontPrefix } from "../components/exterior-981";
@@ -20,6 +21,7 @@ import {
   buildGarageConsumablesList,
   collectSkusForModelSelection,
   createOemPartIndex,
+  createModelOemLinkIndex,
   createOemSearch,
   type OemPartIndex,
   findModelsForSku,
@@ -47,6 +49,8 @@ import {
   normalizeCarrera991PickRef,
   type Carrera991OemMeta,
 } from "../components/garage-991";
+import { frontWaterParts } from "../components/cooling-981";
+import { driveParts, isDrivePart } from "../components/accessory-drive-981";
 import type { LampHit, LampRegion } from "../components/front-lamp-regions";
 import {
   LocatorGlbViewer,
@@ -54,7 +58,7 @@ import {
   towLayers,
   wheelMeshes,
   INTERIOR_ZONES,
-  isFlowStructure, xrayMeshSection,
+  coolingMeshAssemblies, electronicMeshAssemblies, isFlowStructure, xrayMeshSection,
   isBodyInteriorMeshName,
   isBodyPaintMeshName,
   type GarageStructureId,
@@ -84,7 +88,6 @@ const XRAY_STRUCTURE: { id: GarageStructureId; labelZh: string }[] = [
   { id: "all", labelZh: "全部" },
   { id: "mechanical", labelZh: "机械" },
   { id: "air", labelZh: "进排气" },
-  { id: "lines", labelZh: "管路" },
   { id: "vacuum", labelZh: "真空" },
   { id: "wiring", labelZh: "线束" },
   { id: "cooling", labelZh: "散热系统" },
@@ -145,13 +148,11 @@ function formatConsumableLife(p: {
 }
 
 function xrayStructureForAssemblyPick(
-  layers: readonly XrayAssembly[], assemblyId: string, current: GarageStructureId, meshName?:string,
+  layers: readonly XrayAssembly[], assemblyId: string, current: GarageStructureId,
 ): GarageStructureId {
-  if (current === "all" || (!meshName && (isFlowStructure(current) || current==="mechanical"))) return current;
-  const section=meshName && xrayMeshSection(assemblyId,meshName);
-  if(section)return section;
+  if (current === "all" || current === "cooling" || isFlowStructure(current) || current === "mechanical") return current;
   const structure = layers.find(layer => layer.id === assemblyId)?.garageStructure;
-  return isFlowStructure(structure) ? structure : "mechanical";
+  return structure === "lines" && !assemblyId.startsWith("pm991-") ? "cooling" : isFlowStructure(structure) ? structure : "mechanical";
 }
 
 function bodyMeshItem(name: string): ModelListItemBase {
@@ -173,6 +174,14 @@ function assemblyItem(layer: XrayAssembly): ModelListItemBase {
     ref: layer.id,
     assemblyId: layer.id,
   };
+}
+
+function powertrainCoolingMeshes(meshes: Record<string, string[]>) {
+  // The centre hoses already have middleHose6/7 rows in PetBumpers.
+  return Array.from(coolingMeshAssemblies).flatMap(id =>
+    (meshes[id] ?? []).filter(name => xrayMeshSection(id,name) === "cooling" &&
+      !(id === "pm-cooling" && (name === "tripo_part_3_017" || name === "tripo_part_4")))
+      .map(name => ({id,name})));
 }
 
 /** 按左侧当前模式筛出模型块（mesh / 装配 / flow）。外观/内饰固定「全部」。 */
@@ -227,7 +236,7 @@ function modelItemsForView(input: {
   if (input.xrayStructure === "mechanical")
     return xrayLayers.filter(layer => !isFlowStructure(layer.garageStructure) ||
       meshesByAsm[layer.id]?.some(n=>xrayMeshSection(layer.id,n)==="mechanical"))
-      .map(layer=>layer.id==="pm-fuel" ? {...assemblyItem(layer),label:"燃油与排气系统"} : assemblyItem(layer));
+      .map(layer=>layer.id==="pm-fuel" ? {...assemblyItem(layer),label:"燃油系统"} : assemblyItem(layer));
   if (input.xrayStructure === "all" || isFlowStructure(input.xrayStructure)) {
     const struct = input.xrayStructure;
     const items: ModelListItemBase[] = xrayLayers
@@ -237,7 +246,10 @@ function modelItemsForView(input: {
         struct==="all" || l.garageStructure===struct ? assemblyItem(l) : {
         ...assemblyItem(l),
         label:struct==="vacuum" && l.id==="pm-604-000" ? "制动助力真空系统" :
+          struct==="vacuum" && l.id==="pm-cooling" ? "前散热器真空管路" :
           struct==="vacuum" && l.id==="pm-fuel" ? "运动排气真空系统" :
+          struct==="vacuum" && l.id==="pm-engine" ? "发动机热管理真空系统" :
+          struct==="vacuum" && l.id==="pm-302-000" ? "PDK 变速箱真空系统" :
           struct==="wiring" && l.id==="pm-fuel" ? "电源分配器线束" :
           struct==="wiring" ? "前桥 ABS 线束" : l.id==="pm-suspension" ? "前后桥制动管路" : (l.label_zh || l.label || l.id)+" · 管路",
       });
@@ -306,6 +318,8 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     null,
   );
   const [hideBiw, setHideBiw] = useState(false);
+  const [hiddenParts, setHiddenParts] = useState<ReadonlySet<string>>(() => new Set());
+  const [isolating, setIsolating] = useState(false);
   const [linkedMeshNames, setLinkedMeshNames] = useState<Set<string> | null>(
     null,
   );
@@ -484,19 +498,54 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     if (servo) filtered["pm-604-000"]=servo.filter(n=>serviceVisible("pm-604-000",n,orvr,version==="spyder"));
     const canister=loadedMeshes["pm-201-020"];
     if (canister) filtered["pm-201-020"]=canister.filter(n=>serviceVisible("pm-201-020",n,orvr));
+    const drive=loadedMeshes["pm-302-000"];
+    if(drive) filtered["pm-302-000"]=drive.filter(n=>pdkPartVisible(n,frontFit));
+    if (version === "spyder" && loadedMeshes["pm-engine"])
+      filtered["pm-engine"] = loadedMeshes["pm-engine"].filter(n => !isDrivePart(n));
     const suspension=loadedMeshes["pm-suspension"];
     if (suspension) filtered["pm-suspension"]=suspension.filter(n=>columnVisible(n,frontFit) && axleLevelVisible(n,{version,pasm,lampPr}) && brakeVisible(n,frontFit) && rearSuspensionVisible(n,frontFit));
     return filtered;
   }, [standardBody, loadedMeshes, version, northAmerica, japan, lightPack, pasm, padm, lampPr, frontFit.blade, frontFit.inlet, frontFit.middle, frontFit.columnPr, frontFit.sportExhaust, frontFit.park, frontFit.rearOption, frontFit.startStop, frontFit.tpm, frontFit.tpmValve, year, frontFit.keyless, orvr, xyb, savedLinks, removedLinkIds]);
+  const savedLinkIndex = useMemo(() => createModelOemLinkIndex(savedLinks), [savedLinks]);
   const assemblyParts = useMemo(() => {
     const items = new Map<string, NonNullable<ModelListItem["rear"]>>();
     if (!standardBody) return items;
+    for (const [asm, parts] of [["pm-engine", driveParts], ["pm-cooling", frontWaterParts]] as const) {
+      for (const part of parts) {
+        const id = "mesh:" + asm + ":" + part.target;
+        if (!meshesByAsm[asm]?.includes(part.target) || removedLinkIds.includes(id)) continue;
+        const link = findModelOemLink(savedLinkIndex, "mesh", part.target, asm);
+        if (!link || (part.oem && !link.note && link.skus.length === 1 && link.skus[0] === "981-" + part.oem.replaceAll(".", ""))) {
+          items.set(id, part);
+        }
+      }
+    }
+    for (const side of ["L","R"]) {
+      const target="Air106__Scoop"+side;
+      const id="mesh:pm-intake:"+target;
+      if (meshesByAsm["pm-intake"]?.includes(target) && !removedLinkIds.includes(id) &&
+          !findModelOemLink(savedLinkIndex, "mesh", target, "pm-intake")) {
+        items.set(id,{target,pos:"106-000 · 13",name:(side==="L"?"左":"右")+"侧进气分流风道",
+          oem:"",successor:null,eur:null,alternate:"106-000 · 13 ／ 外观 801-090 · 18"});
+      }
+    }
+    for (const side of ["L","R"]) {
+      const target = "Air106__Box" + side;
+      const id = "mesh:pm-intake:" + target;
+      if (meshesByAsm["pm-intake"]?.includes(target) && !removedLinkIds.includes(id) &&
+          !findModelOemLink(savedLinkIndex, "mesh", target, "pm-intake")) {
+        items.set(id, {target, pos: side === "L" ? "106-000 · 1" : "106-000 · 4",
+          name: (side === "L" ? "左" : "右") + "空气滤清器波纹外壳",
+          oem: "", successor: null, eur: null, alternate: "982 Spyder · 8 号标注旁"});
+      }
+    }
     for (const asm of ["pm-201-020","pm-fuel","pm-604-000","pm-302-000","pm-suspension"]) {
       for (const ref of meshesByAsm[asm] ?? []) {
         const id="mesh:"+asm+":"+ref;
-        const link=findModelOemLink(savedLinks,"mesh",ref,asm);
+        const link=findModelOemLink(savedLinkIndex,"mesh",ref,asm);
         if (removedLinkIds.includes(id) || link && (link.note || link.skus.length!==1)) continue;
-        const part=(asm==="pm-suspension" ? columnPart(ref,frontFit,link?.skus[0]) : undefined) ??
+        const part=(asm==="pm-302-000" ? pdkPart(ref) : undefined) ??
+          (asm==="pm-suspension" ? columnPart(ref,frontFit,link?.skus[0]) : undefined) ??
           rearRunningPart(asm,ref,frontFit,link?.skus[0]) ??
           (asm==="pm-fuel" ? exhaustPart(ref,frontFit,link?.skus[0]) : undefined) ??
           servicePart(asm,ref,version==="spyder",orvr,link?.skus[0],batteryPr,northAmerica,frontFit);
@@ -520,46 +569,55 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
         const part=asm==="pm-suspension" ? wheelCarrierPart(ref,version) ?? steeringPart(ref,version) ?? strutPart(ref,{version,pasm}) ?? brakePart(ref,frontFit) ?? axleLevelPart(ref,{version,pasm,lampPr})
           : luggageFitting(ref,{version,northAmerica,japan,lightPack});
         const id="mesh:"+asm+":"+ref;
-        if (part && !removedLinkIds.includes(id) && !findModelOemLink(savedLinks,"mesh",ref,asm))
+        if (part && !removedLinkIds.includes(id) && !findModelOemLink(savedLinkIndex,"mesh",ref,asm))
           items.set(id,part);
       }
     }
     return items;
-  }, [standardBody, meshesByAsm, savedLinks, removedLinkIds, version, year, northAmerica, japan, lightPack, padm, pasm, lampPr, frontFit.blade, frontFit.inlet, frontFit.sportExhaust, frontFit.chromeTip, frontFit.columnPr, frontFit.period, frontFit.bcmPr, frontFit.park, frontFit.rearOption, frontFit.camera, frontFit.startStop, frontFit.doorAudio, orvr, batteryPr]);
+  }, [standardBody, meshesByAsm, savedLinks, savedLinkIndex, removedLinkIds, version, year, northAmerica, japan, lightPack, padm, pasm, frontFit.suspensionOption, lampPr, frontFit.blade, frontFit.inlet, frontFit.sportExhaust, frontFit.chromeTip, frontFit.columnPr, frontFit.period, frontFit.bcmPr, frontFit.park, frontFit.rearOption, frontFit.camera, frontFit.startStop, frontFit.doorAudio, orvr, batteryPr]);
   const modelLinks = useMemo(() => standardBody ? savedLinks.map(link => {
     if (link.kind !== "mesh" || link.assemblyId !== "body" || link.note || link.skus.length !== 1 ||
         removedLinkIds.includes(link.id)) return link;
     const fix = linerCorrections.get(link.ref);
     return fix && link.skus[0] === "981-" + fix[0] ? { ...link, skus: ["981-" + fix[1]] } : link;
   }) : savedLinks, [standardBody, savedLinks, removedLinkIds]);
+  const modelLinkIndex = useMemo(() => createModelOemLinkIndex(modelLinks), [modelLinks]);
   const catalogLinks = useMemo(() => {
     if (!assemblyParts.size) return modelLinks;
     const links:ModelOemLink[] = modelLinks.filter(link=>!assemblyParts.has(link.id) &&
+      !(link.assemblyId==="pm-intake" && link.kind==="mesh" &&
+        (link.ref==="tripo_part_0" || link.ref==="tripo_part_0_R") &&
+        meshesByAsm["pm-intake"]?.includes("Air106__BoxL") && !meshesByAsm["pm-intake"]?.includes(link.ref)) &&
+      !(link.assemblyId==="pm-intake" && link.kind==="mesh" && link.ref==="tripo_part_9" &&
+        meshesByAsm["pm-engine"]?.includes("Engine981__cupHose") && !meshesByAsm["pm-intake"]?.includes(link.ref)) &&
+      !(link.assemblyId==="pm-engine" && link.kind==="mesh" && replacedIntake107(link.ref,meshesByAsm["pm-engine"])) &&
+      !(link.assemblyId==="pm-360-000" && link.kind==="mesh" && replacedPdkCooler(link.ref,meshesByAsm)) &&
       !(link.assemblyId==="pm-fuel" && link.kind==="mesh" && exhaustOwner(link.ref,savedLinks,removedLinkIds)!==link.ref));
     for (const [id,part] of assemblyParts) {
       const [,assemblyId,ref]=id.split(":");
       links.push({id,kind:"mesh",assemblyId,ref,skus:part.oem ? ["981-"+part.oem.replace(/[. ]/g,"")] : []});
     }
     return links;
-  }, [modelLinks, assemblyParts, savedLinks, removedLinkIds]);
+  }, [modelLinks, assemblyParts, savedLinks, removedLinkIds, meshesByAsm]);
+  const catalogLinkIndex = useMemo(() => createModelOemLinkIndex(catalogLinks), [catalogLinks]);
   const wheel = wheelCode(frontFit);
   const treadOwners = useMemo(() => {
     const aliases = new Map<string, string>();
     if (standardBody) for (const [ref, { owner }] of tireLayers) {
       if (owner !== ref && meshesByAsm.body?.includes(owner) && meshesByAsm.body.includes(ref) &&
-          !removedLinkIds.includes("mesh:body:" + ref) && !findModelOemLink(modelLinks, "mesh", ref, "body")) aliases.set(ref, owner);
+          !removedLinkIds.includes("mesh:body:" + ref) && !findModelOemLink(modelLinkIndex, "mesh", ref, "body")) aliases.set(ref, owner);
     }
     return aliases;
-  }, [standardBody, meshesByAsm.body, removedLinkIds, modelLinks]);
+  }, [standardBody, meshesByAsm.body, removedLinkIds, modelLinks, modelLinkIndex]);
   const displayRef = useCallback((item: ModelListItemBase) => {
     if (item.kind !== "mesh" || item.assemblyId !== "body") return item.ref;
     const owner = rearLampLenses.get(item.ref);
-    return owner && owner !== item.ref && !findModelOemLink(modelLinks, "mesh", item.ref, "body") &&
+    return owner && owner !== item.ref && !findModelOemLink(modelLinkIndex, "mesh", item.ref, "body") &&
       !removedLinkIds.includes(`mesh:body:${item.ref}`) ? owner : item.ref;
-  }, [modelLinks, removedLinkIds, rearLampLenses]);
+  }, [modelLinks, modelLinkIndex, removedLinkIds, rearLampLenses]);
   const displaySkus = useCallback((item: ModelListItemBase) =>
-    collectSkusForModelSelection(modelLinks, { ...item, ref: displayRef(item) }),
-  [modelLinks, displayRef]);
+    collectSkusForModelSelection(modelLinkIndex, { ...item, ref: displayRef(item) }),
+  [modelLinks, modelLinkIndex, displayRef]);
 
   const [focus, setFocus] = useState<"front-bumper" | "rear-bumper" | "all">("all");
   const zone = standardBody && mode === "exterior" ? focus : "all";
@@ -567,8 +625,10 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
   const electronicView = standardBody && mode === "xray" && xrayStructure === "electronics";
   const hasCooling = standardBody && garageLayers.some(l =>
     l.id === "pm-cooling" && l.glbRel === "petka-models/merged/cooling.glb");
-  const coolingView = hasCooling && mode === "xray" && xrayStructure === "cooling";
-  const keys = is991Model ? null : electronicView ? frontElectronics(frontFit) : coolingView ? coolingKeys(frontFit.version) : frontView ? frontKeys(frontFit) : null;
+  const hasCoolingSection = hasCooling || (!is991Model &&
+    (powertrainCoolingMeshes(meshesByAsm).length > 0 || garageFlows.some(f => f.layer === "lines")));
+  const coolingView = hasCoolingSection && mode === "xray" && xrayStructure === "cooling";
+  const keys = is991Model ? null : electronicView ? frontElectronics(frontFit) : coolingView ? (hasCooling ? coolingKeys(frontFit.version) : new Set<string>()) : frontView ? frontKeys(frontFit) : null;
   const partKeys = keys && !frontFit.middle
     ? new Set([...keys].filter(k => k !== "duct" && !k.startsWith("middle")))
     : keys;
@@ -578,13 +638,13 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     ...Array.from(hasCooling ? coolingKeys(version) : []).filter(k=>frontFit.middle || !k.startsWith("middle"))]) : partKeys;
   const dedicatedList = !!partKeys;
   const assemblyItemForMesh = useCallback((group: string, n: string): ModelListItem => {
-    const linkedSkus = resolveModelOemSkus(catalogLinks, {
+    const linkedSkus = resolveModelOemSkus(catalogLinkIndex, {
       kind: "mesh",
       ref: n,
       assemblyId: group,
     });
     const rear = assemblyParts.get("mesh:" + group + ":" + n);
-    const cap = rear ? { title: rear.name, detail: rear.oem || "零件号待核对" }
+    const cap = rear ? { title: rear.name, detail: rear.oem || ((isDrivePart(n) || n.startsWith("Air106__")) && rear.alternate || "零件号待核对") }
       : formatModelChildCaption(n, linkedSkus, getPartLookup(linkedSkus));
     return {
       rear,
@@ -597,7 +657,34 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
       linkedSkus,
       oemPointer: cap.detail,
     };
-  }, [catalogLinks, getPartLookup, assemblyParts]);
+  }, [catalogLinkIndex, getPartLookup, assemblyParts]);
+  // These controls are local to the model list, never the saved calibration.
+  const inspectParts = active && standardBody && !is991Model && mode === "xray" && rightTab === "model";
+  const currentPart = inspectParts && selectedAssemblyId && selectedAssemblyId !== "body" &&
+    selectedMeshName && meshesByAsm[selectedAssemblyId]?.includes(selectedMeshName)
+    ? `mesh:${selectedAssemblyId}:${selectedMeshName}` : null;
+  const only = isolating ? currentPart : null;
+  const partView = useMemo(() => inspectParts && (only || hiddenParts.size)
+    ? { only, hidden: hiddenParts } : undefined, [inspectParts, only, hiddenParts]);
+
+  function resetPartView() {
+    setIsolating(false);
+    setHiddenParts(prev => prev.size ? new Set() : prev);
+  }
+  useEffect(resetPartView, [inspectParts, xrayStructure, version]);
+  useEffect(() => {
+    if (!currentPart) setIsolating(false);
+  }, [currentPart]);
+
+  function togglePart(key: string) {
+    setIsolating(false);
+    setHiddenParts(prev => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }
+
   const catalogParts = parts;
   const modelItems = useMemo(() => {
     if (is991Model) {
@@ -674,10 +761,23 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
         };
       });
     }
+    if (coolingView && dedicatedList) {
+      const items = powertrainCoolingMeshes(meshesByAsm).map(({id,name}) => assemblyItemForMesh(id, name));
+      // Keep the saved flow layer IDs and OEM links intact.
+      for (const f of garageFlows) {
+        if (f.layer !== "lines") continue;
+        const row: ModelListItemBase = { key: "flow:"+f.id, label: f.label || f.id, kind: "flow", ref: f.id, assemblyId: null };
+        const linkedSkus = displaySkus(row);
+        items.push({ ...row, linkedSkus, oemPointer: formatModelOemPointer(linkedSkus, getPartLookup(linkedSkus)) });
+      }
+      return items;
+    }
     if (dedicatedList) return [];
     const doorView = standardBody && mode === "interior" && interiorZone === "door-trim";
     const allCabin = standardBody && mode === "interior" && interiorZone === "all";
-    const parts = standardBody && (mode === "exterior" || doorView || allCabin) ? rearParts(frontFit, !rearView, meshesByAsm.body) : [];
+    const parts = standardBody && (mode === "exterior" || doorView || allCabin ||
+      (mode === "xray" && (xrayStructure === "air" || xrayStructure === "all")))
+      ? rearParts(frontFit, !rearView, meshesByAsm.body) : [];
     function rearItem(rear: typeof parts[number], item = bodyMeshItem(rear.target)): ModelListItem {
       const nameFirst = doorView || allCabin || item.ref.startsWith("Cabin__console__centerConsole__interior_") || item.ref.startsWith("Cabin__console__manualShifter__") || storageRef(item.ref) || rear.name.includes("轮罩");
       return { ...item, rear, label: nameFirst ? rear.name : rear.oem || rear.name,
@@ -698,8 +798,11 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
       flows: garageFlows,
       modelLinks, treadOwners,
     });
+    if (standardBody && mode === "xray" && (xrayStructure === "air" || xrayStructure === "all") && meshesByAsm.body) {
+      base.push(...meshesByAsm.body.filter(isSideIntakeFrame).map(bodyMeshItem));
+    }
     if (standardBody && mode === "exterior") {
-      for (const { id, replaced, meshes } of sharedRear) {
+      for (const { id, replaced, meshes } of sharedRear(frontFit.version)) {
         if (!meshesByAsm.body || meshesByAsm.body.includes(replaced[0])) continue;
         for (const ref of meshesByAsm[id] ?? []) {
           if (meshes.includes(ref)) base.push({ ...bodyMeshItem(ref), key: "mesh:" + id + ":" + ref, assemblyId: id });
@@ -740,14 +843,14 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
           (upperPillarPart(item.ref, frontFit) ?? visorPart(item.ref,frontFit) ?? pillarPart(item.ref,frontFit) ?? barPart(item.ref,frontFit) ?? flapPart(item.ref) ?? windPart(item.ref,frontFit) ??
            foldedRoofPart(item.ref, frontFit, vehicle?.top) ?? engineTrimPart(item.ref,frontFit) ?? (centerView && centerPart(item.ref,frontFit)));
         if (central && (auto || (linkedSkus.length === 1 && linkedSkus[0] === central.oldSeed &&
-            !findModelOemLink(modelLinks, "mesh", item.ref, "body")?.note))) {
+            !findModelOemLink(modelLinkIndex, "mesh", item.ref, "body")?.note))) {
           return rearItem({ target: item.ref, name: central.name, pos: central.pos, oem: central.oem,
             alternate: central.alternate ?? "", successor: null, eur: undefined },item);
         }
         const trim = standardBody && mode === "interior" && item.assemblyId === "body" && cabinTrimPart(item.ref,frontFit,meshesByAsm.body);
         if (trim && (auto || (linkedSkus.length === 1 &&
             (linkedSkus[0] === trim.oldSeed || linkedSkus[0] === "981-" + trim.oem.replaceAll(".", "")) &&
-            !findModelOemLink(modelLinks, "mesh", item.ref, "body")?.note))) {
+            !findModelOemLink(modelLinkIndex, "mesh", item.ref, "body")?.note))) {
           return rearItem({ target: item.ref, name: trim.name, pos: trim.pos, oem: trim.oem,
             alternate: trim.alternate ?? "", successor: null, eur: undefined }, item);
         }
@@ -755,7 +858,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
           const key = rearKey(item.ref, frontFit);
           const targetKey = key ?? displayRef(item);
           const seeded = linkedSkus.length === 1 && rearSeeds.get(targetKey) === linkedSkus[0] &&
-            !findModelOemLink(modelLinks, "mesh", displayRef(item), "body")?.note;
+            !findModelOemLink(modelLinkIndex, "mesh", displayRef(item), "body")?.note;
           if (auto || seeded) {
             const rear = byTarget.get(targetKey);
             if (rear) return rearItem(rear, item);
@@ -790,7 +893,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
             linkedSkus: ["981-" + oem.replace(/[. ]/g, "")] };
         }
         const brake = standardBody && item.assemblyId === "body" && linkedSkus.length === 1 && brakeModels.get(item.ref);
-        if (brake && linkedSkus[0] === "981-" + brake.seed && !findModelOemLink(modelLinks, "mesh", item.ref, "body")?.note) {
+        if (brake && linkedSkus[0] === "981-" + brake.seed && !findModelOemLink(modelLinkIndex, "mesh", item.ref, "body")?.note) {
           const blade = frontFit.version === "boxster-sport" && frontFit.inlet === "011" ? null : frontFit.blade;
           const oem = frontFit.version === "spyder" ? brake.spyder : blade === "008" ? brake.base :
             blade === "009" ? brake.s : brake.s === brake.base ? brake.s : "";
@@ -800,7 +903,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
         const hub = standardBody && item.assemblyId === "body" && linkedSkus.length === 1 &&
           linkedSkus[0] === "981-98104460223" &&
           /^Exterior__other__SM_Hub_L_0000_Morph(003_W|002_HR)_R(003|004)_MAT_Hub_0$/.exec(item.ref);
-        if (hub && !findModelOemLink(modelLinks, "mesh", item.ref, "body")?.note) {
+        if (hub && !findModelOemLink(modelLinkIndex, "mesh", item.ref, "body")?.note) {
           const front = hub[1] === "003_W", rim = front ? "front" : "rear";
           const label = (hub[2] === "003" ? "左" : "右") + (front ? "前" : "后") + "轮毂";
           if (!wheel) return { ...item, label, linkedSkus: [], oemPointer: "待选轮胎规格" };
@@ -841,10 +944,10 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     meshesByAsm,
     garageLayers,
     garageFlows,
-    modelLinks,
+    modelLinks, modelLinkIndex,
     getPartLookup,
     displaySkus,
-    standardBody, is991Model, hideBiw, catalogParts, treadOwners, rearView, dedicatedList, assemblyItemForMesh, frontFit, wheel, removedLinkIds, lampRows, vehicle?.top,
+    standardBody, is991Model, hideBiw, catalogParts, treadOwners, rearView, coolingView, dedicatedList, assemblyItemForMesh, frontFit, wheel, removedLinkIds, lampRows, vehicle?.top,
   ]);
 
   const sectionMeshes=useMemo(()=>{
@@ -904,7 +1007,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
         };
       });
     }
-    const groups=electronicView ? ["pm-suspension","pm-fuel"] : expandedAssemblyId ? [expandedAssemblyId] : [];
+    const groups=electronicView ? Array.from(electronicMeshAssemblies) : expandedAssemblyId ? [expandedAssemblyId] : [];
     return groups.flatMap(group=>[...(sectionMeshes[group] ?? [])]
       .sort((a, b) => a.localeCompare(b))
       .map(n => assemblyItemForMesh(group, n)));
@@ -1247,6 +1350,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     );
   }
 
+  // 画布拾取只更新选中和清单定位，不切换视图、分区或右侧分栏。
   function onPickFromViewer(
     meshName: string,
     _path: string,
@@ -1255,18 +1359,9 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
   ) {
     if (is991Model) {
       if (assemblyId && assemblyId !== "body") {
-        const layer = garageLayers.find((l) => l.id === assemblyId);
-        const struct = isFlowStructure(layer?.garageStructure)
-          ? layer.garageStructure
-          : "mechanical";
-        setMode("xray");
-        if (xrayStructure !== "all" && struct !== xrayStructure) {
-          setXrayStructure(struct);
-        }
         setLinkedMeshNames(null);
         setLinkedAssemblyIds(null);
         setSelectedAssemblyId(assemblyId);
-        setRightTab("model");
         setSelectedKey(null);
         const subMeta = meshName ? carrera991SubPartByMesh(assemblyId, meshName) : undefined;
         if (subMeta) {
@@ -1290,30 +1385,24 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
       setSelectedMeshName(normalized);
       setSelectedAssemblyId("body");
       setExpandedAssemblyId(null);
-      setRightTab("model");
       setSelectedKey(null);
-      const pickedMeta = CARRERA_991_PARTS.find((p) => p.meshName === normalized);
-      if (pickedMeta?.section === "interior") setMode("interior");
-      else if (mode === "interior") setMode("exterior");
       const key = `mesh:${normalized}`;
       setViewerPick({ key });
       setExpandedChildKey(key);
       return;
     }
-    if (electronicView && (assemblyId==="pm-suspension" || assemblyId==="pm-fuel")) {
+    if (electronicView && assemblyId && electronicMeshAssemblies.has(assemblyId)) {
       const item=expandedChildren.find(c=>c.assemblyId===assemblyId && c.meshName===meshName);
       if(item){
-        setRightTab("model");
         selectChildPart(item,{toggle:false});
         setViewerPick({key:item.key});
       }
       return;
     }
-    if (partKeys || (allXray && meshName.startsWith(frontPrefix))) {
+    if ((partKeys && !(coolingView && assemblyId && !meshName.startsWith(frontPrefix) && coolingMeshAssemblies.has(assemblyId))) || (allXray && meshName.startsWith(frontPrefix))) {
       if (!meshName.startsWith(frontPrefix)) return;
       clearModelHighlight();
       setSelectedKey(null);
-      setRightTab("model");
       setSelectedMeshName(meshName);
       setExpandedChildKey(null);
       setSelectedAssemblyId(coolingView || assemblyId==="pm-cooling" ? "pm-cooling" : "body");
@@ -1325,40 +1414,11 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
     setLinkedAssemblyIds(null);
     setSelectedMeshName(meshName);
     setSelectedAssemblyId(asm);
-    setRightTab("model");
     setSelectedKey(null);
 
-    if (mode === "exterior" && zone === "all" && sharedRear.some(g => g.id === asm && g.meshes.includes(meshName))) {
-      setExpandedAssemblyId(null);
-    } else if (asm !== "body") {
-      const group = interiorTab(garageLayers.find((layer) => layer.id === asm)?.interiorZone);
-      const cabinZone = INTERIOR_ZONES.find((zone) => zone.id === group)?.id;
-      if (cabinZone) {
-        setMode("interior");
-        if (mode !== "interior" || interiorZone !== "all") {
-          setInteriorZone(cabinZone);
-        }
-      } else {
-        setMode("xray");
-        setXrayStructure(
-          xrayStructureForAssemblyPick(garageLayers, asm, xrayStructure, meshName),
-        );
-      }
-      setExpandedAssemblyId(asm);
-    } else {
-      setExpandedAssemblyId(null);
-      const doorPick = standardBody && mode === "interior" && interiorZone === "door-trim";
-      const allDoor = standardBody && mode === "interior" && interiorZone === "all" &&
-        (doorExterior(meshName) || meshName.startsWith("Door981__"));
-      if (doorPick || allDoor || (isBodyInteriorMeshName(meshName) && !isBodyPaintMeshName(meshName))) {
-        setMode("interior");
-        if (mode !== "interior" || !modelItems.some((item) => item.meshName === meshName)) {
-          setInteriorZone("all");
-        }
-      } else {
-        setMode("exterior");
-      }
-    }
+    const sharedExterior = mode === "exterior" && zone === "all" &&
+      sharedRear(frontFit.version).some(g => g.id === asm && g.meshes.includes(meshName));
+    setExpandedAssemblyId(asm === "body" || sharedExterior || coolingView ? null : asm);
 
     const key = asm === "body" ? `mesh:${meshName}` : `mesh:${asm}:${meshName}`;
     setViewerPick({ key });
@@ -1392,6 +1452,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
           </strong>
           <span className="muted">
             {child.oemPointer}
+            {only === child.key ? " · 独显" : hiddenParts.has(child.key) ? " · 已隐藏" : ""}
           </span>
         </button>
         {open ? renderModelPartExpand(child) : null}
@@ -1487,10 +1548,26 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
       </div>
     );
     if (region) return <>{buttons}{renderLampRegion(region)}</>;
-    const linkButton = <button type="button" className="primary" onClick={e => {
+    const link = <button type="button" className="primary" onClick={e => {
       e.stopPropagation();
       openOemDialog(item);
     }}>关联</button>;
+    const linkButton = inspectParts && item.kind === "mesh" && item.assemblyId && item.assemblyId !== "body" &&
+      item.meshName && meshesByAsm[item.assemblyId]?.includes(item.meshName)
+      ? <div className="chip-row" style={{ margin: "4px 0 0" }}>
+          {link}
+          <button type="button" className="chip" onClick={() => togglePart(item.key)}>
+            {hiddenParts.has(item.key) ? "显示此件" : "隐藏此件"}
+          </button>
+          <button type="button" className={only === item.key ? "chip active" : "chip"}
+            aria-pressed={only === item.key}
+            onClick={() => {
+              selectChildPart(item, { toggle: false });
+              setIsolating(only !== item.key);
+            }}>
+            {only === item.key ? "退出独显" : "仅显示此件"}
+          </button>
+        </div> : link;
     if (item.lampGroup) return <div className="parts-browser-part-expand">{buttons}{linkButton}</div>;
     if ((item.front || item.rear) && towLayers.get(item.ref)?.rim) {
       return <div className="parts-browser-part-expand">
@@ -1667,6 +1744,9 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
                 {label}
               </button>
             ))}
+            {partView && <button type="button" className="chip active" onClick={resetPartView}>
+              恢复全部{only ? " · 独显中" : ` · 已隐藏 ${hiddenParts.size} 件`}
+            </button>}
           </div>
           <div
             className="chip-row parts-browser-xray-structure parts-browser-subtoolbar"
@@ -1732,7 +1812,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
               </>
             ) : null}
             {mode === "xray" && !is991Model
-              ? XRAY_STRUCTURE.filter(c => c.id === "cooling" ? hasCooling : standardBody || c.id !== "electronics").map((c) => (
+              ? XRAY_STRUCTURE.filter(c => c.id === "cooling" ? hasCoolingSection : standardBody || c.id !== "electronics").map((c) => (
                   <button
                     key={c.id}
                     type="button"
@@ -1815,6 +1895,7 @@ export function PartsBrowserPage({ active }: { active: boolean }) {
               linkedMeshNames={linkedMeshNames ?? undefined}
               linkedAssemblyIds={linkedAssemblyIds}
               previewMeshState={meshState}
+              partView={partView}
               previewTransforms={previewTransforms}
               bodyPaintHex={bodyPaintHex}
               bodyPaintPbr={bodyPaintPbr}

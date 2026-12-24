@@ -176,26 +176,30 @@ export function VehicleSettingsPage() {
         <p className="muted" data-testid="vehicle-profile-summary">
           {formatProfileSummaryZh(activeProfile)}
         </p>
-        <div className="row">
-          <button
-            type="button"
-            className="ghost"
-            onClick={applyProfileDefaults}
-            disabled={loading}
-          >
-            应用该车型默认配置
-          </button>
-        </div>
-        <label className="field">
-          <span>选装与配置备注（如 PASM / Sport Chrono / PSE / PDCC 等）</span>
-          <input
-            type="text"
-            value={optionsNote}
-            onChange={(e) => setOptionsNote(e.target.value)}
-            placeholder="例如：PASM、Sport Chrono、运动排气 PSE、20寸 Carrera S 轮毂"
-            disabled={loading}
-          />
-        </label>
+        {activeProfile.generation !== "981" && (
+          <>
+            <div className="row">
+              <button
+                type="button"
+                className="ghost"
+                onClick={applyProfileDefaults}
+                disabled={loading}
+              >
+                应用该车型默认配置
+              </button>
+            </div>
+            <label className="field">
+              <span>选装与配置备注（如 PASM / Sport Chrono / PSE / PDCC 等）</span>
+              <input
+                type="text"
+                value={optionsNote}
+                onChange={(e) => setOptionsNote(e.target.value)}
+                placeholder="例如：PASM、Sport Chrono、运动排气 PSE、20寸 Carrera S 轮毂"
+                disabled={loading}
+              />
+            </label>
+          </>
+        )}
       </section>
 
       <section className="panel">

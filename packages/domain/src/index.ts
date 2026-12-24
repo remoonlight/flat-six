@@ -227,6 +227,8 @@ export {
   collectSkusForModelSelection,
   emptyModelOemLinkFile,
   createOemPartIndex,
+  createModelOemLinkIndex,
+  type ModelOemLinkIndex,
   createOemSearch,
   type OemPartIndex,
   findModelsForSku,

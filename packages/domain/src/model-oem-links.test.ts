@@ -4,6 +4,7 @@ import {
   findModelsForSku,
   findModelOemLink,
   createOemSearch,
+  createModelOemLinkIndex,
   findSkuByOemNumber,
   formatModelChildCaption,
   formatModelOemPointer,
@@ -388,5 +389,39 @@ describe("createOemSearch", () => {
     const next = createOemSearch([{ sku: "new", name_zh: "灯", oem_number: "981.2" }]);
     expect(next.find("9811")).toBeNull();
     expect(next.suggest("981")[0]?.sku).toBe("new");
+  });
+});
+
+
+describe("indexed model OEM links", () => {
+  it("matches array lookup for duplicate IDs, legacy slots and exact-ID precedence", () => {
+    const records: ModelOemLink[] = [...links];
+    const refs = ["same", "a:b", "", " spaced "];
+    const assemblies = [undefined, null, "", " ", "body", " body ", "_", "a:b"];
+    for (const kind of ["mesh", "flow", "assembly"] as const) {
+      for (const ref of refs) for (const assemblyId of assemblies) {
+        const row = { kind, ref, assemblyId, skus: [" sku-" + records.length + " ", "ignored"] };
+        records.push({ ...row, id: "legacy-" + records.length });
+        if (records.length % 3 === 0) records.push({ ...row, id: modelOemLinkId(kind, ref, assemblyId) });
+      }
+    }
+    records.push({ ...records[0], skus: ["duplicate"] });
+    const index = createModelOemLinkIndex(records);
+    for (const kind of ["mesh", "flow", "assembly"] as const) {
+      for (const ref of [...refs, "missing", "SM_Hood"]) for (const assemblyId of assemblies) {
+        const query = { kind, ref, assemblyId };
+        expect(findModelOemLink(index, kind, ref, assemblyId)).toBe(findModelOemLink(records, kind, ref, assemblyId));
+        expect(collectSkusForModelSelection(index, query)).toEqual(collectSkusForModelSelection(records, query));
+      }
+    }
+  });
+
+  it("rebuilds on replacement without leaking removed or edited links", () => {
+    const original = createModelOemLinkIndex(links);
+    const replacement = createModelOemLinkIndex(links.filter(l => l.kind !== "mesh"));
+    const query = { kind: "mesh" as const, ref: "SM_Hood", assemblyId: "body" };
+    expect(resolveModelOemSkus(original, query)).toEqual(["wiper-blades"]);
+    expect(resolveModelOemSkus(replacement, query)).toEqual([]);
+    expect(findModelOemLink(createModelOemLinkIndex([]), "mesh", "missing")).toBeNull();
   });
 });

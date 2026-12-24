@@ -74,6 +74,8 @@ export type FrontFit = {
   shiftSuede: boolean;
   columnPr: "647" | "648" | "655" | "656" | null;
   pasm: boolean;
+  // Additional PDK variants. Older fits only distinguish PASM (475) from standard (029).
+  suspensionOption?: "477" | "X73" | null;
   padm: boolean;
   japan: boolean;
   homeLink: "607" | "608" | null;
@@ -121,7 +123,7 @@ export const defaultFrontFit: FrontFit = {
   heated: false, ventilated: false, powerSeat: null,
   cabin: resolveInteriorAppearance(null), year: 2014, chrono: null, doorAudio: null, floorMats: "810", windbreak: true, rollBar: null, frontConsole: false, slush: false,
   steering: null, multiWheel: false, columnLeather: false, sillLeather: false, entryGuard: null, bagLeather: false,
-  wheelPr: "423", clusterLeather: false, clusterRegion: null, dashTrim: null, paintKey: "", consoleTrim: null, consolePad: null, smoker: false, shiftSuede: false, columnPr: null, pasm: false, padm: false, japan: false, homeLink: null, lightPack: false, visor: null, visorMarket: null, interiorMirror: null, mirrorMode: null, leftGlass: null, radio: null, omitModel: false, keyless: false,
+  wheelPr: "423", clusterLeather: false, clusterRegion: null, dashTrim: null, paintKey: "", consoleTrim: null, consolePad: null, smoker: false, shiftSuede: false, columnPr: null, pasm: false, suspensionOption: null, padm: false, japan: false, homeLink: null, lightPack: false, visor: null, visorMarket: null, interiorMirror: null, mirrorMode: null, leftGlass: null, radio: null, omitModel: false, keyless: false,
   glass: null, diversity: false, signs: false, highBeam: false,
   tailPr: null, sportExhaust: false, chromeTip: false,
   version: "boxster", lampPr: null, lampTraffic: null, amberLens: false, spyderMarkerUS: false, blackPack: false, paintedSpoiler: false, paintedTrim: false,
@@ -132,7 +134,25 @@ export const electronicKeys = new Set(["sensorOuter", "sensorInner", "temp", "ac
 function coolingTargets(parts: Part[]) {
   return new Set(parts.filter(row => /^(105|813)-/.test(row.figure)).map(row => row.key));
 }
-const boxsterParts = catalog.filter(r => !r.model);
+// 105-015 hardware shared by the two side modules. Quantities are per car.
+// The centre exchanger and its PR 153 hoses are separate (105-017).
+function sideModuleParts(spyder:boolean):Part[] {
+  const rows:[string,number,string,string][]=[
+    ["radRivets",3,"散热器导风罩扩张铆钉 ×18","999.591.525.40"],
+    ["radStay",4,"散热器格栅支架 ×2","991.106.755.03"],
+    ["radCover",5,"散热器支架罩盖 ×2","991.106.255.02"],
+    ["radClips",6,"散热器支架固定夹 ×4",spyder?"991.106.355.03":"991.106.355.02"],
+    ["radIsolators",10,"风扇橡胶支座 ×12","991.624.173.00"],
+    ["radSleeves",11,"风扇间隔套筒 ×6","991.624.175.03"],
+    ["radUpper",15,"散热器上橡胶支座 ×4","991.106.331.01"],
+    ["radLower",16,"散热器下橡胶支座 ×4","991.106.332.00"],
+    ["radBridge",18,"散热器上支架 ×2","991.106.232.01"],
+  ];
+  return rows.map(([key,pos,name,oem])=>({key,pos,name,oem,figure:"105-015",
+    finish:"",pr:"",eur:null,pricedAs:null,product:null}));
+}
+
+const boxsterParts:Part[] = [...catalog.filter(r => !r.model),...sideModuleParts(false)];
 const normalParts = boxsterParts.filter(r => r.figure !== "802-002" && r.pr !== "011,XAT" &&
   r.figure !== "32/14" && !(r.figure === "813-020" && r.pr === "011"));
 const sportParts = boxsterParts.filter(r => r.figure !== "802-000" && r.figure !== "904-020" && r.figure !== "905-000" && r.pr !== "-011,-XAT" &&
@@ -140,8 +160,8 @@ const sportParts = boxsterParts.filter(r => r.figure !== "802-000" && r.figure !
   .sort((a, b) => a.figure.localeCompare(b.figure) || a.pos - b.pos);
 
 const boxsterCooling = coolingTargets(boxsterParts);
-const spyderParts = catalog.filter(r => r.model === "981SP" ||
-  (!r.model && boxsterCooling.has(r.key) && r.figure !== "105-017" && !r.key.startsWith("inlet")));
+const spyderParts:Part[] = [...sideModuleParts(true),...catalog.filter(r => r.model === "981SP" ||
+  (!r.model && boxsterCooling.has(r.key) && r.figure !== "105-017" && !r.key.startsWith("inlet")))];
 const spyderCooling = coolingTargets(spyderParts);
 
 export function coolingKeys(version: FrontFit["version"]) {
@@ -390,7 +410,7 @@ const consoleCodes = {
   "523":"前端 BCM · 规格 523", "524":"前端 BCM · 规格 524", "525":"前端 BCM · 规格 525",
   P06:"14 向电动运动座椅", P07:"18 向自适应运动座椅 Plus",
   ...guardOptions,
-  "140": "PADM 动态发动机支承系统", "193": "日本版",
+  "193": "日本版",
   XMP:"真皮遮阳板", XLU:"Alcantara 遮阳板 · Spyder", "074":"PAP 左舵版", "086":"韩国版",
   "454": "定速巡航", "671": "语音控制系统",
   ...steerChoices, "489":"982 多功能方向盘", XTG:"真皮内门槛", XNS:"真皮转向柱护罩", "991":"真皮方向盘安全气囊模块",
@@ -405,12 +425,13 @@ const consoleCodes = {
 };
 const prNames: Record<string, string> = {
   ...consoleCodes,
-  "639": "Sport Chrono 组件", "640": "运动计时套件升级版",
+  "639": "Sport Chrono 组件", "640": "Sport Chrono 组件升级版",
   ...doorAudio, "546": "翻车保护杆 · 车身同色", "547": "翻车保护杆 · 铝合金外观", "551": "挡风罩", "810": "前排脚垫", "XX1": "真皮镶边脚垫", "581": "前部中控台 · Spyder", "788": "凝塑门板 · MY2015 起",
   ...Object.fromEntries(Object.entries(wheels).map(([key, w]) => [key, w.inch + "″ " + w.style])),
   "647": "机械调节转向柱 · 无转向锁", "648": "电动调节转向柱 · 无转向锁",
   "655": "机械调节转向柱 · 带转向锁", "656": "电动记忆转向柱 · 带转向锁",
-  "475": "PASM 主动悬架", "XLN": "Alcantara PDK 选挡杆", "XLM": "Alcantara 手动换挡杆",
+  "029": "标准悬架", "477": "PASM 主动悬架 · 0 mm", "475": "PASM 主动悬架 · −10 mm",
+  "X73": "运动悬架 · −20 mm", "XLN": "Alcantara PDK 选挡杆", "XLM": "Alcantara 手动换挡杆",
   "250": "PDK 双离合变速箱", "480": "6 速手动变速箱",
   "254": "手动折叠外后视镜", "255": "手动折叠外后视镜带记忆",
   "256": "手动折叠防眩外后视镜", "257": "手动折叠防眩外后视镜带记忆",
@@ -449,18 +470,27 @@ export function vehicleRow(fit: FrontFit) {
   return code ? { code, name: prNames[code] } : { code: "车型", name: "普通版 · 008/009 未选" };
 }
 
+export function suspensionPr(fit: FrontFit) {
+  if (fit.version === "spyder") return "X73";
+  return fit.suspensionOption ?? (fit.pasm ? "475" : "029");
+}
+
+export function isSuspensionPr(code: string | null) {
+  return code === "029" || code === "477" || code === "475" || code === "X73";
+}
+
 export const equipmentChoices = [
   ...boxsterWheels,
   "XAT", "XXR", "-XXR", "XLF", "XLS",
   "601", "603", "620", "800", "492", "-492", "-601,-603,-620",
-  "XLN", "XLM", "475", "647", "648", "655", "656", "089", "153", "288", "456", "605", "635", "636", "638", "7X9", "553",
+  "XLN", "XLM", "029", "477", "475", "X73", "647", "648", "655", "656", "089", "153", "288", "456", "605", "635", "636", "638", "7X9", "553",
   "567", "568", "440", "631", "632", "852", "625", "498", "686", "690", ...mirrorModes, "607", "608", "630", "275", "276", "263", "265", ...Object.keys(plateCodes), ...Object.keys(doorAudio), "546", "547", "551", "810", "XX1", "581", "788", "639", "640", ...Object.keys(consoleCodes),
 ].map(code => ({ code, name: prNames[code] }));
 
 const equipmentFlags = {
   "642": "startStop", "551": "windbreak", "581": "frontConsole", "454": "cruise", "671": "voice", "630": "lightPack",
   "489": "multiWheel", "991": "bagLeather", "XTG": "sillLeather", "XNS": "columnLeather",
-  "XNG": "clusterLeather", "583": "smoker", "475": "pasm", "140": "padm", "193": "japan", "XLF": "sportExhaust", "XLS": "chromeTip",
+  "XNG": "clusterLeather", "583": "smoker", "193": "japan", "XLF": "sportExhaust", "XLS": "chromeTip",
   "153": "middle", "288": "washer", "456": "acc", "625": "keyless",
   "440": "diversity", "631": "signs", "498": "omitModel",
 } as const;
@@ -470,6 +500,11 @@ export function editEquipment(fit: FrontFit, remove: string | null, add: string 
   if (remove === add) return next;
   if (vehicleChoices.some(v => v.code === remove) && !vehicleChoices.some(v => v.code === add)) return next;
   if (fit.version === "spyder" && (add === "XAT" || add === "089")) return next;
+  if (fit.version === "spyder" && isSuspensionPr(add)) return next;
+  if (isSuspensionPr(add) || (isSuspensionPr(remove) && remove === suspensionPr(fit))) {
+    next.suspensionOption = add === "477" || add === "X73" ? add : null;
+    next.pasm = add === "475" || add === "477";
+  }
   if (remove === "XAT") {
     if (!sportKit(fit)) return next;
     next.version = "boxster";
@@ -540,6 +575,8 @@ export function editEquipment(fit: FrontFit, remove: string | null, add: string 
   if (add === "810" || add === "XX1") next.floorMats = add;
   if (remove === next.chrono) next.chrono = null;
   if (add === "639" || add === "640") next.chrono = add;
+  // PR 140 follows Sport Chrono. The manual Spyder has its own fixed mounts.
+  next.padm = next.chrono !== null;
   if (remove === next.doorAudio) next.doorAudio = null;
   if (add && Object.hasOwn(doorAudio,add)) next.doorAudio = add as keyof typeof doorAudio;
   if (remove === "788" || add === "788") next.slush = add === "788";
@@ -597,7 +634,11 @@ export function editEquipment(fit: FrontFit, remove: string | null, add: string 
       next.version = "boxster-sport";
       next.inlet = "011";
       break;
-    case "981SP": next.version = "spyder"; break;
+    case "981SP":
+      next.version = "spyder";
+      next.suspensionOption = null;
+      next.pasm = false;
+      break;
     case "XAT": case "089":
       if (next.version !== "boxster-sport") next.inlet = "XAT";
       next.version = "boxster-sport";
@@ -699,8 +740,7 @@ export function modelEquipment(fit: FrontFit, selected: string | null) {
   if (fit.smoker) codes.add("583");
   if (fit.shiftSuede) codes.add(fit.version === "spyder" ? "XLM" : "XLN");
   if (fit.columnPr) codes.add(fit.columnPr);
-  if (fit.pasm) codes.add("475");
-  if (fit.padm) codes.add("140");
+  if (fit.version !== "spyder") codes.add(suspensionPr(fit));
   if (fit.japan) codes.add("193");
   if (fit.middle && fit.version !== "spyder") codes.add("153");
   if (fit.washer) codes.add("288");
@@ -917,7 +957,7 @@ export function equipment(row: typeof catalog[number]) {
     if (row.pr === "635" || (row.pr === "638" && !pair)) labels.push("参考图号，适配待核");
     if (pair) labels.push("图列 2 件，位置待核");
   }
-  if (row.key === "fanCap") labels.push("左右通用");
+  if (row.key === "fanCap") labels.push("图列 1 件");
   if (row.key === "beam") labels.push("含吸能泡沫");
   return labels.join(" · ");
 }
@@ -2742,7 +2782,19 @@ function addAbsorber(add: AddMesh, alloy: number, version: FrontFit["version"]) 
     geo.normalizeNormals();
     return geo;
   }
-  if (sport) sportFoam(add, bend, face, version === "spyder");
+  // Spyder 802-020. Offset the beam and foam on the same lateral
+  // profile under the upper duct. Blend out before the two fixed boxes;
+  // leave their flanges and the original outboard sections untouched.
+  const atFace: AddMesh = (key, geo, x, y, z, color) => {
+    if (version === "spyder") {
+      deform(geo, (dx,dy,dz) => {
+        const drop = .009 * (1 - THREE.MathUtils.smoothstep(Math.abs(x+dx), .185, .311));
+        return [dx, dy-drop, dz];
+      });
+    }
+    return add(key, geo, x, y, z, color);
+  };
+  if (sport) sportFoam(atFace, bend, face, version === "spyder");
   else {
     const profile = new THREE.Shape();
     profile.moveTo(-0.53, 0.038);
@@ -2785,7 +2837,7 @@ function addAbsorber(add: AddMesh, alloy: number, version: FrontFit["version"]) 
       return [x, railUnderside + 0.053 + y + (y ? 0.003 : 0.047) * signedPower(Math.cos(a), 0.15),
         face - curve * x * x + depth / 2 * (signedPower(Math.sin(a), 0.15) - 1)];
     });
-    add("beam", rib, 0, 0, 0, alloy);
+    atFace("beam", rib, 0, 0, 0, alloy);
   }
   for (const sign of [-1, 1]) {
     const x = sign * 0.355;
@@ -3294,9 +3346,11 @@ export function centreOutlet(version: FrontFit["version"], i: number): [number, 
   let x: number, y: number;
   if (version === "spyder") {
     const p = centreOpening.edge[i], dx = p.x / 339, dy = (p.y - 215) / 46;
-    const scale = Math.pow(dx ** 8 + dy ** 8, -1 / 8);
-    x = 0.19 * dx * scale;
-    y = 0.214 + 0.108 * dy * scale;
+    const scale = Math.pow(dx ** 24 + dy ** 24, -1 / 24);
+    const { opening } = spyderPack;
+    x = spyderPack.x + opening.halfWidth * dx * scale;
+    y = opening.y + opening.halfHeight * dy * scale;
+    return [x, y, 2.018 + spyderPack.slope * (y - opening.y)];
   } else if (version === "boxster-sport") {
     const a = i * Math.PI * 2 / 96;
     x = 0.19 * signedPower(Math.cos(a), 0.52);
@@ -3309,32 +3363,52 @@ export function centreOutlet(version: FrontFit["version"], i: number): [number, 
   return [x, y, 2.044 - 0.23 * (y - 0.211)];
 }
 
+// Centre only: the scanned intake is a long bell mouth with rounded
+// shoulders, not a straight transition. Keep the actual painted opening
+// and the 240 samples of the centre seal as the two fixed boundaries.
+function spyderCentreScoop(){
+  const lip=[[0,0,0],[.10,0,0],[.20,0,0],[.30,0,0],[.40,0,0],[.50,0,0],
+    [.60,0,0],[.70,0,0],[.80,0,0],[.88,0,0],[.94,0,0],[.98,0,0],
+    [1,0,-1],[1,-2,1],[1,-3,4],[1,-1,6],[1,-2,7],[1,-6,7]];
+  return loft(lip.length-1,240,(u,_a,i)=>{
+    const [t,dz,offset]=lip[Math.round(u*(lip.length-1))];
+    const throat=centreOutlet("spyder",i);
+    if(t===0)return throat;
+    const mouth=centreOpening.rimPoint(i,offset,-11+dz);
+    if(t===1)return mouth;
+    const [x,y,z]=throat;
+    const lateral=t*t*(2.6-1.6*t);
+    const vertical=t*(1.14+t*(.72-.86*t));
+    const belly=Math.sin(Math.PI*t)**2;
+    const low=Math.max(0,(spyderPack.opening.y-y)/spyderPack.opening.halfHeight);
+    return [THREE.MathUtils.lerp(x,mouth[0],lateral),
+      THREE.MathUtils.lerp(y,mouth[1],vertical)+low*(.016*belly+.012*Math.sin(Math.PI*t)),
+      THREE.MathUtils.lerp(z,mouth[2],t)+.006*belly];
+  },false);
+}
+
 export function spyderDuct(sign: number) {
-  const opening = sign ? sideOpening(sign) : centreOpening;
+  if(!sign)return spyderCentreScoop();
+  const opening = sideOpening(sign);
   const sections = [[0,0,0], [0.025,0,0], [0.08,0,0], [0.2,0,0], [0.36,0,0], [0.55,0,0],
     [0.61,0,0], [0.66,0,0], [0.71,0,0], [0.78,0,0], [0.87,0,0], [0.96,0,0],
     [1,0,-1], [1,0,6], [1,-2,7], [1,-6,7]];
   return loft(sections.length - 1, 240, (u, a) => {
     const [t, dz, offset] = sections[Math.round(u * (sections.length - 1))];
     const i = Math.round(a * 120 / Math.PI);
-    if (!sign && !t) return centreOutlet("spyder", i);
     const mouth = new THREE.Vector3(...opening.rimPoint(i, offset, -11 + dz));
-    const dx = (opening.edge[i].x - (sign ? 584 : 0)) / (sign ? 173 : 339);
-    const dy = (opening.edge[i].y - (sign ? 243 : 215)) / (sign ? 82 : 46);
+    const dx = (opening.edge[i].x - 584) / 173;
+    const dy = (opening.edge[i].y - 243) / 82;
     const scale = Math.pow(dx ** 8 + dy ** 8, -1 / 8);
-    const x = (sign ? 0.14 : 0.19) * dx * scale, y = (sign ? 0.131 : 0.108) * dy * scale;
-    const rear = sign
-      ? new THREE.Vector3(sign * (0.59 + x * Math.cos(0.44) + 0.066 * Math.sin(0.44)), 0.25 + y,
-        1.735 - x * Math.sin(0.44) + 0.066 * Math.cos(0.44))
-      : new THREE.Vector3(x, 0.214 + y, 2.044 - 0.23 * (y + 0.003));
+    const x = 0.14 * dx * scale, y = 0.131 * dy * scale;
+    const rear = new THREE.Vector3(sign * (0.59 + x * Math.cos(0.44) + 0.066 * Math.sin(0.44)), 0.25 + y,
+      1.735 - x * Math.sin(0.44) + 0.066 * Math.cos(0.44));
     const p = rear.lerp(mouth, t);
     if (sign < 0) {
       const distance = p.clone().sub(probeSeat).dot(probeAxis);
       const weight = 1 - THREE.MathUtils.smoothstep(p.distanceTo(probeSeat), 0.016, 0.042);
       p.addScaledVector(probeAxis, -distance * weight);
     }
-    if (!sign) p.y += Math.max(0, -dy * scale) * 0.022 * THREE.MathUtils.smoothstep(t, 0, 0.13) *
-      (1 - THREE.MathUtils.smoothstep(t, 0.13, 0.86));
     return p.toArray();
   }, false);
 }
@@ -3660,12 +3734,23 @@ function spyderWeave(add: AddMesh, grille: string, edge: THREE.Vector3[], point:
   add(grille, wires, 0, 0, 0, 0x292b2d);
 }
 
+// 981SP 105-017 / 802-001. Shared installation plane in car metres.
+// Positive Z points forward: the top of the Spyder pack leans into the nose.
+export const spyderPack = {
+  x: -.005, y: .211, z: 1.966, slope: .23, halfWidth: .222, halfHeight: .116,
+  opening: { y: .204, halfWidth: .220, halfHeight: .114 },
+};
+
+function packZ(y: number) {
+  return spyderPack.z + spyderPack.slope * (y - spyderPack.y);
+}
+
 export function spyderBearing(sign: number) {
-  const left = sign > 0;
+  const upperY = .299, lowerY = .114;
   return {
-    x: left ? 0.262 : -0.272,
-    upperZ: left ? 1.9445 : 1.9575, upperY: 0.299,
-    lowerZ: left ? 1.984 : 1.992, lowerY: 0.114,
+    x: spyderPack.x + sign * .267,
+    upperY, upperZ: packZ(upperY),
+    lowerY, lowerZ: packZ(lowerY),
   };
 }
 
@@ -3673,77 +3758,151 @@ function addSpyderCradle(add: AddMesh, outlet?: (angle: number) => [number, numb
   const charcoal = 0x222528;
   const frame = (g: THREE.BufferGeometry, x = 0, y = 0, z = 0) =>
     add("radFrame", g, x, y, z, charcoal);
+  const cx = spyderPack.x;
+  // #16 (workshop view #7) is an open pressed scoop. The rear edge
+  // of the upper guide lands on the swept flange, not on a box lid.
+  const crown = (s: number) => .359 + .037 * s ** 4;
+  const lipZ = (s: number) => 1.902 - .036 * s * s;
+  const width = .297;
   const discharge = (u: number, a: number): [number, number, number] => {
-    const t = u * u * (3 - 2 * u);
-    const x = (0.209 + 0.2 * t) * signedPower(Math.cos(a), 0.28);
-    const v = signedPower(Math.sin(a), 0.33);
-    const rise = 1 - (1 - u) ** 3;
-    const y = 0.333 + 0.15 * rise + 0.03 * t * x * x;
-    const relief = THREE.MathUtils.smoothstep(u, 0, 0.045) * (1 - THREE.MathUtils.smoothstep(u, 0.22, 0.48));
-    const z = 1.931 + 0.177 * u ** 4 - (0.48 * t + 0.39 * relief) * x * x;
-    return [x, y + 0.009 * v * t, z - (0.037 - 0.021 * t) * v];
+    const span = signedPower(Math.cos(a), .36), v = signedPower(Math.sin(a), .36);
+    const x = THREE.MathUtils.lerp(cx + width * span, .292 * span, u);
+    const y = THREE.MathUtils.lerp(crown(span), .468 + .006 * v, u);
+    const z = THREE.MathUtils.lerp(lipZ(span) + .026 * (1 - v),
+      1.943 - .46 * x * x - .020 * v, u * u);
+    return [x, y, z];
   };
-  frame(loft(16, 128, (u, a) => discharge(0.5 * u, a), false));
-  add("ductTop", loft(32, 128, (u, a) => {
-    const base = discharge(0.5 + 0.5 * u, a);
-    if (!outlet || u <= 0.5) return base;
-    const t = THREE.MathUtils.smoothstep(u, 0.5, 1);
-    const [x, y, z] = outlet(a);
-    const drop = 4 * (1 - u);
-    return [THREE.MathUtils.lerp(base[0], x, t), THREE.MathUtils.lerp(base[1], y - 0.0085 * drop, t),
-      THREE.MathUtils.lerp(base[2], z - 0.0053 * drop, t)];
-  }, false), 0, 0, 0, charcoal);
+  const rise = THREE.MathUtils.smoothstep;
+  // Stations run from the folded sill over the transverse roll to the
+  // swept top. The centre pressing fades into the two flat margins.
+  const stations = [
+    [.080,1.904], [.085,1.901], [.092,1.900], [.103,1.900], [.114,1.902],
+    [.127,1.900], [.141,1.900], [.159,1.905], [.173,1.911], [.186,1.921],
+    [.202,1.926], [.219,1.931], [.238,1.931], [.256,1.926], [.271,1.921],
+    [.283,1.918], [.298,1.913], [.316,1.907], [.331,1.903], [.346,1.901], [.359,1.902],
+  ];
+  const back = (s: number, y: number, z: number) => {
+    const flare = rise(y, .273, .359);
+    const spine = (1 - rise(Math.abs(s), .021, .071)) * rise(y, .123, .166) * (1 - rise(y, .267, .316));
+    return [cx + s * (.267 + (width - .267) * flare), y + (crown(s) - .359) * flare,
+      z + (lipZ(s) - 1.902) * flare + .009 * spine];
+  };
+  const count = stations.length;
+  // Stitch each station to its own reverse face; a triangle fan across the
+  // concave ends would fill the cutaways beside the coolant branches.
+  const ends: number[] = [];
+  for (let i = 0; i < count - 1; i++) {
+    const j = 2 * count - 1 - i;
+    ends.push(i, i + 1, j, j, i + 1, j - 1);
+  }
+  frame(loft(96, count * 2, (u, _, i) => {
+    const rear = i >= count;
+    const [h, d] = stations[rear ? 2 * count - 1 - i : i];
+    const [x, y, z] = back(1 - 2 * u, h, d);
+    return [x, y, z - (rear ? .003 : 0)];
+  }, ends));
+  const throat = loft(24, 128, discharge, false);
+  const turn = loft(36, 128, (u, a) => {
+    const [x0,y0,z0]=discharge(1,a);
+    const v=signedPower(Math.sin(a),.36);
+    const [x,y,z]=outlet?.(a)??[.402*signedPower(Math.cos(a),.35),.488+.012*v,2.105-.48*x0*x0-.012*v];
+    // Hold the roof behind the beam until the lower skin clears its cap.
+    // At the last ring use the exact edge from addSpyderVent.
+    const t=1-u,w=u*(1.08+u*(.84-.92*u));
+    return [THREE.MathUtils.lerp(x0,x,w),
+      y0*t*t*t+3*u*t*t*(y0+.005)+3*u*u*t*(y-.013)+u*u*u*y,
+      z0*t*t*t+3*u*t*t*(z0+.032)+3*u*u*t*(z-.054)+u*u*u*z];
+  }, false);
+  const upperGuide = mergeGeometries([throat, turn]);
+  throat.dispose();
+  turn.dispose();
+  add("ductTop", upperGuide, 0, 0, 0, charcoal);
 
-  frame(loft(28, 64, (u, a) => {
-    const v = signedPower(Math.cos(a), 0.23);
-    const y = 0.087 + u * 0.246;
-    const back = 1.894 + 0.045 * (1 - u) ** 2;
-    const z = back + 0.003 * (1 + signedPower(Math.sin(a), 0.22));
-    return [0.267 * v - 0.005, y, z];
+  // Rolled lip, stepped lower shelf and the narrow return at its leading edge.
+  frame(loft(96, 16, (u, a) => {
+    const s = 2 * u - 1;
+    return [cx + width * s, crown(s) + .002 * signedPower(Math.cos(a), .28),
+      lipZ(s) + .005 * signedPower(Math.sin(a), .28)];
   }));
-  frame(loft(64, 20, (u, a) => [
-    0.534 * u - 0.272, 0.088 + 0.003 * signedPower(Math.cos(a), 0.22),
-    1.947 + 0.01 * signedPower(Math.sin(a), 0.25),
-  ]));
-  for (const lateral of [-0.221, -0.122, 0, 0.122, 0.221]) {
-    frame(loft(32, 14, (u, a) => {
-      const edge = 0.002 + 0.004 * Math.sin(u * Math.PI);
-      return [lateral + 0.0016 * signedPower(Math.cos(a), 0.27), 0.09 + 0.24 * u,
-        1.895 + 0.045 * (1 - u) ** 2 - edge * (1 + signedPower(Math.sin(a), 0.32))];
-    }));
+  const reach = (x: number) => 1.949 - .015 * rise(Math.abs(x), .207, .211);
+  frame(loft(104, 16, (u, a) => {
+    const x = .534 * (u - .5);
+    return [cx + x, .080 + .0025 * signedPower(Math.cos(a), .2),
+      THREE.MathUtils.lerp(1.901, reach(x), .5 + .5 * signedPower(Math.sin(a), .22))];
+  }));
+  frame(loft(48, 12, (u, a) => [cx + .411 * (u - .5),
+    .077 + .004 * signedPower(Math.cos(a), .24), 1.948 + .0015 * signedPower(Math.sin(a), .22)]));
+  for (const sign of [-1, 1]) {
+    // Paired triangular stampings on the front of the curved shell.
+    const gusset = new THREE.Shape();
+    gusset.moveTo(-1.920, .268);
+    gusset.lineTo(-1.945, .268);
+    gusset.lineTo(-1.910, .309);
+    gusset.lineTo(-1.904, .309);
+    gusset.closePath();
+    const web = new THREE.ExtrudeGeometry(gusset, {depth: .044, bevelSegments: 2,
+      bevelThickness: .0012, bevelSize: .0012});
+    // Narrow the crest so the two cheeks form triangular pressed facets.
+    deform(web, (x, y, z) => [x, y, (z - .022) * (1 - .62 * rise(y, .268, .309))]);
+    frame(web.rotateY(Math.PI / 2), cx + sign * .182);
+    const toe = new THREE.Shape();
+    toe.moveTo(-1.902, .082);
+    toe.lineTo(-1.912, .082);
+    toe.lineTo(-1.902, .097);
+    toe.closePath();
+    frame(new THREE.ExtrudeGeometry(toe, {depth: .003, bevelEnabled: false})
+      .rotateY(Math.PI / 2), cx + sign * .151 - .0015);
   }
   for (const sign of [-1, 1]) {
     const { x, upperY, upperZ, lowerY, lowerZ } = spyderBearing(sign);
+    // Open saddle at the top, a pierced web and a lower pivot eye. The
+    // diagonal legs follow the forward rake rather than the Boxster fork.
     const side = new THREE.Shape();
-    side.moveTo(-1.939, 0.087);
-    side.quadraticCurveTo(-1.895, 0.205, -1.894, 0.333);
-    side.lineTo(-upperZ - 0.028, 0.333);
-    side.lineTo(-upperZ - 0.028, upperY + 0.025);
-    side.lineTo(-upperZ, upperY + 0.025);
-    side.absarc(-upperZ, upperY, 0.025, Math.PI / 2, -Math.PI / 2, true);
-    side.lineTo(-upperZ - 0.029, upperY - 0.025);
-    side.lineTo(-lowerZ - 0.021, lowerY + 0.019);
-    side.quadraticCurveTo(-lowerZ - 0.023, 0.087, -lowerZ, 0.087);
+    side.moveTo(-1.902, .079);
+    side.lineTo(-1.899, .103);
+    side.lineTo(-1.911, .175);
+    side.lineTo(-1.925, .206);
+    side.lineTo(-1.923, .264);
+    side.lineTo(-1.895, .329);
+    side.lineTo(-1.930, .335);
+    side.lineTo(-upperZ - .028, .332);
+    side.lineTo(-upperZ - .028, upperY + .025);
+    side.lineTo(-upperZ, upperY + .025);
+    side.absarc(-upperZ, upperY, .025, Math.PI / 2, -Math.PI / 2, true);
+    side.lineTo(-upperZ - .022, upperY - .025);
+    side.lineTo(-lowerZ - .021, lowerY + .014);
+    side.quadraticCurveTo(-lowerZ - .018, .080, -lowerZ, .079);
     side.closePath();
-    addHole(side, -lowerZ, lowerY, 0.0063);
-    const cheek = new THREE.ExtrudeGeometry(side, { depth: 0.006, bevelSize: 0.00045,
-      bevelThickness: 0.00045, bevelSegments: 2, curveSegments: 32 });
-    frame(cheek.rotateY(Math.PI / 2), x - 0.003);
+    const relief = new THREE.Path();
+    relief.moveTo(-1.926, .141);
+    relief.lineTo(-1.946, .146);
+    relief.lineTo(-1.978, .258);
+    relief.lineTo(-1.938, .258);
+    relief.lineTo(-1.935, .225);
+    relief.closePath();
+    side.holes.push(relief);
+    addHole(side, -lowerZ, lowerY, .0063);
+    const cheek = new THREE.ExtrudeGeometry(side, { depth: .006, bevelSize: .00045,
+      bevelThickness: .00045, bevelSegments: 2, curveSegments: 24 });
+    frame(cheek.rotateY(Math.PI / 2), x - .003);
     for (let i = 0; i < 5; i++) {
-      const y = 0.147 + 0.026 * i, t = (y - 0.087) / 0.246;
-      const z = 1.895 + 0.045 * (1 - t) ** 2;
-      const rib = loft(6, 12, (u, a) => [sign * (0.004 + 0.009 * (1 - u)) * signedPower(Math.cos(a), 0.22),
-        0.0016 * signedPower(Math.sin(a), 0.2), u * 0.058]);
-      frame(rib, x + sign * 0.004, y, z);
+      const y = .138 + .029 * i;
+      const rib = loft(6, 12, (u, a) => [sign * (.004 + .007 * (1 - u)) * signedPower(Math.cos(a), .22),
+        .0016 * signedPower(Math.sin(a), .2), u * .019]);
+      frame(rib, x + sign * .004, y, packZ(y) - .002);
     }
-    const foot = piercedPlate(0.051, 0.045, 0.004, 0.006, [[sign * 0.012, 0, 0.0048]]);
-    frame(foot.rotateX(-Math.PI / 2), x + sign * 0.015, 0.085, lowerZ - 0.006);
-    const bridge = loft(14, 16, (u, a) => {
-      const w = 0.201 + u * (Math.abs(x) - 0.201);
-      return [sign * w, 0.335 + 0.002 * signedPower(Math.sin(a), 0.24),
-        1.923 + 0.029 * signedPower(Math.cos(a), 0.23)];
+    const foot = piercedPlate(.043, .041, .004, .006, [[sign * .012, 0, .0048]]);
+    frame(foot.rotateX(-Math.PI / 2), x + sign * .012, .079, lowerZ - .006);
+    // The folded shoulder ties the side saddle to the wing of the upper lip.
+    const wing = loft(18, 16, (u, a) => {
+      const t = rise(u, 0, 1);
+        const w = .267 + (width - .267) * t;
+      const z = THREE.MathUtils.lerp(1.908, lipZ(1), t);
+      return [cx + sign * w + .0025 * signedPower(Math.cos(a), .18),
+        THREE.MathUtils.lerp(.326, crown(1), u),
+        z + (.047 - .007 * u) * (.5 - .5 * signedPower(Math.sin(a), .24))];
     });
-    frame(bridge);
+    frame(wing);
     const boss = new THREE.CylinderGeometry(0.012, 0.012, 0.003, 40, 1, true);
     frame(boss.rotateZ(Math.PI / 2), x + sign * 0.0045, lowerY, lowerZ);
     const pinProfile = [[0,-0.016], [0.0045,-0.016], [0.006,-0.014], [0.006,0.006],

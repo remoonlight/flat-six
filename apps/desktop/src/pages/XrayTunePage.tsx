@@ -18,7 +18,7 @@ import {
   type XrayScene,
   type XrayTransform,
 } from "../api";
-import { LocatorGlbViewer, VIEW_PRESETS, type GizmoMode, type ViewPresetId } from "../components/LocatorGlbViewer";
+import { intakeFit, LocatorGlbViewer, VIEW_PRESETS, type GizmoMode, type ViewPresetId } from "../components/LocatorGlbViewer";
 import {
   sectionsFromLayers,
   sectionsFromScene,
@@ -326,7 +326,7 @@ export function XrayTunePage() {
     if (meshMode && pickedMesh) {
       const sid = meshStateIdFor(gizmoTargetId, xrayScene, tuneAssetId);
       const entry = meshState?.layers?.[sid]?.meshes?.[pickedMesh];
-      return entry?.transform ?? identityTransform();
+      return entry?.transform ?? intakeFit(sid, pickedMesh) ?? identityTransform();
     }
     if (previewTransforms[gizmoTargetId]) {
       return previewTransforms[gizmoTargetId];
@@ -415,7 +415,10 @@ export function XrayTunePage() {
 
   function resetGizmoTransform() {
     if (!gizmoTargetId) return;
-    updateGizmoTransform(identityTransform());
+    const fit = meshMode && pickedMesh
+      ? intakeFit(meshStateIdFor(gizmoTargetId, xrayScene, tuneAssetId), pickedMesh)
+      : null;
+    updateGizmoTransform(fit ?? identityTransform());
   }
 
   function nudgeRotation(axis: 0 | 1 | 2, deltaRad: number) {
@@ -692,6 +695,8 @@ export function XrayTunePage() {
               );
           }}
           onMeshVisible={(sid, meshName, visible) => {
+            const fit = intakeFit(sid, meshName);
+            const seed = fit && !meshState?.layers?.[sid]?.meshes?.[meshName]?.transform;
             setMeshState((prev) => {
               const layers = { ...(prev?.layers || {}) };
               const layer = {
@@ -701,13 +706,13 @@ export function XrayTunePage() {
               const prevMesh = layer.meshes[meshName];
               layer.meshes[meshName] = {
                 visible,
-                transform: prevMesh?.transform ?? identityTransform(),
+                transform: prevMesh?.transform ?? fit ?? identityTransform(),
               };
               layers[sid] = layer;
               return { version: 1, note: prev?.note || "", layers };
             });
             void api()
-              .xraySetMeshEntry(sid, meshName, { visible })
+              .xraySetMeshEntry(sid, meshName, seed ? { visible, transform: fit } : { visible })
               .then(setMeshState)
               .catch((e) =>
                 setMsg(e instanceof Error ? e.message : String(e)),

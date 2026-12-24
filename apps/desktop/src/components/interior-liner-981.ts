@@ -1179,7 +1179,15 @@ function rearLuggage(mesh: THREE.Mesh, part: number, world: THREE.Matrix4) {
     if (service) fitServiceSeat(worldMM,shell.index,part,bounds);
     fitRearReturns(worldMM,part,bounds);
     for (let i=0;i<p.count;i++) {
-      if (part===1 || part===6) fitFrameReturns(worldMM[i],part===1);
+      // 807-005: form a recess behind the front carpet for the right-of-centre
+      // DME. Both skins taper back to the floor, side returns and upper shelf.
+      if (part===0) {
+        const v=worldMM[i];
+        const across=1-smooth(Math.abs(v.x+160),105,285);
+        const height=smooth(v.y,370,435)*(1-smooth(v.y,640,692));
+        const support=smooth(v.x,-70,-35)*smooth(v.y,635,665);
+        v.z-=80*across*height*smooth(v.z,-1700,-1530)*(1-support);
+      } else if (part===1 || part===6) fitFrameReturns(worldMM[i],part===1);
       else if (lid) seatCoverLip(worldMM[i],part===5);
       a.copy(worldMM[i]).multiplyScalar(.001).applyMatrix4(inverse);
       p.setXYZ(i,a.x,a.y,a.z);

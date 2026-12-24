@@ -133,6 +133,13 @@ export function sectionsFromLayers(
   return out;
 }
 
+const intakeMeshLabels: Record<string, string> = {
+  Air106__BoxR: "右进气管",
+  Air106__BoxL: "左进气管",
+  Air106__ScoopR: "右侧进气口（13 号）",
+  Air106__ScoopL: "左侧进气口（13 号）",
+};
+
 export function XrayModelTree({
   sections,
   meshesByAssembly,
@@ -225,7 +232,9 @@ export function XrayModelTree({
                           className="xray-tree-mesh-name"
                           onClick={() => onSelectMesh(sec.id, name)}
                         >
-                          {name}
+                          {sec.id === "pm-intake" && intakeMeshLabels[name]
+                            ? `${intakeMeshLabels[name]} · ${name}`
+                            : name}
                         </button>
                         <label className="xray-tree-vis" title="显示">
                           <input

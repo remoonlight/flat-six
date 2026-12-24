@@ -14,7 +14,7 @@
 - 权威缓存：`.local/petka-models/*.glb`
 - 投喂：`data/model/` → `npm run archive:petka-models`
 - 装配：`data/seed/xray/assemblies.json`（X-ray 微调 / Locator）与 `garage-assemblies.json`（车库透视）
-- **现阶段**：机械层 = 水冷 + 引擎（`010-000`+`107-010`）+ 悬架（含 `402-000` 双 / `403-000`/`403-006` 等）+ 传动（`302` bake + `360-000` 可调）；气路 = 进气（`105-020`）+ 排气（`202-*`）；**车库透视不含 CMS MA1.03**
+- **现阶段**：机械层 = 水冷 + 引擎（`010-000`+`107-010`）+ 悬架（含 `402-000` 双 / `403-000`/`403-006` 等）+ 传动（`302` bake + `360-000` 可调）；气路 = 进气（`105-020`）+ 排气（`202-*`）
 - 传动 → `.local/petka-models/merged/driveline.glb`（`pm-302-000`）
 - 悬架 → `.local/petka-models/merged/suspension.glb`（含 401… + 403-000/006 + 501-000/001/003 + 502）
 - 引擎 → `.local/petka-models/merged/engine.glb`（010 + 107 + 105，含 part2_R / part0_R）

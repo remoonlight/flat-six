@@ -74,13 +74,38 @@ export function emptyModelOemLinkFile(): ModelOemLinkFile {
   };
 }
 
+export type ModelOemLinkIndex = {
+  byId: ReadonlyMap<string, ModelOemLink>;
+  bySlot: ReadonlyMap<ModelOemKind, ReadonlyMap<string, ReadonlyMap<string, ModelOemLink>>>;
+};
+
+export function createModelOemLinkIndex(links: readonly ModelOemLink[]): ModelOemLinkIndex {
+  const byId = new Map<string, ModelOemLink>();
+  const bySlot = new Map<ModelOemKind, Map<string, Map<string, ModelOemLink>>>();
+  for (const link of links) {
+    if (!byId.has(link.id)) byId.set(link.id, link);
+    let refs = bySlot.get(link.kind);
+    if (!refs) bySlot.set(link.kind, refs = new Map());
+    let slots = refs.get(link.ref);
+    if (!slots) refs.set(link.ref, slots = new Map());
+    const assembly = link.kind === "mesh" ? String(link.assemblyId ?? "").trim() : "";
+    if (!slots.has(assembly)) slots.set(assembly, link);
+  }
+  return { byId, bySlot };
+}
+
 export function findModelOemLink(
-  links: readonly ModelOemLink[],
+  links: readonly ModelOemLink[] | ModelOemLinkIndex,
   kind: ModelOemKind,
   ref: string,
   assemblyId?: string | null,
 ): ModelOemLink | null {
   const id = modelOemLinkId(kind, ref, assemblyId);
+  if ("byId" in links) {
+    return links.byId.get(id) ?? links.bySlot.get(kind)?.get(ref)?.get(
+      kind === "mesh" ? String(assemblyId ?? "").trim() : "",
+    ) ?? null;
+  }
   const exact = links.find((l) => l.id === id);
   if (exact) return exact;
   if (kind !== "mesh") {
@@ -102,7 +127,7 @@ export function primarySkuOfLink(link: {
  * mesh / flow / assembly 各自独立；mesh **不**回落到所属装配。
  */
 export function resolveModelOemSkus(
-  links: readonly ModelOemLink[],
+  links: readonly ModelOemLink[] | ModelOemLinkIndex,
   item: {
     kind: ModelOemKind;
     ref: string;
@@ -114,7 +139,7 @@ export function resolveModelOemSkus(
 }
 
 export function resolveModelOemSku(
-  links: readonly ModelOemLink[],
+  links: readonly ModelOemLink[] | ModelOemLinkIndex,
   item: {
     kind: ModelOemKind;
     ref: string;
@@ -431,7 +456,7 @@ export function findSkuByOemNumber(parts: readonly OemLookupPart[], input: strin
  * 点选模型时要展示的 sku：仅该项自身关联（装配不汇总子 mesh）。
  */
 export function collectSkusForModelSelection(
-  links: readonly ModelOemLink[],
+  links: readonly ModelOemLink[] | ModelOemLinkIndex,
   item: {
     kind: ModelOemKind;
     ref: string;

@@ -175,24 +175,13 @@ const roofPiece = (end: boolean, left: boolean) => "Exterior__other__981__roof" 
 const roofSeal = sidePanel + "001";
 const pillarSeal = (left: boolean) => sidePanel + (left ? "009" : "008");
 const intakes = [
-  { left: true, trim: sidePanel + "003_011_013", frame: detail + "right_side_details__分块", number: "981.504.561",
-    // Inner boundary after removing the two donor bars. Patch only the four roots.
-    opening: [150,147,253,259,260,264,266,267,268,269,270,271,273,275,277,278,279,281,280,283,282,284,249,250,161,201,213,212,228,227,154,151],
-    roots: [
-      [147,148,234,147,234,253,148,218,231,148,231,234,231,232,234],
-      [151,152,149,151,149,150,152,216,220,152,220,149,216,64,256,216,256,220],
-      [280,108,198,280,198,283,108,109,197,108,197,198],
-      [279,112,107,279,107,281,112,106,107],
-    ] },
-  { left: false, trim: sidePanel + "002_010_012", frame: detail + "left_side_details__分块", number: "981.504.562",
-    opening: [249,250,267,281,282,336,329,328,326,324,32,33,34,35,37,38,322,78,79,96,97,99,100,314,136,138,141,145,146,147,305,302],
-    roots: [
-      [250,252,268,250,268,267,252,253,256,252,256,268,256,271,268],
-      [302,303,251,302,251,249,303,304,240,303,240,251,304,235,239,304,239,240],
-      [79,65,92,79,92,96,65,66,90,65,90,92],
-      [322,60,67,322,67,78,60,63,67],
-    ] },
+  { left: true, trim: sidePanel + "003_011_013", frame: detail + "right_side_details__分块", number: "981.504.561" },
+  { left: false, trim: sidePanel + "002_010_012", frame: detail + "left_side_details__分块", number: "981.504.562" },
 ];
+
+// 801-090 #16: the outer frame and both vanes share one body reference per side.
+const sideIntakeFrames = new Set(intakes.map(({ frame }) => frame + "02"));
+export const isSideIntakeFrame = (ref: string) => sideIntakeFrames.has(ref);
 
 export const rearSeeds = new Map([
   [outlet,"981-98111196101"], [tailLens(true),"981-98163198302"], [tailLens(false),"981-98163198402"],
@@ -439,7 +428,7 @@ export function rearParts(fit: FrontFit, whole = false, visible?: readonly strin
       add(chassis(side === "L" ? "005" : "004"), "801-090 · 1", label + "下边梁饰板",
         "981.504." + rail + (spyder ? ".15" : ".06"), spyder ? null : "981504" + rail + "09");
       add(rocker(side), "803-007 · 5", label + "后扰流板外翻杆", "981.504." + lever + (spyder ? ".01" : ".00"));
-      add(intake.trim, "801-090 · 15", label + "侧进气口饰板" + (fit.blackPack ? " · 089 黑色车身套装" : " · 涂底漆"),
+      add(intake.trim, "801-090 · 15", label + "侧进气口空气导管" + (fit.blackPack ? " · 089 黑色车身套装" : " · 涂底漆"),
         intake.number + (fit.blackPack ? ".03 041" : ".02"));
       const channel = channelRef(side);
       if (!visible || visible.includes(channel)) {
@@ -675,181 +664,105 @@ function bayFan(scene: THREE.Group, left: boolean) {
   scene.add(fan);
 }
 
-const channelRef = (side: string) => "Exterior__other__981__channel" + side;
+export const channelRef = (side: string) => "Exterior__other__981__channel" + side;
 
-// PET 801-090 #16/#18. Join the installed trim opening to the original inner
-// throat. The two loops have different vertex counts and different seam origins.
-function splitInlet(scene: THREE.Group, inlet: THREE.Mesh, fin: THREE.Mesh, left: boolean, mouth: THREE.Vector3[]) {
-  const sign = left ? 1 : -1;
-  const source = inlet.geometry;
-  const rim = left ? [254,258,287,284,281,277,273,272,269,79,82,121,117,116,114,113,104,100,103,102,99]
-    : [254,258,287,284,281,278,276,272,269,80,82,84,86,88,90,92,94,97,100,102,109];
-  const stops = [6,12,16,20,23,26,29,33,37,40,45,48,52,56,60,64,68,73,78,82,86,94];
-  const lerp = THREE.MathUtils.lerp;
-  type Point = [number,number,number];
-  function perimeter(i: number, width: number) {
-    const n=16+width, j=i%n;
-    const u=Math.max(0,j-16)/width, v=Math.min(j/16,1);
-    return i<n ? [u,v] : [1-u,1-v];
+// Keep the native side trim (#15), bars and throat. Only the ten triangles
+// closing the inner end of this donor frame are obsolete when #18 is present.
+function openInlet(frame: THREE.Mesh, scoop: THREE.Mesh, left: boolean) {
+  const source = frame.geometry;
+  const index = source.index;
+  if (!index || topology(index) !== (left ? 142229703 : 2415992719)) return;
+  const cap = new Set(left ? [5,87,92,262] : [4,110,120,262]);
+  const faces: number[] = [];
+  for (let i=0; i<index.count; i+=3) {
+    const a=index.getX(i), b=index.getX(i+1), c=index.getX(i+2);
+    if (!cap.has(a) && !cap.has(b) && !cap.has(c)) faces.push(a,b,c);
   }
-  function seat(i: number, x: number, extra=0): Point {
-    const [u,v]=perimeter(i,28);
-    const z=615+231*u, y=365+168*v;
-    const corner=Math.max(0,1-Math.min(z-615,846-z)/16-Math.min(y-365,533-y)/17);
-    return [sign*x,y+(2*v-1)*(extra-5*corner),-z-(2*u-1)*(extra-5*corner)];
+  if (faces.length !== index.count-30) return;
+  const geo = source.clone().setIndex(faces);
+  // Original split vertices have different indices on each side. True only
+  // the inner ring in scoop space: constant depth, level upper/lower edges.
+  const rim = left
+    ? [[85,265],[4,86],[3,89],[263],[91],[264],[93],[260],[94,257],[95,261]]
+    : [[119,265],[5,117],[3,114],[264],[113],[263],[105],[260],[106,257],[111,261]];
+  const profile = [[46,-87],[9,-99],[-30,-76],[49,-70],[-30,-29],
+    [49,15],[-30,42],[49,53],[-30,65],[0,75]];
+  frame.updateWorldMatrix(true,false);
+  scoop.updateWorldMatrix(true,false);
+  const local = frame.matrixWorld.clone().invert().multiply(scoop.matrixWorld);
+  for (const [i, ids] of rim.entries()) {
+    const [y,z] = profile[i];
+    const p = new THREE.Vector3(-.055,y*.001,z*.001).applyMatrix4(local);
+    for (const id of ids) geo.attributes.position.setXYZ(id,p.x,p.y,p.z);
   }
-  const vertices=rim.map(id=>new THREE.Vector3().fromBufferAttribute(source.attributes.position,id)
-    .applyMatrix4(inlet.matrixWorld).multiplyScalar(1000));
-  const points=[...mouth,...vertices], lip: number[]=[];
-  const steps=[1,3,6,8,9,10,11,13,14,15,16,17,18,19,20,21,23,25,28,30,31,32];
-  for(let i=0,j=0; i<mouth.length || j<rim.length;) {
-    const a=i%mouth.length, b=mouth.length+j%rim.length;
-    if(steps[j]===i) {
-      j++;
-      lip.push(a,mouth.length+j%rim.length,b);
-    } else {
-      i++;
-      lip.push(a,i%mouth.length,b);
-    }
-  }
-  if(!left) lip.reverse();
-  const surround=new THREE.BufferGeometry().setFromPoints(points).setIndex(lip);
-  surround.computeVertexNormals();
-  for(let i=0;i<88;i++) vertices.push(new THREE.Vector3(...seat(i,704)));
-  const faces: number[]=[];
-  for (let i=0;i<rim.length;i++) {
-    const next=(i+1)%rim.length;
-    for (let j=stops[i];j<stops[i+1];j++) {
-      const k=rim.length+j%88, l=rim.length+(j+1)%88;
-      const turn=Math.floor((stops[i]+stops[i+1])/2);
-      if(j===turn) faces.push(i,next,k);
-      const anchor=j<turn?i:next;
-      faces.push(anchor,l,k);
-    }
-  }
-  const throat=new THREE.BufferGeometry().setFromPoints(vertices).setIndex(faces);
-  throat.computeVertexNormals();
-  const flange=(rings: number[][])=>loft(rings.length-1,88,(u,_,i)=>{
-    const [x,e]=rings[Math.round(u*(rings.length-1))];
-    return seat(i,x,e);
-  },false);
-
-  // Keep the installed single vane height. Seat both ends on the new wall
-  // instead of extending to a fixed pair of vehicle-space coordinates.
-  fin.updateWorldMatrix(true,false);
-  const bounds=new THREE.Box3().setFromObject(fin,true);
-  const ray=new THREE.Ray(), hit=new THREE.Vector3();
-  function end(back: boolean, angle: number) {
-    const outer=mouth[back?17:1], inner=vertices[back?11:1];
-    const x=lerp(inner.x,outer.x,.5+.44*Math.cos(angle));
-    const y=lerp(bounds.min.y*1000,bounds.max.y*1000,back ? .57 : .43)+8*Math.sin(angle);
-    ray.origin.set(x,y,back?-980:-340);
-    ray.direction.set(0,0,back?1:-1);
-    for(let i=0;i<lip.length;i+=3) {
-      if(ray.intersectTriangle(points[lip[i]],points[lip[i+1]],points[lip[i+2]],false,hit)) {
-        // Keep a 0.02 mm clearance across the Float32 world/local round trip.
-        hit.z+=back ? .02 : -.02;
-        return hit.toArray();
-      }
-    }
-    return [x,y,lerp(inner.z,outer.z,.5+.44*Math.cos(angle))] as [number,number,number];
-  }
-  const vane=loft(1,48,(t,a)=>end(t===1,a),false);
-  const collar=flange([[704,0],[698,0],[697,6],[693,6],[692,1]]);
-  const inverse=inlet.matrixWorld.clone().invert();
-  for(const g of [surround,throat,collar,vane]) {
-    g.scale(.001,.001,.001).applyMatrix4(inverse);
-    const uv=new THREE.BufferAttribute(new Float32Array(g.attributes.position.count*2),2);
-    for(let i=0;i<uv.count;i++) uv.setXY(i,source.attributes.uv.getX(0),source.attributes.uv.getY(0));
-    g.setAttribute("uv",uv);
-  }
-  inlet.geometry=mergeGeometries([surround,throat,collar,vane]);
-  for(const g of [source,surround,throat,collar,vane]) g.dispose();
-
-  const gasket=flange([[691.9,1],[691,5],[687,5],[685,1],[681,1],[679,3],[675,3],[673,0],[643,0]]);
-  function branch(round: boolean) {
-    const width=round?16:12;
-    const rings=round?[[643,0,0],[622,.26,0],[592,.76,0],[566,1,0],[537,1,0],[535,1,4],[530,1,4],[529,1,0]]
-      : [[643,0,0],[617,.21,0],[569,.64,0],[540,.91,0],[536,.94,4],[532,.98,4],[529,1,0]];
-    const n=2*(16+width);
-    const wall=loft(rings.length-1,n,(t,a,i)=>{
-      const [x,k,r]=rings[Math.round(t*(rings.length-1))];
-      const [u,v]=perimeter(i,width);
-      const j=round ? (i<32?i:i+24) : i+16;
-      const [,h,z]=seat(j,643);
-      const divider=round ? u===1 : u===0;
-      const y=divider?365+168*v:h, d=divider?747:-z;
-      if(round) {
-        const angle=Math.PI*1.25-a;
-        return [sign*x,lerp(y,448+(64+r)*Math.sin(angle),k),-lerp(d,681+(64+r)*Math.cos(angle),k)];
-      }
-      const depth=(u-.5)*(75+2*r);
-      return [sign*(x+k*depth*.38),lerp(y,450+(v-.5)*(118+2*r),k),-lerp(d,822+depth*.93,k)];
-    },false);
-    // Recessed shadow at the far exit: the exterior viewer has no engine
-    // bay behind the ducts. Keep the separate electronic fan mesh untouched.
-    const edge=wall.attributes.position, centre=new THREE.Vector3();
-    const ring=Array.from({length:n},(_,i)=>new THREE.Vector3().fromBufferAttribute(edge,edge.count-n+i));
-    ring.forEach(p=>centre.add(p));
-    const shadow=new THREE.BufferGeometry().setFromPoints([...ring,centre.divideScalar(n)]);
-    shadow.setIndex(ring.flatMap((_,i)=>[n,i,(i+1)%n]));
-    shadow.computeVertexNormals();
-    return [wall,shadow];
-  }
-  const parts=[gasket,...branch(true),...branch(false)];
-  const geo=mergeGeometries(parts).scale(.001,.001,.001).applyMatrix4(scene.matrixWorld.clone().invert());
-  parts.forEach(g=>g.dispose());
-  const channel=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:0x111316,roughness:1,metalness:.85,envMapIntensity:.03,side:THREE.DoubleSide}));
-  channel.name=channelRef(left?"L":"R");
-  channel.userData={garagePartName:channel.name,wholeOnly:true,preserveGarageMaterial:true,concealedCover:true};
-  scene.add(channel);
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  frame.geometry = geo;
 }
 
-function fitSideInlets(scene: THREE.Group, keep: (ref: string) => boolean) {
-  // Original SUB1 topology, guarded by the hashes below. The right trim is
-  // indexed differently; never mirror it or rescale the body to fit a frame.
-  const bars = (left: boolean, i: number) => left ? i >= 285 :
-    (i >= 68 && i <= 77) || (i >= 80 && i <= 89) || i === 91 || (i >= 93 && i <= 95) ||
-    (i >= 241 && i <= 248) || i === 255 || (i >= 257 && i <= 266) || i === 272 ||
-    (i >= 285 && i <= 301) || (i >= 318 && i <= 321);
+// 106-000 #13 and 801-090 #18 are one mesh. Do not merge a sleeve
+// onto its grille. The stock exterior remains intact if the asset fails.
+export function joinSideDucts(body: THREE.Group, intake: THREE.Group) {
+  for (const {left,frame} of intakes) {
+    const side = left ? "L" : "R";
+    const sign = left ? 1 : -1;
+    const scoop = intake.getObjectByName("Air106__Scoop" + side);
+    if (!(scoop instanceof THREE.Mesh) || scoop.userData.joinedInlet) continue;
+    const inlet = body.getObjectByName(frame + "02");
+    if (inlet instanceof THREE.Mesh && inlet.userData.stockInlet) openInlet(inlet,scoop,left);
+    scoop.material = scoop.material.clone();
+    scoop.material.side = THREE.DoubleSide;
+    scoop.userData.joinedInlet = true;
+    const fan = body.getObjectByName(frontPrefix+"bayFan"+side);
+    if (fan instanceof THREE.Mesh && !fan.userData.seated13) {
+      fan.updateWorldMatrix(true,false);
+      scoop.updateWorldMatrix(true,false);
+      fan.geometry.applyMatrix4(fan.matrixWorld).translate(-sign*.5288,-.448,.681)
+        .scale(-sign*.81,.81,.81).translate(.071,.003,.041)
+        .applyMatrix4(scoop.matrixWorld).applyMatrix4(fan.matrixWorld.clone().invert());
+      fan.userData.seated13 = true;
+    }
+  }
+}
+
+// PET 801-090: #15 is the inner air guide, #16 the exterior frame and vanes.
+// The GLB is registered in vehicle space. Never bake a mirror into the cached mesh.
+function fitSideInlets(scene: THREE.Group, keep: (ref: string) => boolean, source?: THREE.Group) {
+  const duct = source?.getObjectByName("Duct15");
   const get = (ref: string) => scene.getObjectByName(ref);
-  for (const { left, frame, trim, opening, roots } of intakes) {
+  for (const { left, frame, trim } of intakes) {
     if (!get(frontPrefix+"bayFan"+(left?"L":"R"))) bayFan(scene,left);
     const sill = get(chassis(left ? "005" : "004")), outer = get(chassis(left ? "012" : "011"));
-    const lip = get(sidePanel + (left ? "007" : "006")), base = get(trim);
-    const inlet = get(frame + "02"), vane = get(frame + (left ? "01" : "03"));
-    const blade = get(sidePanel + (left ? "003" : "002"));
-    if (!(sill instanceof THREE.Mesh && outer instanceof THREE.Mesh && lip instanceof THREE.Mesh &&
-        inlet instanceof THREE.Mesh && vane instanceof THREE.Mesh && blade instanceof THREE.Mesh) ||
-        !base || blade.parent !== base || base.children.length !== 3 || [outer, lip, vane].some(m => keep(m.name)) ||
-        !blade.geometry.index || !inlet.geometry.index ||
-        topology(blade.geometry.index) !== (left ? 163696060 : 802895321) ||
-        topology(inlet.geometry.index) !== (left ? 142229703 : 2415992719)) continue;
-    inlet.rotation.setFromQuaternion(inlet.quaternion.clone().normalize());
-    if (!vane.geometry.index || topology(vane.geometry.index) !== (left ? 2517262014 : 1966222463) ||
-        get(channelRef(left ? "L" : "R"))) continue;
-    inlet.updateWorldMatrix(true,false);
-    blade.updateWorldMatrix(true, false);
-    const source = blade.geometry, index = source.index!;
-    const mouth = opening.map(i => new THREE.Vector3().fromBufferAttribute(source.attributes.position, i)
-      .applyMatrix4(blade.matrixWorld).multiplyScalar(1000));
-    const faces = roots.flat();
-    if (left) faces.reverse();
-    for (let i = 0; i < index.count; i += 3) {
-      const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
-      if (!bars(left,a) && !bars(left,b) && !bars(left,c)) faces.push(a,b,c);
+    const lip = get(sidePanel + (left ? "007" : "006"));
+    const inlet = get(frame + "02");
+    const guard = get(trim);
+    if (inlet instanceof THREE.Mesh && !keep(inlet.name)) {
+      if (duct instanceof THREE.Mesh && guard?.children.some(child => child instanceof THREE.Mesh) && !keep(trim) &&
+          inlet.geometry.index && topology(inlet.geometry.index) === (left ? 142229703 : 2415992719)) {
+        inlet.updateWorldMatrix(true,false);
+        const local = inlet.matrixWorld.clone().invert();
+        const geo = duct.geometry.clone().applyMatrix4(local.multiply(new THREE.Matrix4().makeScale(left ? 1 : -1,1,1)));
+        if (!left && geo.index) {
+          const index = geo.index;
+          for (let i=0; i<index.count; i+=3) {
+            const first = index.getX(i);
+            index.setX(i,index.getX(i+2));
+            index.setX(i+2,first);
+          }
+        }
+        inlet.geometry.dispose();
+        inlet.geometry = geo;
+        guard.name = inlet.name;
+        guard.userData.garagePartName = guard.name;
+        for (const child of guard.children) if (child instanceof THREE.Mesh) child.userData.garagePartName = guard.name;
+        inlet.name = trim;
+        inlet.userData.garagePartName = trim;
+        inlet.userData.fittedDuct15 = true;
+      } else inlet.userData.stockInlet = true;
     }
-    const band = surface(source, faces);
-    attach(sill, [outer, lip]);
-    for (const m of [...base.children]) if (m instanceof THREE.Mesh) {
-      m.geometry.dispose();
-      if (m !== blade) m.removeFromParent();
-    }
-    blade.geometry = band;
-    blade.userData.intakeBlade = true;
-    splitInlet(scene,inlet,vane,left,mouth);
-    vane.removeFromParent();
-    vane.geometry.dispose();
+    if (sill instanceof THREE.Mesh && outer instanceof THREE.Mesh && lip instanceof THREE.Mesh &&
+        !keep(outer.name) && !keep(lip.name)) attach(sill, [outer, lip]);
   }
 }
 
@@ -1939,12 +1852,12 @@ function prepareBadges(scene: THREE.Group, version: FrontFit["version"], keep: (
   }
 }
 
-export function prepareRear(scene: THREE.Group, version: FrontFit["version"], keep: (ref: string) => boolean, donor?: THREE.Group) {
+export function prepareRear(scene: THREE.Group, version: FrontFit["version"], keep: (ref: string) => boolean, donor?: THREE.Group, duct15?: THREE.Group) {
   prepareAxle(scene, keep);
   prepareFloor(scene, version);
   prepareStopLamp(scene, version === "spyder", keep);
   if (!keep(chassis("014")) && !keep(chassis("018"))) joinBodyEdges(scene);
-  fitSideInlets(scene, keep);
+  fitSideInlets(scene, keep, duct15);
   fitRoofSeals(scene, version === "spyder", keep, donor);
   prepareBadges(scene, version, keep);
   fitDoors(scene, version === "spyder", keep);

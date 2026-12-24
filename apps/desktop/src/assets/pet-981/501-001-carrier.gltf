@@ -1,0 +1,121 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "flat-six V503: local negative X only; locked V499 camera; indexed geometry"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "RearCarrier981__casting"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "RearCarrier981__casting",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1
+          },
+          "indices": 2,
+          "mode": 4,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "cast aluminium"
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "501-001-carrier-1.bin",
+      "byteLength": 27340104
+    },
+    {
+      "uri": "501-001-carrier-2.bin",
+      "byteLength": 27340104
+    },
+    {
+      "uri": "501-001-carrier-3.bin",
+      "byteLength": 54681072
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 27340104,
+      "target": 34962
+    },
+    {
+      "buffer": 1,
+      "byteOffset": 0,
+      "byteLength": 27340104,
+      "target": 34962
+    },
+    {
+      "buffer": 2,
+      "byteOffset": 0,
+      "byteLength": 54681072,
+      "target": 34963
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 2278342,
+      "type": "VEC3",
+      "min": [
+        -254.6249237060547,
+        -128.4348602294922,
+        -229.78140258789062
+      ],
+      "max": [
+        -28.582881927490234,
+        187.2913055419922,
+        108.87602233886719
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 2278342,
+      "type": "VEC3",
+      "min": [
+        -0.9999994039535522,
+        -0.9999993443489075,
+        -0.9999999403953552
+      ],
+      "max": [
+        0.9999991655349731,
+        0.9999988675117493,
+        0.9999998807907104
+      ]
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5125,
+      "count": 13670268,
+      "type": "SCALAR",
+      "min": [
+        0
+      ],
+      "max": [
+        2278341
+      ]
+    }
+  ]
+}

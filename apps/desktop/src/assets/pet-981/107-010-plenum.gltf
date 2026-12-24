@@ -1,0 +1,135 @@
+{
+  "asset": {
+    "version": "2.0",
+    "generator": "flat-six / 107-010 intake, single-view fit"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "name": "Centre plenum",
+      "mesh": 0
+    }
+  ],
+  "meshes": [
+    {
+      "name": "Centre plenum",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1
+          },
+          "indices": 2,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 2263146,
+      "type": "VEC3",
+      "min": [
+        -0.19115975499153137,
+        0.5230984091758728,
+        -0.2661423981189728
+      ],
+      "max": [
+        0.19202175736427307,
+        0.6671110391616821,
+        0.06549103558063507
+      ]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5126,
+      "count": 2263146,
+      "type": "VEC3",
+      "min": [
+        -1,
+        -1,
+        -0.999999463558197
+      ],
+      "max": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "bufferView": 2,
+      "componentType": 5125,
+      "count": 13580604,
+      "type": "SCALAR"
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 27157752,
+      "target": 34962
+    },
+    {
+      "buffer": 1,
+      "byteOffset": 0,
+      "byteLength": 27157752,
+      "target": 34962
+    },
+    {
+      "buffer": 2,
+      "byteOffset": 0,
+      "byteLength": 54322416,
+      "target": 34963
+    }
+  ],
+  "materials": [
+    {
+      "name": "Cast graphite | intake",
+      "pbrMetallicRoughness": {
+        "baseColorFactor": [
+          0.29,
+          0.303,
+          0.32,
+          1
+        ],
+        "metallicFactor": 0.06,
+        "roughnessFactor": 0.53
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "type": "orthographic",
+      "orthographic": {
+        "xmag": 0.47603305785123967,
+        "ymag": 0.27438016528925624,
+        "znear": 0.01,
+        "zfar": 10
+      }
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "107-010-plenum-1.bin",
+      "byteLength": 27157752
+    },
+    {
+      "uri": "107-010-plenum-2.bin",
+      "byteLength": 27157752
+    },
+    {
+      "uri": "107-010-plenum-3.bin",
+      "byteLength": 54322416
+    }
+  ]
+}

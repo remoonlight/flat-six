@@ -1420,8 +1420,10 @@ function startStopElectrics(add:ServiceMount){
 
 function dmeElectrics(add:ServiceMount){
   const mount=(key:string,...layers:Layer[])=>{
-    for(const [, ...parts] of layers)for(const g of parts)g.rotateX(-.22);
-    add("RearDme"+key,[0,551,-1246],...layers);
+    // Front wall of the rear luggage well, just right of the car centreline
+    // (negative X). The carrier and ECU share the slope of the 807-005 trim.
+    for(const [, ...parts] of layers)for(const g of parts)g.rotateX(-.23);
+    add("RearDme"+key,[-170,554,-1436],...layers);
   };
   const bridge=outline([[-82,-82],[-82,-59],[-73,-43],[-73,65],[-68,78],[-54,78],
     [-54,91],[-13,91],[-13,78],[71,78],[84,73],[124,73],[120,36],[111,30],[74,30],[74,-25],

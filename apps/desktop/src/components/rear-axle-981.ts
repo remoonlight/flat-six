@@ -1,17 +1,31 @@
-import { reverseWinding, brakeTube, rotorGeometry, wheelEnd, deck, axisTube, between, bush, cast, install, outline } from "./front-axle-981";
+import { blackSteel, reverseWinding, brakeTube, rotorGeometry, wheelEnd, deck, axisTube, between, bush, cast, install, outline } from "./front-axle-981";
 import * as THREE from "three";
+import { TessellateModifier } from "three/examples/jsm/modifiers/TessellateModifier.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries, mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { mergeGeometries, mergeVertices, toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { ModelOemLink, XrayMeshEntry } from "../api";
-import type { FrontFit } from "./exterior-981";
-import { axleBrace, rearParts } from "./rear-981";
+import { type FrontFit, suspensionPr, wheelCode, wheels } from "./exterior-981";
+import { axleBrace, channelRef, rearParts } from "./rear-981";
+
+export const rearStabilizerUrl = new URL("../assets/rear-stabilizer-981.glb", import.meta.url).href;
+export const rearPlateUrl = new URL("../assets/rear-plate-981.glb", import.meta.url).href;
+export const rearDiagonalUrl = new URL("../assets/rear-diagonal-981.glb", import.meta.url).href;
+export const rearVeeUrl = new URL("../assets/rear-vee-981.glb", import.meta.url).href;
+export const rearSideMemberUrl = new URL("../assets/rear-side-member-981.glb", import.meta.url).href;
+export const rearCrossmemberUrl = new URL("../assets/rear-crossmember-981.glb", import.meta.url).href;
+export const rearLowerUrl = new URL("../assets/rear-lower-981.glb", import.meta.url).href;
+export const rearToeUrl = new URL("../assets/rear-toe-981.glb", import.meta.url).href;
+export const rearRadiusUrl = new URL("../assets/rear-radius-981.glb", import.meta.url).href;
+export const rearCarrierUrl = "pet-981:carrier";
 
 const tip="Exterior__other__718__GEO_Chassis_SUB8";
-export const sharedRear = [
+export const sharedRear = (version:FrontFit["version"]) => [
+  { id: "pm-intake", replaced: [channelRef("L"), channelRef("R")],
+    meshes: ["Air106__ScoopL", "Air106__ScoopR"] },
   { id: "pm-fuel", replaced: [tip, "Exterior__other__尾排"],
     meshes: [2,3,4,5,7,8].map(i => "tripo_part_" + i + "_205") },
   { id: "pm-suspension", replaced: [axleBrace(true), axleBrace(false), "Exterior__other__981__axlePlate"],
-    meshes: ["tripo_part_4_5011", "tripo_part_4_R_5011", "tripo_part_0_5011"] },
+    meshes: ["tripo_part_4_5011", "tripo_part_4_R_5011", "tripo_part_0_5011", ...(version==="spyder"?[]:["tripo_part_3_5011","tripo_part_2_5011"])] },
 ];
 const source:Record<string,string>={
   tripo_part_0:"98111321106",tripo_part_0_R:"98111321206",tripo_part_2:"98111127102",
@@ -120,9 +134,41 @@ export function exhaustPart(target:string,fit:FrontFit,sku?:string){
   return row(n,side+"消音器",known&&fit.japan?regular:"",known?alternate:"待选 008/009");
 }
 
+// Model mm: the pan starts at Y=56.3; the highest fitted #8 plate reaches
+// Y=88.3 (19"). Keep the power unit rigid and leave the rear frame in place.
+const pdkLift = 40;
+const powerLayers: Record<string, string> = {
+  "pm-engine": "engine", "pm-intake": "intake", "pm-360-000": "oil-cooling",
+  "pm-302-000": "driveline", "pm-fuel": "fuel", "pm-suspension": "suspension",
+};
+
+// Once per stock PDK scene, before bindAssembly captures the editable pose.
+// Intake and exhaust parents have different rotations and scales.
+export function placePowertrain981(scene: THREE.Group, id: string, rel: string) {
+  const layer = powerLayers[id];
+  if (!layer || rel !== "petka-models/merged/" + layer + ".glb") return;
+  scene.updateWorldMatrix(true, true);
+  const raise = (node: THREE.Object3D) => {
+    if (!node.parent) return;
+    const inverse = new THREE.Matrix3().setFromMatrix4(node.parent.matrixWorld).invert();
+    node.position.add(new THREE.Vector3(0, pdkLift / 1000, 0).applyMatrix3(inverse));
+  };
+  if (layer === "engine" || layer === "intake" || layer === "oil-cooling") {
+    raise(scene);
+    return;
+  }
+  scene.traverse(node => {
+    if (!(node instanceof THREE.Mesh)) return;
+    const name = node.name;
+    if (layer === "driveline" && (name === "tripo_part_18" || name.startsWith("PDK981__"))) raise(node);
+    if (layer === "suspension" && name.startsWith(enginePrefix)) raise(node);
+    if (layer === "fuel" && isExhaust(id, name) && name !== "tripo_part_4_205") raise(node);
+  });
+}
+
 // PET 202-000 #1, tripo_part_6: a common cross tube with two clamped
 // sockets and two short risers. Locate the sockets on the silencer stubs.
-function tipCollector(oval: boolean) {
+function tipCollector(oval: boolean, lift: number) {
   const parts: THREE.BufferGeometry[] = [];
   function add(g: THREE.BufferGeometry, tone = .33) {
     g.scale(.001, .001, .001);
@@ -130,15 +176,16 @@ function tipCollector(oval: boolean) {
     g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3).fill(tone), 3));
     parts.push(g.index ? g : mergeVertices(g));
   }
-  add(axisTube([0,173,-1903], [76,171,-1903], [
+  // The silencer rises with the gearbox; the bumper outlet stays fixed.
+  add(axisTube([0,173+lift,-1903], [76,171+lift,-1903], [
     [-78,25],[-78,28],[-75,29],[-70,29],[-66,27.5],[66,27.5],[70,29],[75,29],[78,28],[78,25]
   ]));
   // Folded saddle spanning the roots of both risers, visible on the donor.
   const saddle = outline([[-18,0],[-4,0],[3,5],[7,9],[27,9],[30,12],[30,22],
     [27,22],[27,13],[5,13],[-5,4],[-18,4]], 1.5);
-  add(cast(saddle, 84, .6).rotateY(Math.PI / 2).translate(0,195,-1921), .29);
+  add(cast(saddle, 84, .6).rotateY(Math.PI / 2).translate(0,195+lift,-1921), .29);
   for (const side of [-1,1]) {
-    const h = side > 0 ? 171 : 175;
+    const h = (side > 0 ? 171 : 175) + lift;
     const x = 82 * side;
     add(axisTube([x,h,-1903],[x+1,h,-1903],[
       [-10,29],[-10,31],[-9,32],[-7,32],[-6,31],[6,31],[7,32],[9,32],[10,31],[10,29]
@@ -176,7 +223,7 @@ export function exhaustFinish(mat:THREE.MeshStandardMaterial,name:string,fit:Fro
   mat.side=THREE.DoubleSide;
 }
 
-export function syncExhaustTip(body:THREE.Object3D,layer:THREE.Object3D){
+export function syncExhaustTip(body:THREE.Object3D,layer:THREE.Object3D,version:FrontFit["version"]){
   const donor=body.getObjectByName(tip),mesh=layer.getObjectByName("tripo_part_4_205");
   if(!(donor instanceof THREE.Mesh)||!(mesh instanceof THREE.Mesh))return;
   if(!donor.geometry.attributes.color||!donor.geometry.index)return;
@@ -186,7 +233,7 @@ export function syncExhaustTip(body:THREE.Object3D,layer:THREE.Object3D){
     const shell=donor.geometry.clone().applyMatrix4(donor.matrixWorld);
     shell.computeBoundingBox();
     const oval=shell.boundingBox!.max.y-shell.boundingBox!.min.y<.085;
-    const geometry=mergeGeometries([shell, ...tipCollector(oval)]);
+    const geometry=mergeGeometries([shell, ...tipCollector(oval,version==="spyder"?0:pdkLift)]);
     geometry.applyMatrix4(mesh.matrixWorld.clone().invert());
     mesh.geometry.dispose();
     mesh.geometry=geometry;
@@ -800,7 +847,7 @@ const parkIds=["parkUpper","parkLower","parkAdjust","parkShort","parkDouble","pa
 const brakeIds=[...parkIds,"caliper","bootSet","boot30","pads","shield","screws","mount","bolts","pins","bridge","valve","cap","pipe","hose","clip","wear","guide","center","underbody"] as const;
 type BrakeId=typeof brakeIds[number];
 const hubIds=[0,1,2,4,5,"bolts","speed","screw","disc","seats"] as const;
-const driveIds=[0,10,12,2,3,4,5,6,"pads","small","ring"] as const;
+const driveIds=[0,10,12,2,3,4,5,6,"pads","small","ring","outerSmall","innerBoot","pad2","pad3"] as const;
 function rearName(id:number|string,left:boolean,drive:boolean){
   if(id==="disc"||id==="seats")return "RearBrake981__"+id+(left?"L":"R");
   if(typeof id==="string")return (drive?"RearDrive981__":"RearHub981__")+id+(left?"L":"R");
@@ -828,7 +875,9 @@ export function rearRunningPart(asm:string,target:string,fit:FrontFit,sku?:strin
   if(!drive){
     switch(id){
       case 0:return row(1,"后轮架",left?"981.331.157.07":"981.331.158.07",left?"982505051J":"982505052J");
-      case 1:return row(5,"后轮毂","991.341.605.03","9P1407615");
+      case 1:return row(5,"后轮毂","991.341.605.03",
+        sku==="981-99134160503"?"99134160503":"9P1407615",
+        spy?"":"PET 501-000 · 5 同列 .00；501-005 · 7 为 .00，未核实替代关系");
       case 2:return row(2,"后轮角接触球轴承","982.507.625.A");
       case 4:return row(6,"后轮毂螺母",spy?"WHT.007.021":"999.084.135.02","99908413502","M22×1.5",spy?"501-005":"501-000");
       case 5:return row(3,"后轮轴承罩盖","986.331.661.20");
@@ -836,7 +885,7 @@ export function rearRunningPart(asm:string,target:string,fit:FrontFit,sku?:strin
       case "seats":return row(2,"后制动盘埋头螺栓",spy?"N.104.560.04":"900.269.047.03","","","603-000");
       case "bolts":return row(4,"后轮罩盖螺栓","999.217.042.03","","M8×35");
       case "speed":return row(spy?6:7,"后轮速传感器","991.606.407.01");
-      case "screw":return row(spy?7:8,"后轮速传感器固定螺钉","900.067.117.04");
+      case "screw":return row(spy?7:8,"后轮速传感器固定螺钉","900.067.117.04","",spy?"":"M6×16");
     }
     return;
   }
@@ -844,17 +893,29 @@ export function rearRunningPart(asm:string,target:string,fit:FrontFit,sku?:strin
   const base=!spy&&!gts&&fit.blade==="008",known=base||spy||gts||fit.blade==="009";
   const model=(a:string,b:string)=>known?(base?a:b):"";
   switch(id){
-    case 0:return row(spy?10:16,"半轴内防尘罩",model("987.332.955.00","997.332.955.00"),"98733295500");
+    case 0:return row(spy?10:16,"半轴内防尘罩座",model("987.332.955.00","997.332.955.00"),"98733295500");
     case 10:return row(spy?4:14,"外防尘罩大卡箍","996.332.957.00","99633229300");
     case 12:return row(2,"半轴连接螺栓","999.510.047.01","98133202402","M10×46.5");
     case 2:return row(4,"内防尘罩大卡箍",model("","996.332.957.00"),"98733295500",base?"随内防尘罩提供":"");
     case 3:return row(spy?11:13,"半轴外防尘罩","996.332.293.00","99633229300");
-    case 4:return row(spy?8:11,"半轴锁紧盖",model("987.332.267.00","997.332.267.00"),"98733295500");
+    case 4:{
+      const oem=model("987.332.267.00","997.332.267.00");
+      // The old mesh link points at the boot kit. Also accept the actual
+      // cover SKU for this configuration without consuming other overrides.
+      const seed=sku==="981-98733295500"?"98733295500":oem.replace(/\./g,"");
+      return row(spy?8:11,"半轴锁紧盖",oem,seed);
+    }
     case 5:return row(1,"摆动半轴",spy?(left?"981.332.024.10":"981.332.024.30"):model("","981.332.024.64"),
       left?"98133202402":"98133202422",spy?"PR 480":base?"008/250：981.332.024.51 或 981.332.024.82":known?"PR 009/250":"待选 008/009");
     case 6:return row(spy?9:12,"半轴等速万向节",model("986.332.030.00","991.332.030.00"),"98633203000");
-    case "pads":return row(3,"半轴螺栓垫板",spy?"9P1.501.375":model("986.332.191.00","991.332.191.00"));
-    case "small":return row(spy?12:5,"半轴防尘罩小卡箍","996.332.257.00","",spy?"内外侧":"图位 5 内侧、15 外侧");
+    case "pads":case "pad2":case "pad3":{
+      const index=id==="pads"?1:id==="pad2"?2:3;
+      return row(3,"半轴螺栓垫板 "+index+"/3",spy?"9P1.501.375":model("986.332.191.00","991.332.191.00"),
+        spy?"9P1501375":model("98633219100","99133219100"));
+    }
+    case "small":return row(spy?12:5,"内防尘罩小卡箍","996.332.257.00","99633225700");
+    case "outerSmall":return row(spy?12:15,"外防尘罩小卡箍","996.332.257.00","99633225700");
+    case "innerBoot":return row(spy?11:13,"半轴内防尘罩","996.332.293.00","99633229300");
     case "ring":return row(spy?5:6,"半轴卡环","900.041.014.00");
   }
 }
@@ -882,33 +943,472 @@ function uprightSweep(path:[number,number,number,number,number][],trailing=false
   return g;
 }
 
-function rearStrutSocket(){
+function sportRearFit(fit:FrontFit){
+  return fit.version==="boxster"&&fit.blade==="009"&&suspensionPr(fit)==="029";
+}
+
+function rearCoilAxis(right:boolean){
+  const pan=right?new THREE.Vector3(548.3,475.7,-1290.7):new THREE.Vector3(548.2,491.9,-1283.1);
+  const end=right?new THREE.Vector3(466.6,726.2,-1301.7):new THREE.Vector3(466.5,728.5,-1300.9);
+  const axis=end.clone().sub(pan).normalize();
+  return {pan,axis,length:end.distanceTo(pan)};
+}
+
+function placeRearStrut(stack:Chassis,origin:THREE.Vector3,rotation:THREE.Quaternion,tip:number,carrierX?:number){
+  if(carrierX!==undefined){
+    // Indexed rear carrier: bore at local Y=150 mm, lower lip 16 mm down its axis.
+    const axis=new THREE.Vector3(-.24288,1,.02488).normalize();
+    origin.set(carrierX-214.07,rearY+150,rearZ-5.62).addScaledVector(axis,-16-tip);
+    rotation.setFromUnitVectors(new THREE.Vector3(0,1,0),axis);
+  }
+  for(const group of Object.values(stack))for(const [parts] of group)
+    for(const g of parts)g.applyQuaternion(rotation).translate(origin.x,origin.y,origin.z);
+  return stack;
+}
+
+// PET 502-000 / 1, steel damper for the indexed 009 / 029 assembly.
+// Heights are measured along the strut from the V497 clamp datum, not
+// from the floor. Dimensions below are mesh/illustration fits, not OE specs.
+const indexedPanHeight=109;
+const indexedSpringBase=164-indexedPanHeight;
+function indexedRearDamper(length:number,phase:number,right:boolean):Finish[]{
+  const shell:number[]=[],chrome:number[]=[];
+  const count=96,step=2*Math.PI/count;
+  const loop=(fn:(a:number,i:number)=>XYZ)=>Array.from({length:count},(_,i)=>fn(i*step,i));
+  const point=(a:number,h:number,r:number):XYZ=>[r*Math.cos(a),h-indexedPanHeight,r*Math.sin(a)];
+  let ring=loop(a=>point(a,-16,0));
+  function extend(next:XYZ[],out=shell){
+    for(let i=0;i<count;i++){
+      const j=(i+1)%count;
+      if(ring[i][0]!==ring[j][0]||ring[i][2]!==ring[j][2])
+        out.push(...ring[i],...next[i],...ring[j]);
+      if(next[i][0]!==next[j][0]||next[i][2]!==next[j][2])
+        out.push(...ring[j],...next[i],...next[j]);
+    }
+    ring=next;
+  }
+  function turn(profile:Pair[],out=shell){
+    for(const [h,r] of profile)extend(loop(a=>point(a,h,r)),out);
+  }
+  // Rolled bottom, circular clamping land and integral guide. The guide
+  // enters the split on +X; its bent end stops on the +Z cheek (WM 427119).
+  const land=27.12;
+  turn([[-16,22],[-15.8,24.8],[-15,26.2],[-13,land],[-10,land],[5,land]]);
+  for(const [h,reach,lip] of [[6,2,0],[8,5,0],[10,6,0],[20,6,0],[24,5.6,0],
+    [27,5.2,0],[29,5,0],[29.93,5,0],[29.97,5,5.8],[31.55,5,5.8],[32,4,4],[32.6,2,1]]){
+    extend(loop((a,i)=>{
+      const p=point(a,h,land);
+      const k=i>count/2?i-count:i;
+      if(Math.abs(k)<=2){
+        p[0]+=reach*(Math.abs(k)===2?.67:1);
+        p[2]+=(k===2?1:k===1?.94:k===0?.15:0)*lip;
+      }
+      return p;
+    }));
+  }
+  turn([[33.3,land],[45,land],[48,27.6],[60,33.7],[63,34.4],[65,34.6],
+    [87,34.6],[90,34.2],[103,27.2],[105,26.5],[108,26.3],[151,26.3],[152,27.8]]);
+  // Pressed lower spring pan: fluted underside, raised asymmetric rim,
+  // wire landing and a stop just behind the first turn.
+  const start=phase*2*Math.PI;
+  function pan(y:number,r:number,flare=0,rib=0,stop=0){
+    extend(loop(a=>{
+      const da=(a-start)*(right?1:-1);
+      const heel=Math.pow(Math.max(0,Math.cos(da+.34)),100);
+      const swage=Math.pow(Math.cos(5*da),8);
+      return point(a,y+indexedSpringBase+flare*(4-4*Math.cos(da))+stop*heel-rib*swage,
+        r+flare*(2.5-4*Math.cos(da))+rib*.48*swage);
+    }));
+  }
+  pan(98,29,0,1);pan(99.5,30.5,0,1.8);pan(101.8,32,0,2);
+  pan(103.6,38,.1,1.5);pan(104.5,44,.28,1);
+  pan(105.8,49,.55);pan(109,54,.82);pan(114,56,1);
+  pan(115.3,57.6,1);pan(116.2,57.6,1);pan(116.5,56.4,1);
+  pan(115.8,54.4,1);pan(111.3,52.6,.82);pan(109.7,49,.52);
+  pan(109.1,45,.15,0,1);pan(108.99,43.7,0,0,3);
+  pan(108.99,39,0,0,4);pan(108.99,34,0,0,4);pan(108.99,31,0,0,2);
+  turn([[163.99,28],[164.5,26],[169,26],[170,21.7],[186,21.7],[187,21.35],
+    [205,21.35],[206,21.95],[216,21.95],[217,21],[217.5,14],[217.5,12]]);
+  // Polished piston, M14 neck and recessed tool socket.
+  const end=indexedPanHeight+length;
+  turn([[218,11],[219,9.9],[end-15,9.9],[end-14.2,9.5],[end-14,7.2],
+    [end-13.7,6.85],[end+10.3,6.85],[end+11,6.2],[end+11,4.3]],chrome);
+  for(const h of [end+10.6,end+5]){
+    extend(loop(a=>point(a,h,3.45/Math.cos(a%(Math.PI/3)-Math.PI/6))),chrome);
+  }
+  turn([[end+5,0]],chrome);
+  function profile(coords:number[]){
+    const g=new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute(coords,3));
+    return toCreasedNormals(g,Math.PI/5);
+  }
+  return [[[profile(shell)],graphite],[[profile(chrome)],steel]];
+}
+
+// WM 427137: the end of the coil rests against the pan stop. Build the
+// spring at its installed length, with closer turns at both ends. Only
+// applies to the indexed 029 stack. Do not stretch the PASM/Spyder mesh.
+function indexedRearSpring(phase:number,right:boolean,seat:number,foot:number){
+  const points:THREE.Vector3[]=[];
+  const segments=288,wire=4.665;
+  for(let i=0;i<=segments;i++){
+    const t=i/segments;
+    const a=(phase+(right?1:-1)*4.213*t)*2*Math.PI;
+    // Fit both visible ends and the decreasing pitch near the upper seat.
+    const travel=t+.1235*t*(1-t)+.601*t*(1-t**7)/8;
+    const radius=38.29-.4*THREE.MathUtils.smoothstep(t,.74,1)-1.232*(1-t)**2;
+    const y=foot+wire+(seat-foot-2*wire)*travel;
+    points.push(new THREE.Vector3(radius*Math.cos(a),y,radius*Math.sin(a)));
+  }
+  const curve=new THREE.CatmullRomCurve3(points);
+  const sides=24;
+  const coil=new THREE.TubeGeometry(curve,segments,wire,sides);
+  // Cap the actual end rings, rather than inserting overlapping cylinders.
+  const indices=Array.from(coil.getIndex()!.array);
+  const last=segments*(sides+1);
+  for(let i=1;i<sides-1;i++)
+    indices.push(0,i,i+1,last,last+i+1,last+i);
+  coil.setIndex(indices);
+  return toCreasedNormals(coil,Math.PI/5);
+}
+
+function indexedRearBoot(seat:number,foot:number,mouth:number){
+  const base=foot+8,span=seat-base;
+  const wall:Pair[]=[[base,22.15],[base,28.6],[base+1,29],[base+5,29]];
+  const pitch=(span*.59-5)/7;
+  for(let i=0;i<7;i++){
+    const y=base+5+pitch*i;
+    wall.push([y+pitch*.44,24.3],[y+pitch*.53,24.3],[y+pitch*.92,29],[y+pitch,29]);
+  }
+  wall.push([base+span*.63,24],[seat-9,24],[seat-6,22.55],
+    [seat-5.3,23.8],[seat-2,23.8],[mouth,22.8],[mouth,22.15]);
+  return axisTube([0,0,0],[0,1,0],wall);
+}
+
+// WM 427137, steps 5–6. Use the 3 mm (yellow) reference for the catalog
+// display, not a VIN-based selection. A blue mark calls for the 6 mm ring.
+// The remaining dimensions are static fits to PET 502-000, not OE tolerances.
+function indexedRearHead(length:number,shim:3|6){
+  const gap=.025;
+  const base=length-68;
+  const seat=base-shim-18-2*gap;
+  const radial=(p:Pair[],y:number)=>axisTube([0,y,0],[0,y+1,0],p);
+  // Rubber seat: the lower register goes INSIDE the last coil. The centring
+  // sleeve enters from above. Only its flange sets the effective thickness.
+  const pad=radial([[-6,28.6],[-6,30.3],[-5.2,31],[-.8,31],[0,32],[0,42.7],
+    [.45,44.4],[1.3,45.1],[15.8,45.1],[17.4,44.5],[18,43.6],
+    [18,30.4],[17.5,29.1],[16.6,28.42],[-5.6,28.42]],seat);
+  const ring=radial([[-14.5,24.2],[-14.5,27.4],[-13.7,28.3],[-.6,28.3],
+    [0,28.9],[0,46.5],[.6,47.1],[shim-.6,47.1],[shim,46.5],
+    [shim,24.6],[shim-.85,23.75],[-13.8,23.75]],base-shim-gap);
+  // Three scallops register against the underside of the locating bosses.
+  const rp=ring.getAttribute("position");
+  for(let i=0;i<rp.count;i++){
+    const x=rp.getX(i),z=rp.getZ(i),r=Math.hypot(x,z);
+    if(r<45)continue;
+    const a=Math.atan2(z,x);
+    const notch=Math.max(0,1-(1+Math.cos(3*a))/.21);
+    const scale=1-5.6*notch*notch/r;
+    rp.setXYZ(i,x*scale,rp.getY(i),z*scale);
+  }
+  ring.computeVertexNormals();
+  // Form the rolled rim, drawn cup and three integral locating bosses as
+  // a single shell. Keep the 52 mm locating radius; the -X boss is 180°
+  // from the damper guide on +X, measured about the piston axis.
+  const triangles:number[]=[];
+  function band(path:Pair[],x=0,z=0,count=96){
+    const rows=path.map(([y,r])=>Array.from({length:count},(_,i):XYZ=>{
+      const a=i*2*Math.PI/count;
+      return [x+r*Math.cos(a),base+y,z+r*Math.sin(a)];
+    }));
+    for(let k=1;k<rows.length;k++){
+      const a=rows[k-1],b=rows[k];
+      for(let i=0;i<count;i++){
+        const j=(i+1)%count;
+        triangles.push(...a[i],...b[i],...a[j]);
+        if(path[k][1]>0)triangles.push(...a[j],...b[i],...b[j]);
+      }
+    }
+    return rows;
+  }
+  const wall=band([[2.7,42.4],[3.6,41.3],[18,34.6],[20,33.1],[21,31.5],
+    [21.7,25],[22.6,23.2],[24,22.5],[43,22.5],[46,23.1],[48,24.3],
+    [50,26.8],[51,27],[52,26.2],[54,22.4],[54.4,20.5],[54.4,18.9],
+    [53.8,17.9],[51.2,17.9],[51.2,16.3],[23,16.3],[21,18.2],
+    [20,20.3],[19.7,23.7],[19,30.6],[18.4,32],[16,33.3],
+    [1.2,40.9],[0,42.2],[0,63.2],[.7,64.5],[2,65],[4,65],[4.7,64.3],
+    [4.7,63.4],[3.6,62.7],[2.7,61.9]]);
+  const bosses=Array.from({length:3},(_,j)=>{
+    const a=Math.PI+j*2*Math.PI/3;
+    return band([[2.7,5.6],[3.5,4.6],[4.4,3.55],[23.3,3.55],[25.5,2.7],[26,1.8],[26,0]],
+      52*Math.cos(a),52*Math.sin(a),24)[0];
+  });
+  const rim=wall[wall.length-1],openings=[wall[0],...bosses];
+  const flatten=(loop:XYZ[])=>loop.map(([x,,z])=>new THREE.Vector2(x,z));
+  const points=[rim,...openings].flat();
+  for(const [i,j,k] of THREE.ShapeUtils.triangulateShape(flatten(rim),openings.map(flatten)))
+    triangles.push(...points[i],...points[k],...points[j]);
+  const cup=new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute(triangles,3));
+  // Centre sleeve bears on the rod shoulder. The bore steps down only
+  // above the shoulder, leaving the threaded stem clear.
+  const insert=radial([[20.6,10.04],[20.6,14.9],[23,16.24],[51.3,16.24],
+    [51.6,17.3],[53.7,17.3],[54.4,16.6],[54.4,7.35],[54.25,7.28],[54.03,7.28],
+    [54.03,9.6],[53.6,10.04]],base);
+  insert.deleteAttribute("uv");
+  const mount:Finish[]=[[[toCreasedNormals(cup,Math.PI/5)],alloy],[[insert],rubber]];
+  // Re-bore the existing #9 mesh. Keep one selectable node; no new hardware.
+  const nut=radial([[0,7.3],[0,14.4],[.5,15],[3.2,15],[4.1,13.6],[4.8,12],
+    [5.5,11.7],[6,11.4],[17,11.4],[18,9.7],[18,7.55],[17.5,7.08],[.4,7.08]],base+54.4+gap);
+  const np=nut.getAttribute("position");
+  for(let i=0;i<np.count;i++){
+    const x=np.getX(i),z=np.getZ(i);
+    if(Math.abs(Math.hypot(x,z)-11.4)>.01)continue;
+    const sector=Math.PI/3;
+    const a=Math.atan2(z,x);
+    const s=Math.cos(sector/2)/Math.cos(a-sector*Math.round(a/sector));
+    np.setXYZ(i,x*s,np.getY(i),z*s);
+  }
+  return {seat,mount,pad,ring,nut:toCreasedNormals(nut,Math.PI/7)};
+}
+
+// PET 502-000/8, WM 427137 items 6–8. Both sides use 987.333.301.00.
+// Register the lower pilot and lip on the bellows, not the old side-specific
+// spring height. The space above is reserved for the lower stop washer.
+// Static fit to the illustrations and adjacent parts, not OE dimensions.
+function indexedRearBumpStop(mouth:number){
+  const lip=mouth+.04;
+  return axisTube([0,lip,0],[0,lip+1,0],[
+    [-11,10.8],[-11,13.15],[-10.7,14.05],[-10,14.85],[-5.1,18.85],
+    [-4,19.35],[-3,19.55],[-2.2,20.15],[-1.55,21.7],[-1.1,22.1],
+    [0,22.1],[0,22.6],[.48,23.25],[1.7,23.55],[3.75,23.55],
+    [4.8,23.15],[5.65,22.15],[6.35,20.65],[7.15,19.95],[8.85,19.85],
+    [10.1,19.3],[12.1,17.65],[13.25,17.35],[14.5,17.7],[17.4,20.25],
+    [18.5,20.9],[19.85,21.15],[21.2,20.9],[22.45,20.2],[25.5,17.5],
+    [26.65,17.1],[27.65,17.4],[30.5,20.2],[31.7,20.85],[32.85,21],
+    [34,20.55],[34.85,19.85],[39.3,15.1],[40.1,14],[40.5,12.5],
+    [40.5,10.8],[39.65,10.04],[-10.15,10.04]
+  ]);
+}
+
+function rearCoilover(right:boolean,carrierX?:number):Chassis{
+  const {pan,axis,length}=rearCoilAxis(right);
+  const rotation=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),axis);
+  const plate=right?new THREE.Vector3(495.8,687,-1298):new THREE.Vector3(495.8,689,-1297.3);
+  const offset=plate.sub(pan).applyQuaternion(rotation.clone().invert());
+  const head=carrierX!==undefined?indexedRearHead(length,3):undefined;
+  const h=offset.y,oldSeat=h-(right?50:42),seat=head?.seat??oldSeat,red=0xcf2932,wireRadius=6.7;
+  const phase=right ? .386 : .121,bias=right ? -.095 : -.028;
+  const indexed=carrierX!==undefined;
+  const foot=indexed?indexedSpringBase:right?10:0;
+  const mouth=seat-1;
+  const turn=(p:Pair[])=>axisTube([0,0,0],[0,1,0],p);
+  function spring():Finish[]{
+    if(indexed)return [[[indexedRearSpring(phase,right,seat,foot)],red]];
+    const wire:THREE.Vector3[]=[];
+    for(let i=0;i<=288;i++){
+      const t=i/288,a=(phase+(right?1:-1)*5.625*t)*Math.PI*2;
+      const travel=t-.082*Math.sin(t*Math.PI*2)/(2*Math.PI)+bias*t*(1-t);
+      const y=foot+wireRadius+(seat-foot-2*wireRadius)*travel;
+      const r=right?36.4+Math.sin(t*Math.PI)+.72*(t-.5):36.4-.25*Math.sin(t*Math.PI)-.83*(t-.5);
+      wire.push(new THREE.Vector3(r*Math.cos(a),y,r*Math.sin(a)));
+    }
+    const coil=new THREE.TubeGeometry(new THREE.CatmullRomCurve3(wire),288,wireRadius,16);
+    const endCap=(i:number,j:number)=>between(wire[i].toArray(),wire[i].clone().lerp(wire[j],.1).toArray(),wireRadius);
+    return [[[coil],red],[[endCap(0,1)],red],[[endCap(288,287)],red]];
+  }
+  const tip=-125;
+  function damper():Finish[]{
+    if(carrierX!==undefined)return indexedRearDamper(length,phase,right);
+    const sleeve=turn([[tip,0],[tip,24],[-122,26],[-51,26],[-44,28],[-39,28],[-36,25],
+      [-17,25],[-12,31],[-9,31],[1,30],[1,22],[-122,22],[-122,0]]);
+    const lower:Shape[]=[turn([[-13,28],[-13,35],[-11,39],[-7,40],[-4,40],[-3,42],[0,42],[0,27]])];
+    if(foot)lower.push(bush(0,foot/2,0,41,28,foot));
+    for(let i=0;i<10;i++){
+      const angle=i*Math.PI/5;
+      lower.push(boxAt(0,-8,39.5,3.5,6,3).rotateY(angle));
+    }
+    return [[lower,graphite],[[sleeve,
+      turn([[-32,0],[-32,22],[42,22],[46,11],[length-6,10],[length+11,7],[length+11,0]])],steel]];
+  }
+  function upperParts():Chassis{
+    if(head)return {
+      "3_502":head.mount,
+      "5_502":[[[head.ring],iron]],
+      "6_502":[[[head.pad],red]],
+      "8_502":[[[head.nut],steel]]
+    };
+    const upper:Shape[]=[turn([[seat,26],[seat,41],[seat+2,43],[seat+5,43],[seat+8,39],[h-14,39],[h-13,26]])];
+    for(let i=0;i<7;i++)upper.push(bush(0,seat+9+i*(h-seat-24)/6,0,40.5,38,1.8));
+    const lip=right?11:7;
+    const cap=turn([[-5,22],[-5,59],[-4,64],[-2,65],[2,65],[4,63],
+      [lip,64],[lip+1,62],[lip+1,60],[6,57],[5,51],[5,22]]).translate(...offset.toArray());
+    const top:Shape[]=[cap,turn([[h-5,10],[h-5,42],[h+5,42],[h+8,40],[h+11,36],
+      [length-16,19],[length-15,17],[length-14,14],[length-14,10]])];
+    for(let i=0;i<3;i++){
+      const a=i*2*Math.PI/3;
+      top.push(bush(offset.x+52*Math.cos(a),h+5,offset.z+52*Math.sin(a),5,2.7,3));
+    }
+    const nut=new THREE.CylinderGeometry(11,11,11,6).translate(0,length,0);
+    return {
+      "3_502":[[top,alloy],[[bush(0,length-15,0,14,10,3)],rubber]],
+      "5_502":[[[turn([[h-14,24],[h-14,42],[h-12,45],[h-10,45],[h-8,43],[h-5,44],[h-5,24]])],iron]],
+      "6_502":[[upper,red]],
+      "8_502":[[[nut,bush(0,length-10,0,15,7,8),bush(0,length-6,0,13,7,2)],steel]]
+    };
+  }
+  const stack:Chassis={
+    "0_502":spring(),
+    "1_502":[[[indexed?indexedRearBoot(seat,foot,mouth):turn([[1,22],[1,29],[seat,29],[seat,22]])],rubber]],
+    "4_502":damper(),
+    "7_502":[[[
+      indexed?indexedRearBumpStop(mouth):
+        turn([[oldSeat-52,11],[oldSeat-52,19],[oldSeat-20,22],[h-4,22],[h-4,11]])
+    ],0xb39773]],
+    ...upperParts()
+  };
+  if(indexed){
+    // A single rigid correction about the clamp, shared by every member
+    // of this stack. Fit the cylindrical band, not the flared entry.
+    const tilt=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),
+      new THREE.Vector3(.0004,1,.0004).normalize());
+    for(const group of Object.values(stack))for(const [parts] of group)
+      for(const g of parts)g.translate(0,indexedPanHeight,0).applyQuaternion(tilt).translate(.05175,-indexedPanHeight,-.04);
+  }
+  return placeRearStrut(stack,pan,rotation,tip,carrierX);
+}
+
+const sportDropHead:XYZ=[570.9,335,-1327.5];
+const sportDropFoot:XYZ=[578.5,156,-1356];
+const sportCarrierFace=rearFace(false,false);
+const sportToeEye:XYZ=[604.7,145.4,-1466.7];
+const sportToeSeat:XYZ=[264,132,-1468];
+const sportLowerSeat:XYZ=[399,81,-1251];
+
+// Installed PDK upper joint: the stud and boot clear the sloped strut collar.
+// Keep the pivot and both lug bores on one axis, in carrier-local coordinates.
+const dropLugZ=53;
+function rearStrutSocket(coil?:ReturnType<typeof rearCoilAxis>,face=0,pdk=false){
   const origin=new THREE.Vector3(-strutInset,121,-9);
   const rotation=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),
     new THREE.Vector3(-12,46,-3).normalize());
   const parts:Shape[]=[];
+  if(coil){
+    origin.copy(coil.pan).addScaledVector(coil.axis,-104).sub(new THREE.Vector3(face,rearY,rearZ));
+    rotation.setFromUnitVectors(new THREE.Vector3(0,1,0),coil.axis);
+  }
   const collar=(outer:number,y:number,h:number)=>{
     const a=.114;
     const section=new THREE.Shape().absarc(0,0,outer,a,2*Math.PI-a,false);
     section.absarc(0,0,27.1,2*Math.PI-a,a,true).closePath();
-    return cast(section,h,1.1,23).rotateX(Math.PI/2).translate(0,y,0);
+    const shell=cast(section,h,1.1,23).rotateX(Math.PI/2).translate(0,y,0);
+    if(coil&&y<50){
+      const p=shell.attributes.position,step=THREE.MathUtils.smoothstep;
+      for(let i=0;i<p.count;i++){
+        const h=p.getY(i),radius=Math.hypot(p.getX(i),p.getZ(i));
+        const gain=y===24&&radius>=29?1.03*step(h,6,42)+.22:0;
+        const scale=1+gain/radius;
+        const x=p.getX(i)*scale,z=p.getZ(i)*scale;
+        const relief=15*step(-x-.31*z,0,24)*(1-step(h,2,46));
+        p.setXYZ(i,x,h+relief,z);
+      }
+      shell.computeVertexNormals();
+    }
+    return shell;
   };
-  parts.push(collar(33,11,49),collar(35,38,8),collar(35,-16,8));
+  if(coil)parts.push(collar(29.5,24,48),collar(29.03,50,6),collar(29.77,-2,7));
+  else parts.push(collar(33,11,49),collar(35,38,8),collar(35,-16,8));
   for(const s of [-1,1]){
     const ear=outline([[25,4],[41,8],[48,15],[48,29],[43,35],[25,40]],7);
     ear.holes.push(new THREE.Path().absarc(36,23,7,0,2*Math.PI,true));
     parts.push(cast(ear,16,1.1,9).translate(0,0,s*11.5));
   }
   for(const g of parts)g.applyQuaternion(rotation).translate(...origin.toArray());
+  if(coil){
+    const [x,y,z]=origin.toArray();
+    const [cx,cy,cz]=sportDropHead;
+    const u=cx+33-face,v=cy-rearY,w=cz-rearZ;
+    const skirt:Pair[]=[[-94,72],[-116,49],[u+2,v-12],[u-9,v+8],
+      [x-9,y+12],[x-6,y+36],[x+16,y+37],[-122,119],[-101,97]];
+    const relief=(dx:number,dy:number)=>new THREE.Path().absellipse(-118+dx,102+dy,11,7,0,Math.PI*2,true,.54);
+    const plate=outline(skirt,12);
+    plate.holes.push(relief(-3,-3));
+    parts.push(cast(plate,43,2,7).translate(0,0,z-6),
+      eyeX(u,v,w,18,6.8,31),eyeX(u+16,v,w,13,6.6,5));
+    const edge=outline([[-99,64],[-116,52],[u-2,v-4],[x+1,y+31],[x+23,y+39],
+      [x+42,y+25],[-102,98]],8);
+    edge.holes.push(relief(0,0));
+    parts.push(cast(edge,8,1,6).translate(0,0,z-29),
+      uprightSweep([[u+3,v-2,w+14,14,9],[u+7,v+12,w+13,13,12],
+        [x+11,y-15,z-24,16,13],[x+6,y+6,z-21,18,15],[x+4,y+27,z-18,18,11]]),
+      mountFace([[w+19,v],[w-1,v+16],[z-31,y+35],[z-14,y+41],[z+6,y+31],
+        [z+14,y-21]],u-3,7,[],6,1));
+    for(const sign of [-1,1]){
+      const gusset:Pair[]=[[w+12,v-11],[z+31,64],[z+39,91],
+        [z+17,y+29],[z-15,y+32],[w+6,v+17]];
+      parts.push(mountFace(gusset,u+sign*11,7,[],7,1.1),
+        uprightSweep([[-109,73,-5+sign*24,15,8],[-128,100,-9+sign*26,15,7],
+          [x+36,y+7,z+sign*23,14,6],[x+19,y+31,z+sign*24,10,5]]));
+    }
+    return parts;
+  }
+  const reach=pdk?dropLugZ:49;
   for(const s of [-1,1]){
-    const lug=outline([[31,108],[45,117],[59,126],[60,141],[50,147],[31,152]],7);
-    lug.holes.push(new THREE.Path().absarc(49,134,7,0,2*Math.PI,true));
-    parts.push(cast(lug,13,1,9).rotateY(Math.PI/2).translate(-strutInset-3+s*9,0,0));
+    const lug=outline([[31,108],[reach-4,117],[reach+10,126],[reach+11,141],[reach+1,147],[31,152]],7);
+    // Allow for the 1 mm cast bevel at the bore and seat the outer face inside the shoulder.
+    lug.holes.push(new THREE.Path().absarc(reach,134,pdk?7.25:7,0,2*Math.PI,true));
+    const relief=pdk&&s>0 ? .6 : 0;
+    parts.push(cast(lug,13-relief,1,9).rotateY(Math.PI/2).translate(-strutInset-3+s*9-relief/2,0,0));
   }
   return parts;
 }
 
-function rearCarrier(){
+function sportToeCarrier(face:number){
+  const [cx,cy,cz]=sportToeEye;
+  const x=cx-face,y=cy-rearY,z=cz-rearZ;
+  const body=uprightSweep([[-64,-24,-40,15,18],[-70,-39,-65,24,27],
+    [-78,-66.5,-95,29,31.5],[-98,-98,-131,31,32],
+    [-101,-101.18,-138,36.3,34.18],[-108,-105.5,-145,31.75,36.75],[-120,-105.75,-159,30,34.75],
+    [x-5.39,y-6.62,z+36,19,26.5],[x-0.44,y-4.24,z+26,18,24.2],[x,y-1.85,z+20,15,18]],true);
+  const seat:Pair[]=[[-4.9,13],[-5.3,13.7],[-5.3,15.1],[-4.8,15.9],[-3,18.78],[0,20.37],[11,22.6],[19,19.38],
+    [22,17],[22,9],[0,9],[-2,9],[-2,13]];
+  const boss=axisTube([x,y,z],[x,y,z+1],seat);
+  const wall=boss.attributes.position,smooth=THREE.MathUtils.smoothstep;
+  for(let i=0;i<wall.count;i++){
+    const dx=wall.getX(i)-x,dy=wall.getY(i)-y,dz=Math.round(wall.getZ(i)-z);
+    const r=Math.hypot(dx,dy);
+    const drop=dz===-3?2.44:dz===0?2.51:dz===11?-0.65:0;
+    const sx=Math.max(dx,-13.98),sy=dy-(dy<0&&r>14?drop*(dy/r)**2:0);
+    const blend=dz<21?smooth(Math.hypot(sx,sy),13.8,19):0;
+    const shoulder=4.77*smooth(sx,0,12)*smooth(sy,-7,10)+1.13*smooth(sx,-3,9)*smooth(sy,3,16);
+    const relief=2.03*smooth(sx,5,17)*smooth(-sy,0,9)+1.7*smooth(sx,6,12)*smooth(-sy,7,14)*smooth(dz,0,10);
+    const flange=smooth(-sx,0,11)*(6.56*smooth(sy,0,9)-0.59*smooth(-sy,0,9));
+    wall.setXYZ(i,x+sx-blend*shoulder,y+sy+blend*(relief+flange),wall.getZ(i));
+  }
+  boss.computeVertexNormals();
+  const cheek=body.attributes.position;
+  for(let i=0;i<cheek.count;i++){
+    if(Math.abs(cheek.getZ(i)-z-26)>.01)continue;
+    const lift=2.18*smooth(cheek.getX(i)-x,0,5)*smooth(y-cheek.getY(i),14,22);
+    cheek.setY(i,cheek.getY(i)+lift);
+  }
+  body.computeVertexNormals();
+  const parts:Shape[]=[body,boss];
+  for(const sign of [-1,1])parts.push(uprightSweep([
+    [-60,-32+sign*12,-50,12,4],[-75,-62+sign*25,-90,23,4],
+    sign<0?[-98,-125,-132,28,4]:[-98,-69.75,-132,28,3.25],
+    sign<0?[-124,-134.54,-166,26.15,4]:[-124,-74.24,-166,26,4.5],
+    sign<0?[x+3,y-22.32,z+32.33,17.9,4]:[x+7,y+26.5,z+32,15,13.5],
+    sign<0?[x+7.7,y-18.64,z+14.29,20.11,2.65]:[x+2,y+13.5,z+12,12,3]],true));
+  const rib=parts[2].attributes.position;
+  for(let i=0;i<rib.count;i++){
+    if(Math.abs(rib.getZ(i)-z-14.29)>.01)continue;
+    const a=rib.getX(i)-x;
+    rib.setY(i,rib.getY(i)+3.34*smooth(a,-9,3)*(1-smooth(a,10,21)));
+  }
+  parts[2].computeVertexNormals();
+  return parts;
+}
+
+function rearCarrier(coil?:ReturnType<typeof rearCoilAxis>,face=0,pdk=false){
   const web=(dx:number,depth:number,points:Pair[],bores:XYZ[]=[],r=8)=>{
     const profile=outline(points,r);
     for(const [u,v,b] of bores){
@@ -938,14 +1438,16 @@ function rearCarrier(){
     deck([[-109,-12],[-99,-21],[-68,-23],[-41,-15],[-40,14],[-71,23],[-99,18],[-109,11]],
       -103,27,[[-89,0,9]],11,1.3),
     bush(-89,-103,0,17,9,33),
-    uprightSweep([[-60,-28,-42,17,23],[-63,-37,-58,22,32],[-67,-48,-78,22,33],
+    ...(coil?sportToeCarrier(face):[uprightSweep([[-60,-28,-42,17,23],[-63,-37,-58,22,32],[-67,-48,-78,22,33],
       [-68,-56,-99,21,26],[-68,-62,-123,19,21],[-66,-65,-143,17,18],
       [-62,-65,-158,17,17],[-62,-66,-165,17,16]],true),
     web(-63,33,[[150,-49],[164,-50],[179,-49],[193,-54],[195,-70],[189,-80],[171,-84],[150,-81]],[[178,-66,8]],10),
     eyeX(-63,-66,-178,17,8,38),
     uprightSweep([[-47,-21,-62,4,4],[-48,-35,-84,4,4],[-50,-47,-108,4,4],
-      [-51,-53,-131,4,4],[-50,-55,-151,4,4],[-49,-54,-171,4,4]],true),
-    ...rearStrutSocket(),
+      [-51,-53,-131,4,4],[-50,-55,-151,4,4],[-49,-54,-171,4,4]],true)]),
+    ...(coil?[web(-86,24,[[12,-55],[30,-44],[64,-37],[97,-66],[110,-93],
+      [88,-108],[60,-117],[39,-116],[22,-102],[15,-95]],[],9)]:[]),
+    ...rearStrutSocket(coil,face,pdk),
     deck([[-99,-30],[-65,-30],[-65,3],[-96,4]],58,10,[[-86,-20,3.2],[-86,0,5]],5,.8)
   ];
   for(const s of [-1,1]){
@@ -965,7 +1467,277 @@ function rearCarrier(){
   return parts;
 }
 
-function rearWheelEnd(x:number){
+// PET 501-000, positions 3/4. Local X is outboard. Seat coordinates come
+// from the installed casting, not the square pattern of the front wheel end.
+// [mouth X, Y, Z, dY/dX, dZ/dX] in the unmirrored hub frame.
+const rearCoverSeats: [number,number,number,number,number][]=[
+  [-32.151,36.411,32.749, .00012,-.03487],
+  [-31.976,42.391,-24.702,-.00859,.03445],
+  [-29.878,-42.206,25.001,.04007,.02351],
+  [-29.089,-35.770,-32.673,.01581,.03576],
+];
+
+// 986.331.661.20: bowed flanks and three local reliefs in the race opening.
+// The four M8 mouths are the datum, not the front-axle bolt pattern. Dimensions
+// of the reliefs are estimates from the part photograph and 501-000.
+function rearCoverBlank(){
+  const plate=outline([[-48.2,0],[-47.1,-12],[-38.1,-49],[38.1,-49],[47.1,-12],[48.2,0],
+    [47.1,12],[38.1,49],[-38.1,49],[-47.1,12]],13);
+  // Clock the blank to the long axis of the scanned bolt pattern.
+  const angle=Math.atan2(7.95,78.39);
+  const origin=new THREE.Vector2();
+  const contour=plate.getPoints(6).map(p=>p.rotateAround(origin,angle));
+  const blank=new THREE.Shape(contour);
+  const aperture=new THREE.Path();
+  for(let i=0;i<180;i++){
+    const a=i*Math.PI/90;
+    const relief=Math.min(...[0,178,236].map(t=>Math.abs(Math.sin((a-t*Math.PI/180)/2))));
+    const r=38+2.25*(1-THREE.MathUtils.smoothstep(relief,0,.087));
+    const u=r*Math.sin(a+angle),v=r*Math.cos(a+angle);
+    if(i)aperture.lineTo(u,v);else aperture.moveTo(u,v);
+  }
+  aperture.closePath();
+  blank.holes.push(aperture);
+  return blank;
+}
+
+// Rear land planes in the fixed V497 frame. These slopes describe the cast
+// pads, independently of the drilled axes in rearCoverSeats.
+const rearPadSlopes:Pair[]=[[-.0482,-.0208],[-.0378,-.0099],[-.004,-.0398],[-.0519,-.0127]];
+function rearCoverBack(y:number,z:number,index:number){
+  const [seat,cy,cz]=rearCoverSeats[index], [sy,sz]=rearPadSlopes[index];
+  const land=seat+sy*(y-cy)+sz*(z-cz)+.06;
+  const ramp=THREE.MathUtils.smoothstep(Math.hypot(y-cy,z-cz),6.7,9.9);
+  const relief=-30.16-.033*y-.008*z;
+  const outer=THREE.MathUtils.lerp(land,relief,ramp);
+  const r=Math.hypot(y,z);
+  // Flat annular stop at the bearing. Open the lower outlet toward -Y (WM 425819).
+  const drain=y<0 ? .65*(1-THREE.MathUtils.smoothstep(Math.abs(z-.1*y),2.5,5)) : 0;
+  return THREE.MathUtils.lerp(-30.985,outer,THREE.MathUtils.smoothstep(r,39.65,y<0?41.05:41.85))+drain;
+}
+
+function rearCoverShell(plate:THREE.Shape,face:number){
+  const p=cast(plate,4.5,.25,20).rotateY(Math.PI/2).translate(face-2.25,0,0).attributes.position;
+  const positions:number[]=[];
+  function point(x:number,y:number,z:number):XYZ{
+    let index=0,nearest=Infinity;
+    for(const [i,[,cy,cz]] of rearCoverSeats.entries()){
+      const d=Math.hypot(y-cy,z-cz);
+      if(d<nearest){index=i;nearest=d;}
+    }
+    const dx=(rearCoverBack(y,z,index)-face)*(face-x)/4.5;
+    const [,,,dy,dz]=rearCoverSeats[index];
+    // Only the wall of each drilled hole follows its own local axis.
+    return nearest<5.4?[face+dx,y+dy*dx,z+dz*dx]:[face+dx,y,z];
+  }
+  // Preserve the bevels and the front face. Retriangulate just the rear cap
+  // so the four lands never interpolate across the flat bearing stop.
+  const back=face-4.5;
+  for(let i=0;i<p.count;i+=3){
+    if(p.getX(i)===back&&p.getX(i+1)===back&&p.getX(i+2)===back)continue;
+    for(let j=i;j<i+3;j++)positions.push(...point(p.getX(j),p.getY(j),p.getZ(j)));
+  }
+  const {shape,holes}=plate.extractPoints(20);
+  const yz=(p:THREE.Vector2)=>new THREE.Vector2(Math.fround(p.y),Math.fround(-p.x));
+  const inner=holes[0].slice(0,-1).map(yz);
+  const rim=inner.map(p=>p.clone().setLength(42.4));
+  const backPoint=(p:THREE.Vector2)=>point(back,p.x,p.y);
+  // Both the race land and the four annular mounting pads need their own
+  // support edges; triangulating directly between bores bridges the pads.
+  function strip(loop:THREE.Vector2[],outer:THREE.Vector2[]){
+    const a=loop.map(backPoint),b=outer.map(backPoint);
+    for(let j=0;j<a.length;j++){
+      const k=(j+1)%a.length;
+      positions.push(...a[j],...b[j],...b[k],...a[j],...b[k],...a[k]);
+    }
+    return outer;
+  }
+  const stop=strip(inner,inner.map(p=>p.clone().setLength(Math.max(39.6,p.length()+.1))));
+  const lip=strip(stop,inner.map(p=>p.clone().setLength(41.05)));
+  strip(lip,rim);
+  const pads=holes.slice(1).map((hole,index)=>{
+    const bore=hole.slice(0,-1).map(yz);
+    const [,y,z]=rearCoverSeats[index];
+    const center=new THREE.Vector2(y,z);
+    const pad=bore.map(p=>{
+      const q=p.clone().sub(center).setLength(7.4).add(center);
+      return q.length()<42.6?q.setLength(42.6):q;
+    });
+    const seat=strip(bore,pad.map(p=>p.clone().lerp(center,.07)));
+    return strip(seat,pad);
+  });
+  const boundary=shape.map(yz),openings=[rim,...pads];
+  const faces=THREE.ShapeUtils.triangulateShape(boundary,openings);
+  const pts=[boundary,...openings].flat().map(backPoint);
+  for(const [a,b,c] of faces)positions.push(...pts[c],...pts[b],...pts[a]);
+  const shell=new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+  shell.computeVertexNormals();
+  return toCreasedNormals(shell,Math.PI/5);
+}
+
+function fittedRearCover(x:number){
+  const face=-26.5,plate=rearCoverBlank();
+  const bolts:Shape[]=[];
+  for(const [seat,y,z,dy,dz] of rearCoverSeats){
+    const v=y+(face-seat)*dy,w=z+(face-seat)*dz;
+    plate.holes.push(new THREE.Path().absarc(-w,v,4.8,0,2*Math.PI,true));
+    const head:XYZ=[x+face,rearY+v,rearZ+w];
+    const axis=new THREE.Vector3(1,dy,dz).normalize();
+    const end=new THREE.Vector3(...head).addScaledVector(axis,-35);
+    // M8 x 35, thread root inside the casting; keep the head flat on the cover.
+    bolts.push(axisTube(head,end.toArray(),[[0,0],[0,3.95],[face-seat-.4,3.95],
+      [face-seat,3.32],[34.5,3.32],[35,2.9],[35,0]]),
+      between(head,[head[0]+1,head[1],head[2]],7.4),
+      new THREE.CylinderGeometry(7.4,7.4,4.6,6).rotateZ(-Math.PI/2).translate(head[0]+3.3,head[1],head[2]),
+      new THREE.CylinderGeometry(6.4,7.4,.6,6).rotateZ(-Math.PI/2).translate(head[0]+5.9,head[1],head[2]));
+  }
+  const cover=rearCoverShell(plate,face);
+  return {cover:[cover.translate(x,rearY,rearZ)],bolts};
+}
+
+// The two bores sit diagonally across the top pad, not on the hub centreline.
+// PET 501-000 · 7, 991.606.407.01. The casting's probe axis and M6 seat
+// are separate datums. Tip and connector profiles are photo/PET estimates.
+function rearPickupBody(mount:XYZ){
+  const [mx,my,mz]=mount,px=-78.98,pz=18.045;
+  const plastic:number[]=[],metal:number[]=[];
+  const loop=(fn:(c:number,s:number)=>XYZ)=>Array.from({length:48},(_,i)=>{
+    const t=i*Math.PI/24;
+    return fn(Math.cos(t),Math.sin(t));
+  });
+  function join(r:XYZ[],q:XYZ[],out=plastic){
+    for(let i=0;i<r.length;i++){
+      const j=(i+1)%r.length;
+      out.push(...r[i],...q[i],...q[j],...r[i],...q[j],...r[j]);
+    }
+  }
+  function cap(r:XYZ[],holes:XYZ[][],top:boolean,out=plastic){
+    const flat=(p:XYZ[])=>p.map(([x,,z])=>new THREE.Vector2(x,z));
+    const faces=THREE.ShapeUtils.triangulateShape(flat(r),holes.map(flat));
+    const pts=[r,...holes].flat();
+    for(const [a,b,c] of faces)out.push(...pts[a],...pts[top?c:b],...pts[top?b:c]);
+  }
+  const round=(v:number,n:number)=>Math.sign(v)*Math.pow(Math.abs(v),n);
+  const base=(x:number,z:number)=>{
+    const dx=x-mx,dz=z-mz;
+    // The bearing carrier is sloped below the ear; the screw head is flat.
+    const relief=THREE.MathUtils.smoothstep(Math.hypot(dx,dz),4.5,7.2);
+    return my+.078*dx-.054*dz+.008+.205*relief;
+  };
+  // Flattened active end facing the inboard magnetic seal. Keep its width;
+  // the narrow step in the locked scan is not a sensor diameter reference.
+  function stem(depth:number,rx:number,rz:number,n=1){
+    return loop((c,s)=>{
+      const x=px+.02295*depth+rx*round(c,n),z=pz-.01055*depth+rz*round(s,n);
+      return [x,depth?my-depth:base(x,z),z];
+    });
+  }
+  let ring=stem(62.7,1.54,3.3,.52);
+  cap(ring,[],false);
+  for(const [d,w,h,n] of [[62.35,1.84,3.635,.52],[56,1.84,3.635,.52],[55.7,1.9,3.635,.52],
+    [55.3,1.84,3.635,.52],[43,1.84,3.635,.52],[41.7,2.05,3.635,.59],
+    [40.5,3.685,3.685,1],[4,3.685,3.685,1],[3,3.95,3.95,1],[2,4.85,4.85,1],[0,4.85,4.85,1]]){
+    const next=stem(d,w,h,n);
+    join(ring,next);ring=next;
+  }
+  // Rounded mounting ear, with a separately finished through sleeve.
+  const a=Math.atan2(mz-pz,mx-px);
+  function flange(inset:number,side:number){
+    return Array.from({length:50},(_,i):XYZ=>{
+      const ear=i<25,t=a+Math.PI*((i%25)/24+(ear?-.5:.5));
+      const radius=(ear?6.22:6.83)-inset;
+      const x=(ear?mx:px)+radius*Math.cos(t),z=(ear?mz:pz)+radius*Math.sin(t);
+      return [x,side>0?my+4:base(x,z)+inset,z];
+    });
+  }
+  const eye=(r:number,upper:boolean)=>loop((c,s)=>{
+    const x=mx+r*c,z=mz+r*s;
+    return [x,upper?my+4:base(x,z),z];
+  });
+  const lower=flange(.36,-1),upper=flange(.36,1);
+  const wall=flange(0,-1),lip=flange(0,1);
+  for(const p of wall)p[1]+=.36;
+  for(const p of lip)p[1]-=.36;
+  join(lower,wall);join(wall,lip);join(lip,upper);
+  const hole=eye(4.43,false),bore=eye(4.43,true);
+  const contact=eye(5.47,false);
+  cap(lower,[ring,contact],false);cap(contact,[hole],false);join(bore,hole);
+  const outer=eye(4.41,false),rim=eye(4.41,true),entry=eye(3.24,false),exit=eye(3.24,true);
+  join(outer,rim,metal);join(exit,entry,metal);
+  cap(outer,[entry],false,metal);cap(rim,[exit],true,metal);
+
+  // Curved neck into an open keyed, two-contact receptacle. The electric
+  // plug and lead shown separately in WM 451519 are not part of this mesh.
+  const tilt=.74;
+  function neck(dx:number,dy:number,angle:number,w:number,h:number,n:number){
+    return loop((c,s)=>{
+      const u=round(c,n)*w;
+      return [px+dx+u*Math.cos(angle),my+dy+u*Math.sin(angle),pz+round(s,n)*h];
+    });
+  }
+  ring=neck(0,4,0,5.35,5.55,.8);
+  cap(upper,[ring,bore],true);
+  function extend(next:XYZ[]){join(ring,next);ring=next;}
+  extend(neck(0,4.65,0,5.15,5.35,.73));
+  extend(neck(0,5.2,0,4.8,5.05,.6));
+  // Recess between the longitudinal webs below the socket.
+  function web(r:XYZ[]){
+    for(const p of r){
+      const d=Math.abs(p[2]-pz);
+      if(p[0]<px)p[0]+=1.25*(1-THREE.MathUtils.smoothstep(d,2.4,3.25));
+    }
+    return r;
+  }
+  extend(neck(0,6,0,4.8,5.05,.6));
+  extend(web(neck(0,6.4,0,4.8,5.05,.6)));
+  extend(web(neck(0,12.6,0,4.8,5.05,.6)));
+  extend(web(neck(-.5,15.3,.34,4.8,5.05,.6)));
+  function socket(t:number,w:number,h:number,n=.62){
+    return neck(-1.9-t*Math.sin(tilt),17.6+t*Math.cos(tilt),tilt,w,h,n);
+  }
+  extend(web(socket(0,4.8,5.05)));
+  extend(web(socket(3.5,4.8,5.05)));
+  extend(socket(4,4.8,5.05));
+  extend(socket(4.6,6.54,6.38));
+  extend(socket(5.4,6.68,6.5));
+  extend(socket(26.3,6.68,6.5));
+  extend(socket(26.7,6.38,6.2));
+  extend(socket(26.7,5.1,5.28));
+  extend(socket(26.3,4.9,5.1));
+  extend(socket(12,4.9,5.1));
+  const pins=[-2.4,2.4].map(z=>{
+    const pin=(t:number,r:number)=>socket(t,r,.5,.36).map(([x,y,v]):XYZ=>[x,y,v+z]);
+    const foot=pin(12,.82),end=pin(22,.82),tip=pin(22.6,.55);
+    join(foot,end,metal);join(end,tip,metal);cap(tip,[],true,metal);
+    return foot;
+  });
+  cap(ring,pins,true);
+  function finish(vertices:number[]){
+    const g=new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute(vertices,3));
+    return toCreasedNormals(g,Math.PI/5);
+  }
+  return {sensor:[finish(plastic)],contacts:[finish(metal)]};
+}
+
+function fittedRearPickup(){
+  const y=91.5,mount:XYZ=[-89.82,y,4.36];
+  // M6 x 16 with recessed hex socket. Only the hidden pilot is reduced
+  // to the narrow blind bore in the frozen mesh.
+  const head=new THREE.Shape().absarc(0,0,4.75,0,2*Math.PI,false);
+  const socket=new THREE.Path();
+  for(let i=0;i<6;i++){
+    const a=i*Math.PI/3,u=2.98*Math.cos(a),v=2.98*Math.sin(a);
+    if(i)socket.lineTo(u,v);else socket.moveTo(u,v);
+  }
+  socket.closePath();head.holes.push(socket);
+  const [sx,,sz]=mount;
+  const screw=[between([sx+.72,y-12,sz-.46],mount,1.17),between(mount,[sx,y+4,sz],2.94),
+    between([sx,y+4,sz],[sx,y+6,sz],5),
+    cast(head,4,.22,16).rotateX(Math.PI/2).translate(sx,y+8,sz)];
+  return {...rearPickupBody(mount),screw};
+}
+
+function rearWheelEnd(x:number,fitted:boolean){
   const {hub,bearing,seals,fastener,bolts}=wheelEnd(x,rearY,rearZ);
   const shoulder=hub[1].attributes.position;
   for(let i=0;i<shoulder.count;i++){
@@ -979,6 +1751,22 @@ function rearWheelEnd(x:number){
     pilot.absarc(0,0,29.1,a+.47,a-.47,true).closePath();
     hub.push(cast(pilot,12,.7,10).rotateY(Math.PI/2).translate(x+48,rearY,rearZ));
   }
+  const encoder=axisTube([x,rearY,rearZ],[x+1,rearY,rearZ],
+    [[-73,27.4],[-73,28.5],[-72.65,29],[-72.65,33.1],[-73,33.5],[-73,35.1],[-71.1,35.1],[-71.1,27.4]]);
+  const bearingParts:Shape[]=[...bearing];
+  const race:Finish[]=[[bearingParts,steel],[[seals[1]],rubber],[[encoder],0x56382e]];
+  if(fitted){
+    // Two shielded rows between the existing races. The hub and nut keep
+    // their original drive-stub and brake-disc mating planes.
+    for(const row of [-62,-42])for(let i=0;i<24;i++){
+      const a=i*Math.PI/12;
+      bearingParts.push(new THREE.SphereGeometry(2.95,12,8).translate(x+row,rearY+31*Math.cos(a),rearZ+31*Math.sin(a)));
+    }
+    const center:XYZ=[x,rearY,rearZ],out:XYZ=[x+1,rearY,rearZ];
+    fastener.push(axisTube(center,out,[[46.5,11.3],[46.5,15],[47,15],[48,14],[48,11.3]]));
+    hub.push(axisTube(center,out,[[26.9,35],[26.9,45],[27.9,45],[28,44],[28,35]]));
+    return {hub,fastener,race,...fittedRearCover(x)};
+  }
   const retainer=outline([[-49,0],[-48,-19],[-45,-44],[-37,-46],[37,-46],[45,-44],
     [48,-19],[49,0],[48,19],[45,44],[37,46],[-37,46],[-45,44],[-48,19]],9);
   const aperture=new THREE.Path().absarc(0,0,40.1,-1.13,1.13,false);
@@ -987,9 +1775,7 @@ function rearWheelEnd(x:number){
   for(const u of [-39,39])for(const v of [-38,38])
     retainer.holes.push(new THREE.Path().absarc(u,v,5,0,2*Math.PI,true));
   const cover=[cast(retainer,4,.6,14).rotateY(Math.PI/2).translate(x-29,rearY,rearZ)];
-  const encoder=axisTube([x,rearY,rearZ],[x+1,rearY,rearZ],
-    [[-73,27.4],[-73,28.5],[-72.65,29],[-72.65,33.1],[-73,33.5],[-73,35.1],[-71.1,35.1],[-71.1,27.4]]);
-  return {hub,fastener,cover,bolts,race:[[bearing,steel],[[seals[1]],rubber],[[encoder],0x56382e]] as Finish[]};
+  return {hub,fastener,cover,bolts,race};
 }
 
 function rearRotor(x:number,spy:boolean,right:boolean){
@@ -1023,17 +1809,24 @@ function rearRotor(x:number,spy:boolean,right:boolean){
   return rotorGeometry(x,radius,inner,spy,outer,rearY,rearZ,{profile,drills,fins});
 }
 
-function rearUpright(x:number,spy:boolean,right:boolean):RunningGroup {
+function rearUpright(x:number,spy:boolean,right:boolean,profile:boolean,fitted:boolean):RunningGroup {
   const {disc,fasteners}=rearRotor(x,spy,right);
-  const {hub,race,fastener,cover,bolts}=rearWheelEnd(x);
-  const casting=rearCarrier();
-  const sensor=[between([-86,31,0],[-86,66,0],4.8),between([-86,31,0],[-73,31,0],3.2),
+  const {hub,race,fastener,cover,bolts}=rearWheelEnd(x,fitted);
+  const face=profile?sportCarrierFace:x;
+  const casting=fitted?[]:rearCarrier(profile?rearCoilAxis(right):undefined,face,!spy);
+  const {sensor,screw,contacts}=fitted?fittedRearPickup():{
+    contacts:[],
+    sensor:[between([-86,31,0],[-86,66,0],4.8),between([-86,31,0],[-73,31,0],3.2),
     deck([[-94,-27],[-78,-27],[-78,7],[-94,7]],65,4,[[-86,-20,3.2]],5,.5),
-    between([-86,67,0],[-103,82,9],7,9),boxAt(-107,85,11,17,15,18)];
-  const screw=[between([-86,51,-20],[-86,67,-20],3),between([-86,67,-20],[-86,72,-20],5)];
-  for(const g of [...casting,...sensor,...screw])g.translate(x,rearY,rearZ);
+    between([-86,67,0],[-103,82,9],7,9),boxAt(-107,85,11,17,15,18)],
+    screw:[between([-86,51,-20],[-86,67,-20],3),between([-86,67,-20],[-86,72,-20],5)]
+  };
+  for(const g of casting)g.translate(face,rearY,rearZ);
+  for(const g of [...sensor,...screw,...contacts])g.translate(x,rearY,rearZ);
+  const pickup:Finish[]=[[sensor,rubber]];
+  if(contacts.length)pickup.push([contacts,steel]);
   return [[[casting,0xb6b8b7]],[[hub,steel]],race,[[fastener,iron]],[[cover,steel]],
-    [[bolts,iron]],[[sensor,rubber]],[[screw,steel]],
+    [[bolts,iron]],pickup,[[screw,steel]],
     [[disc[0],iron],[disc[1],iron],[disc[2],steel]],[[fasteners,steel]]];
 }
 
@@ -1474,37 +2267,59 @@ function prepareRearBrakes(root:THREE.Object3D){
   };
 }
 
+// 501-005, WM 422855: the large land stays square to the CV cup, the
+// small land follows the shaft. Only the three convolutions articulate.
+// 73/34 are PET clip diameters. The wall and running clearances below
+// are model fits to the installed seats, not factory rubber dimensions.
 function driveBoot(a:XYZ,b:XYZ,start:number){
   const dir=Math.sign(b[0]-a[0]);
   const axis=new THREE.Vector3(...b).sub(new THREE.Vector3(...a)).normalize();
   const bend=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(dir,0,0),axis);
-  const q=new THREE.Quaternion(),v=new THREE.Vector3();
+  const q=new THREE.Quaternion(),v=new THREE.Vector3(),centre=new THREE.Vector3();
   const section=(profile:Pair[])=>{
     const points=profile.map(([d,r]):Pair=>[dir*(start+d),r]);
     const g=axisTube([0,0,0],[1,0,0],dir>0?points:points.reverse());
     const p=g.attributes.position;
     for(let i=0;i<p.count;i++){
       v.fromBufferAttribute(p,i);
-      q.identity().slerp(bend,THREE.MathUtils.smoothstep(dir*v.x-start,12,66));
-      v.applyQuaternion(q);
+      const t=dir*v.x,d=t-start;
+      // Translate the ring centres independently of their tilt. Rotating
+      // the entire lever about the joint pinches the inside of the fold.
+      centre.set(v.x,0,0);
+      const w=THREE.MathUtils.smoothstep(d,13.55,36);
+      centre.multiplyScalar(1-w).addScaledVector(axis,t*w);
+      v.x=0;
+      q.identity().slerp(bend,THREE.MathUtils.smoothstep(d,14,65));
+      v.applyQuaternion(q).add(centre);
       p.setXYZ(i,v.x,v.y,v.z);
     }
     g.computeVertexNormals();
     return g.translate(...a);
   };
-  const wall:Pair[]=[[0,33],[0,36],[1,36.8],[3,36.8],[3.5,35.6],[10.5,35.6],[11,36.8],[13,36.8],[15,34]];
+  const wall:Pair[]=[[0,33.05],[0,35.7],[.5,36.35],[1.3,36.65],[2.6,36.65],[3.15,36.35],
+    [3.5,35.55],[10.5,35.55],[10.9,36.3],[11.65,36.55],[12.4,36.35],[13.2,35.6],
+    [15.2,33.25],[16.2,32.86],[17.2,32.65]];
+  const lining:Pair[]=[[13.5,33.05],[14.1,31.3],[14.9,31.1],[16,30.93],[17.2,30.72]];
   for(let i=0;i<3;i++){
-    const d=16+i*17,r=36-i*5;
-    wall.push([d,r-9],[d+2,r-10],[d+6,r-1],[d+8,r],[d+10,r-.4],[d+12,r-2],[d+15,r-10]);
+    const d=17.2+i*16,r=36.4-i*4.4,low=r-10.2;
+    wall.push([d+1.1,i===0?32.95:r-5.5],[d+3.9,r-1.45],[d+5.9,r-.4],[d+7.4,r],[d+8.9,r-.25],
+      [d+10.6,r-1.2],[d+11.7,r-2.7],[d+13.8,low+1.65],[d+14.9,low+.35],[d+16,low]);
+    lining.push([d+1.9,i===0?31.13:r-7.5],[d+5.8,r-2.95],[d+6.7,r-2.2],[d+7.6,r-2],
+      [d+8.7,r-2.4],[d+9.4,r-3.45],[d+12.1,low+.4],[d+13.6,low-1.1],
+      [d+15,low-1.75],[d+16,low-1.85]);
   }
-  wall.push([67,17.6],[68,17.6],[68.5,16.4],[75.5,16.4],[76,17.6],[78,17.6],[79,16],[79,14],[65,14],
-    [49,19],[32,24],[15,25],[13,33]);
+  wall.push([66,17.9],[66.9,18.15],[67.7,18.2],[68.1,17.8],[68.55,16.05],
+    [75.45,16.05],[75.95,17.85],[77,18.1],[78,17.6],[79,16.2],[79,14.05],[66.5,14.05],[65.75,14.35],[65.4,15.1],
+    ...lining.reverse());
   const band=(d:number,r:number)=>section([[d,r],[d,r+.7],[d+.35,r+.9],[d+6.15,r+.9],[d+6.5,r+.7],[d+6.5,r]]);
-  return [section(wall),band(3.75,35.6),band(68.75,16.4)];
+  return [section(wall),band(3.75,35.6),band(68.75,16.1)];
 }
 
-function driveStub(outer:XYZ){
-  const profile:Pair[]=[[-36,24],[-36,32],[-35,33],[-23,33],[-21,34],[-19,39],[-17,42],[-14,44],
+function driveStub(outer:XYZ,axis:THREE.Vector3){
+  // Keep the boot seat fixed. The angled 28 mm bar needs a flared entry
+  // to the wheel-side housing, particularly with the Spyder flange offset.
+  const mouth=Math.max(24,(14+36*Math.hypot(axis.y,axis.z))/axis.x+.3);
+  const profile:Pair[]=[[-36,mouth],[-36,32],[-35,33],[-23,33],[-21,34],[-19,39],[-17,42],[-14,44],
     [-10,44],[-9,43],[-5,43],[-3,45],[12,45],[16,44],[21,41],[29,33],[34,27],[39,25],
     [51,25],[52,24],[52,13.8],[77,13.8],[79,13],[141,13],[142,13.7],[151,13.7],[153,10.2]];
   for(let i=0;i<14;i++){
@@ -1512,87 +2327,316 @@ function driveStub(outer:XYZ){
     profile.push([d+.55,11],[d+.9,11],[d+1.5,10.2]);
   }
   profile.push([175,10.2],[176,9],[176,4],[172,2],[169,0],[8,0],[8,20],[-15,23]);
-  const teeth=new THREE.Shape();
-  for(let i=0;i<30;i++){
-    for(const [t,r] of [[0,13],[.22,13.85],[.57,13.85],[.79,13]]){
-      const a=(i+t)*Math.PI/15;
-      const u=r*Math.cos(a),v=r*Math.sin(a);
-      if(!i&&!t)teeth.moveTo(u,v);else teeth.lineTo(u,v);
+  // The 30-tooth sleeve and the journal are one surface. Keep the original
+  // 64 stations at the bearing lands, then stitch to the four flanks per tooth.
+  const xyz:number[]=[],faces:number[]=[];
+  const ring=([x,r]:Pair)=>{
+    const tooth=x===79||x===141;
+    return Array.from({length:tooth?120:r?64:1},(_,i)=>{
+      const a=tooth?(Math.floor(i/4)+[0,.22,.57,.79][i%4])*Math.PI/15:i*Math.PI/32;
+      const radius=tooth&&[1,2].includes(i%4)?13.85:r;
+      xyz.push(x,radius*Math.sin(a),-radius*Math.cos(a));
+      return xyz.length/3-1;
+    });
+  };
+  const rings=profile.map(ring);
+  rings.forEach((a,k)=>{
+    const b=rings[(k+1)%rings.length];
+    const m=a.length,n=b.length;
+    let i=0,j=0;
+    while(i<m||j<n){
+      const p=a[i%m],q=b[j%n];
+      if((i+1)*n<=(j+1)*m){
+        if(m>1)faces.push(p,a[(i+1)%m],q);
+        i++;
+      }else{
+        if(n>1)faces.push(p,b[(j+1)%n],q);
+        j++;
+      }
     }
+  });
+  return [driveSurface(xyz,faces).translate(...outer)];
+}
+
+// PET 501-005/3: one two-eye plate per bolt pair. Its narrow outer
+// bridge clears the high portions of the six-lobed boot seat.
+function rearDrivePad(pitch:number){
+  const sweep=Math.PI/3,ear=7.7,fillet=2.35,bridge=pitch+2.1;
+  const d=bridge-fillet;
+  const offset=Math.acos((pitch*pitch+d*d-(ear+fillet)**2)/(2*pitch*d));
+  const angle=Math.atan2(d*Math.sin(offset),d*Math.cos(offset)-pitch);
+  const outline=new THREE.Shape();
+  outline.absarc(0,0,pitch+ear,0,sweep,false);
+  const endX=pitch*Math.cos(sweep),endY=pitch*Math.sin(sweep);
+  outline.absarc(endX,endY,ear,sweep,sweep+2*Math.PI-angle,false);
+  outline.absarc(d*Math.cos(sweep-offset),d*Math.sin(sweep-offset),fillet,
+    sweep+Math.PI-angle,sweep-offset,true);
+  outline.absarc(0,0,bridge,sweep-offset,offset,true);
+  outline.absarc(d*Math.cos(offset),d*Math.sin(offset),fillet,offset,angle-Math.PI,true);
+  outline.absarc(pitch,0,ear,angle,2*Math.PI,false);
+  for(const a of [0,sweep]){
+    const u=pitch*Math.cos(a),v=pitch*Math.sin(a);
+    outline.holes.push(new THREE.Path().absarc(u,v,5.65,0,2*Math.PI,true));
   }
-  teeth.holes.push(new THREE.Path().absarc(0,0,12.7,0,2*Math.PI,true));
-  return [axisTube(outer,[outer[0]+1,outer[1],outer[2]],profile),
-    cast(teeth,62,.08,16).rotateY(Math.PI/2).translate(outer[0]+110,outer[1],outer[2])];
+  return cast(outline,3,.25,12);
+}
+
+// Both pressed covers use the same six-hole land. The two open edges
+// connect directly to their formed walls, sharing the boundary vertices.
+function rearJointRim(pitch:number,phase:number,rim:number,hole:number,d:number,skirt=0){
+  const xyz:number[]=[],faces:number[]=[];
+  const ring=(d:number,r:number,depth=0,u=0,v=0,count=192)=>{
+    const ids:number[]=[];
+    for(let i=0;i<count;i++){
+      const a=2*Math.PI*i/count;
+      const sector=Math.acos(THREE.MathUtils.clamp(Math.cos(6*(a-phase)),-1,1))/6;
+      const radius=r-depth*(1-THREE.MathUtils.smoothstep(sector,.027,.296));
+      ids.push(xyz.length/3);
+      xyz.push(u+radius*Math.cos(a),v+radius*Math.sin(a),d);
+    }
+    return ids;
+  };
+  const join=(a:number[],b:number[])=>{
+    for(let i=0;i<a.length;i++){
+      const j=(i+1)%a.length;
+      faces.push(a[i],a[j],b[j],a[i],b[j],b[i]);
+    }
+  };
+  const connect=(rows:number[][])=>{
+    for(let j=1;j<rows.length;j++)join(rows[j-1],rows[j]);
+  };
+  const back=ring(d,rim-.25),front=ring(d+2,rim-.25);
+  if(skirt){
+    // The cap lip wraps around the outside of the joint, clear of its
+    // chamfer. The flat annulus, not the lip, sets the axial location.
+    const end=d+2+skirt;
+    connect([back,ring(d+.1,rim+.47),ring(d+.44,rim+.9),ring(d+1,rim+1.12),
+      ring(d+1.7,rim+1.18),ring(end-.4,rim+1.18),ring(end-.08,rim+.96),
+      ring(end,rim+.31),ring(end-.25,rim+.08),ring(d+2.4,rim+.07),
+      ring(d+2.1,rim-.05),front]);
+  }else connect([back,ring(d+.25,rim),ring(d+1.75,rim),front]);
+  const close=(row:number[],x:number,reverse:boolean)=>{
+    const centre=xyz.length/3;
+    xyz.push(0,0,x);
+    for(let i=0;i<row.length;i++){
+      const a=row[i],b=row[(i+1)%row.length];
+      faces.push(centre,reverse?b:a,reverse?a:b);
+    }
+  };
+  const finish=(inside:number[],outside:number[])=>{
+    const rearCuts=[inside],frontCuts=[outside];
+    for(let i=0;i<6;i++){
+      const a=phase+i*Math.PI/3;
+      const bore=(x:number,r:number)=>ring(x,r,0,pitch*Math.cos(a),pitch*Math.sin(a),40);
+      const inlet=bore(d+2,hole+.25),outlet=bore(d,hole+.25);
+      connect([inlet,bore(d+1.75,hole),bore(d+.25,hole),outlet]);
+      frontCuts.push(inlet);
+      rearCuts.push(outlet);
+    }
+    const land=(edge:number[],cuts:number[][],reverse:boolean)=>{
+      const xy=(i:number)=>new THREE.Vector2(xyz[i*3],xyz[i*3+1]);
+      const map=[...edge,...cuts.flat()];
+      for(const [i,j,k] of THREE.ShapeUtils.triangulateShape(edge.map(xy),cuts.map(c=>c.map(xy)))){
+        faces.push(map[i],map[reverse?k:j],map[reverse?j:k]);
+      }
+    };
+    land(back,rearCuts,true);
+    land(front,frontCuts,false);
+    const shell=new THREE.BufferGeometry();
+    shell.setAttribute("position",new THREE.Float32BufferAttribute(xyz,3));
+    shell.setIndex(faces);
+    return toCreasedNormals(shell,Math.PI/5).rotateY(Math.PI/2);
+  };
+  return {ring,connect,close,finish};
+}
+
+// WM 422855: the six bolt reliefs are formed in the shell itself.
+// Model-space fits in mm; keep both axial lands and the shaft seal datum.
+function rearBootSeat(pitch:number,phase:number,rim:number,hole:number,start:number){
+  const {ring,connect,finish}=rearJointRim(pitch,phase,rim,hole,18);
+  const lip=pitch-3;
+  const outside=ring(20,lip+.6,6.4),inside=ring(18,lip-2,6.4);
+  connect([outside,ring(20.2,lip+.15,6.4),ring(20.65,lip,6.4),ring(23,lip,6.4),
+    ring(25,lip-.65,5.8),ring(29,lip-3,3.8),ring(start-6,34,.6),ring(start-3,33),
+    ring(start+12.65,33),ring(start+13,32.65),ring(start+13,31.35),ring(start+12.65,31),
+    ring(start-3.4,31),ring(start-6.5,32,.6),ring(28,lip-5,3.8),ring(24,lip-2.65,5.8),
+    ring(22.5,lip-2,6.4),inside]);
+  return finish(inside,outside);
+}
+
+// WM 422855, step 10: the sealing land faces the CV, the dome faces
+// the transmission. Dimensions here are fits to the installed assembly.
+function rearJointCap(pitch:number,phase:number,rim:number,hole:number){
+  const {ring,connect,close,finish}=rearJointRim(pitch,phase,rim,hole,-20,8.1);
+  // Form the six clearances in both walls. Keep the crest inside the
+  // narrower PDK output recess; no coincident disc or separate flange.
+  const outer=ring(-20,35.6,4.2),inner=ring(-18,38.25,6.7);
+  const back=ring(-32.4,9),front=ring(-30.55,9);
+  connect([outer,ring(-20.13,35,4.2),ring(-20.4,34.35,4.15),
+    ring(-20.92,33.78,4.1),ring(-21.55,33.38,4),ring(-22.2,33.15,3.9),
+    ring(-24.4,32.88,3.55),ring(-25.5,32.48,3),ring(-26.5,31.78,2.15),
+    ring(-27.5,30.7,1.4),ring(-28.5,29,.65),ring(-29.35,26.8,.18),
+    ring(-30.4,23.1),ring(-31.4,18.8),ring(-32.1,14),back].reverse());
+  connect([front,ring(-30.26,13.75),ring(-29.57,18.4),ring(-28.6,22.6),
+    ring(-27.58,26.2,.18),ring(-26.82,28.1,.65),ring(-26.02,29.45,1.4),
+    ring(-25.32,30.25,2.15),ring(-24.62,30.74,3),ring(-23.98,31.04,3.55),
+    ring(-21.84,31.32,3.9),ring(-20.86,31.64,4),ring(-19.92,32.36,4.2),
+    ring(-19.12,33.54,4.5),ring(-18.52,34.95,4.8),
+    ring(-18.14,36.6,5.7),inner].reverse());
+  close(back,-32.4,true);
+  close(front,-30.55,false);
+  return finish(outer,inner);
+}
+
+// Measured on the installed powercase, in model mm. The two output faces
+// share a centreline but the face stations and six-hole circles are different.
+const pdkOutput = {
+  left: { face:261.9, pitch:44.85 },
+  right:{ face:261.8658, pitch:44.57 },
+} as const;
+
+function driveSurface(xyz:number[],faces:number[]){
+  const g=new THREE.BufferGeometry();
+  g.setAttribute("position",new THREE.Float32BufferAttribute(xyz,3));
+  g.setIndex(faces);
+  // Keep the same attribute set as the lathed stub and the cast flange.
+  const uv:number[]=[];
+  for(let i=0;i<xyz.length;i+=3)uv.push(xyz[i]/100,Math.atan2(xyz[i+1],-xyz[i+2])/(2*Math.PI)+.5);
+  g.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  return toCreasedNormals(g,Math.PI/5);
+}
+
+// WM 422855: the star and retaining ring ride on the splined shaft, not
+// the output flange. Profile dimensions and tooth count are visual estimates.
+function driveProfile(rows:Pair[],radius:(r:number,x:number,a:number,i:number)=>number){
+  const xyz:number[]=[],faces:number[]=[],n=rows.length,count=192;
+  for(let i=0;i<count;i++){
+    const a=i*2*Math.PI/count;
+    rows.forEach(([x,r],j)=>{
+      const d=radius(r,x,a,i),p=i*n+j,q=((i+1)%count)*n+j,k=(j+1)%n-j;
+      xyz.push(x,d*Math.sin(a),-d*Math.cos(a));
+      faces.push(p,q,q+k,p,q+k,p+k);
+    });
+  }
+  return driveSurface(xyz,faces);
+}
+
+// One annular cage. Leave six through-windows in the bisector plane;
+// the two rails join through the webs between consecutive balls.
+function driveCage(race:number,ball:number,phase:number){
+  const width=ball+.22,span=Math.asin(width/(race-1.25)),step=Math.PI/3;
+  const xyz:number[]=[],faces:number[]=[];
+  const quad=(p:number,q:number,r:number,s:number)=>faces.push(p,q,r,p,r,s);
+  const n=32,total=n*6,rows=8;
+  for(let i=0;i<total;i++){
+    const j=i%n,t=phase+step*(Math.floor(i/n)+.5);
+    const a=t+(j<=20?(j/10-1)*span:span+(j-20)*(step-2*span)/12);
+    const corner=THREE.MathUtils.clamp((Math.abs(j-10)-8)/2,0,1);
+    const cut=width-1.4*(1-Math.sqrt(1-corner*corner));
+    const p=i*rows,q=(i+1)%total*rows;
+    for(const [x,r] of [[-14,-.8],[-14,.8],[-cut,1.25],[cut,1.25],[14,.8],[14,-.8],[cut,-1.25],[-cut,-1.25]]){
+      xyz.push(x,(race+r)*Math.sin(a),-(race+r)*Math.cos(a));
+    }
+    for(let k=0;k<rows;k++){
+      if(j<20&&(k===2||k===6))continue;
+      const l=(k+1)%rows;
+      quad(p+k,q+k,q+l,p+l);
+    }
+    if(j<20){
+      quad(p+2,q+2,q+7,p+7);
+      quad(p+6,q+6,q+3,p+3);
+    }
+    if(j===0)quad(p+2,p+7,p+6,p+3);
+    if(j===20)quad(p+2,p+3,p+6,p+7);
+  }
+  return driveSurface(xyz,faces);
 }
 
 function rearHalfshaft(x:number,left:boolean,base:boolean,spy:boolean):RunningGroup {
   // Local +X is mirrored by installRear for the vehicle's right side.
-  // The PDK short flange meets the inboard cap 20 mm inside the CV centre.
-  const inner:XYZ=!left&&!spy ? [267.2+20,193.275,-1305.9] : [(left?125.7:127.1)+47,181,-1346];
+  // The CV mating plate is 20 mm inboard of the joint centre, not its cap tip.
+  const output=left?pdkOutput.left:pdkOutput.right;
+  const inner:XYZ=spy ? [127.1+47,181,-1346] : [output.face+20,200.6+pdkLift,-1307.4];
   const outer:XYZ=[x-125,rearY,rearZ];
   const length=new THREE.Vector3(...outer).distanceTo(new THREE.Vector3(...inner));
-  const pitch=base?43:47,rim=base?50:53.5,hole=base?5.5:5.25,start=base?41:45;
+  const pitch=spy?(base?43:47):output.pitch;
+  const rim=base?Math.max(50,pitch+7):53.5,hole=base?5.5:5.25,start=base?41:45;
+  const phase=spy?0:Math.PI/6;
   const tau=2*Math.PI;
-  const lathe=(p:Pair[])=>axisTube(inner,[inner[0]+1,inner[1],inner[2]],p);
   const bore=(s:THREE.Shape,u:number,v:number,r:number)=>s.holes.push(new THREE.Path().absarc(u,v,r,0,tau,true));
   const plate=(s:THREE.Shape,d:number,w:number,edge:number)=>cast(s,w,edge,9)
     .rotateY(Math.PI/2).translate(inner[0]+d,inner[1],inner[2]);
-  const flange=(d:number,w:number,r:number,edge:number)=>{
+  const outerRace=(trackRadius:(a:number)=>number)=>{
+    const edge=.45;
     const s=new THREE.Shape();
     for(let i=0;i<4;i++)s.absarc(0,0,rim-edge,i*tau/4,(i+1)*tau/4,false);
     const center=new THREE.Path();
-    for(let i=4;i>0;i--)center.absarc(0,0,r+edge,i*tau/4,(i-1)*tau/4,true);
-    s.holes.push(center);
-    for(let i=0;i<6;i++)bore(s,pitch*Math.cos(i*tau/6),pitch*Math.sin(i*tau/6),hole+edge);
-    return plate(s,d,w,edge);
-  };
-  const lip=pitch-3;
-  const press=(profile:Pair[])=>{
-    const g=lathe(profile),p=g.attributes.position;
-    for(let i=0;i<p.count;i++){
-      const y=p.getY(i)-inner[1],z=p.getZ(i)-inner[2],r=Math.hypot(y,z);
-      const channel=Math.pow(Math.cos(3*Math.atan2(y,-z)),6);
-      const f=1-Math.max(0,r-33)*channel*.83/Math.max(r,1);
-      p.setXYZ(i,p.getX(i),inner[1]+y*f,inner[2]+z*f);
+    for(let i=384;i>0;i--){
+      const a=tau*i/384,rad=trackRadius(a);
+      const u=rad*Math.cos(a),v=rad*Math.sin(a);
+      if(i===384)center.moveTo(u,v);else center.lineTo(u,v);
     }
-    g.computeVertexNormals();
-    return g;
+    center.closePath();
+    s.holes.push(center);
+    for(let i=0;i<6;i++)bore(s,pitch*Math.cos(phase+i*tau/6),pitch*Math.sin(phase+i*tau/6),hole+edge);
+    return plate(s,0,36,edge);
   };
-  const cap=[flange(-19,2,31,.25),press([[-47,0],[-47,24],[-46,28],[-43,31],[-37,32],
-    [-29,lip-3],[-24,lip],[-20,lip],[-20,lip-2],[-23,lip-2],[-28,lip-5],[-36,30],[-42,29],[-45,24],[-45,0]])];
-  const cup=[flange(19,2,31,.25),press([[20,lip-2],[20,lip],[24,lip],[29,lip-3],
-    [start-6,34],[start-3,33],[start+13,33],[start+13,31],[start-4,31],[start-7,32],[28,lip-5],[23,lip-2]])];
-  const joint:Shape[]=[flange(0,36,pitch-10,.45),lathe([[-18,14],[-18,18],[-14,21],[13,21],[18,18],[18,14]])];
+  const cap=[rearJointCap(pitch,phase,rim,hole).translate(...inner)];
+  const cup=[rearBootSeat(pitch,phase,rim,hole,start).translate(...inner)];
+  const axis=new THREE.Vector3(...outer).sub(new THREE.Vector3(...inner)).normalize();
+  const shaftPose=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1,0,0),axis);
+  const cagePose=new THREE.Quaternion().slerp(shaftPose,.5);
+  const onShaft=(g:Shape)=>g.applyQuaternion(shaftPose).translate(...inner);
   const ball=(pitch-31)/2,race=21+ball;
-  const cage:Pair[]=[[-16,race-1],[-16,race+1],[-13,race+2],[13,race+2],[16,race+1],[16,race-1],[13,race],[-13,race]];
-  joint.push(lathe(cage));
+  const balls=Array.from({length:6},(_,i)=>{
+    const a=phase+(i+.5)*tau/6;
+    return new THREE.Vector3(0,race*Math.sin(a),-race*Math.cos(a)).applyQuaternion(cagePose);
+  });
+  // Project ball centres onto each race. A half-angle rotation either way
+  // has the same radial projection. The two tracks open in opposite directions.
+  const track=(a:number,r:number,side:number,edge=0)=>{
+    for(const c of balls){
+      const u=c.y*Math.sin(a)-c.z*Math.cos(a),v=c.y*Math.cos(a)+c.z*Math.sin(a);
+      const h=(ball+.085+edge)**2-v*v;
+      if(u>0&&h>0)return side*Math.max(side*r,side*u+Math.sqrt(h));
+    }
+    return r;
+  };
+  // Provisional 32 teeth, shared discretization for complementary flanks.
+  const spline=(i:number)=>i%6<3?0:.75;
+  const star=driveProfile([[-17.98,14.07],[-17.98,18],[-14,22.9],[-12,23.4],
+    [12,23.4],[14,22.9],[17.98,18],[17.98,14.07]],
+    (r,_,a,i)=>r<15?r-spline(i):track(a,r,-1));
+  const joint:Shape[]=[outerRace(a=>track(a,pitch-12+.45,1,.45)),onShaft(star),
+    driveCage(race,ball,phase).applyQuaternion(cagePose).translate(...inner)];
+  for(const c of balls)joint.push(new THREE.SphereGeometry(ball,32,20).translate(c.x,c.y,c.z).translate(...inner));
   const bolts:Shape[]=[],pads:Shape[]=[];
   for(let i=0;i<6;i++){
-    const a=i*tau/6,u=pitch*Math.cos(a),v=pitch*Math.sin(a),t=a+tau/12;
+    const a=phase+i*tau/6,u=pitch*Math.cos(a),v=pitch*Math.sin(a);
     const head:XYZ=[inner[0]+23,inner[1]+v,inner[2]-u];
     bolts.push(axisTube(head,[head[0]+1,head[1],head[2]],
       [[-46.5,0],[-46.5,4.9],[0,4.9],[0,8],[8,8],[9,7],[9,4],[4,4],[4,0]]));
-    joint.push(new THREE.SphereGeometry(ball,16,10)
-      .translate(inner[0],inner[1]+race*Math.sin(t),inner[2]-race*Math.cos(t)));
     if(i%2)continue;
-    const pad=new THREE.Shape().absarc(0,0,pitch+7.7,0,tau/6,false);
-    pad.absarc(pitch/2,pitch*Math.sin(tau/6),7.7,tau/6,tau/6+Math.PI,false);
-    pad.absarc(0,0,pitch-7.7,tau/6,0,true);
-    pad.absarc(pitch,0,7.7,Math.PI,tau,false);
-    bore(pad,pitch,0,5.65);
-    bore(pad,pitch/2,pitch*Math.sin(tau/6),5.65);
-    pads.push(cast(pad,3,.25,6).rotateZ(a).rotateY(Math.PI/2).translate(inner[0]+21.5,inner[1],inner[2]));
+    pads.push(rearDrivePad(pitch).rotateZ(a).rotateY(Math.PI/2).translate(inner[0]+21.5,inner[1],inner[2]));
   }
-  const clip=new THREE.Shape().absarc(0,0,16.8,.32,Math.PI,false).absarc(0,0,16.8,Math.PI,tau-.32,false);
-  clip.lineTo(18,-5).lineTo(18,-1.2).lineTo(14,-1.2).absarc(0,0,14,-.086,-Math.PI,true).absarc(0,0,14,-Math.PI,.086,true);
+  // PET 501-005: 900.041.014.00, 28 x 1.5. Seat the open ring inside
+  // the relief at the end of the splines; its ears face the service side.
+  const gap=Math.asin(1.2/13.14);
+  const clip=new THREE.Shape().absarc(0,0,16.72,.32,Math.PI,false).absarc(0,0,16.72,Math.PI,tau-.32,false);
+  clip.lineTo(18,-5).lineTo(18,-1.2).lineTo(13.14*Math.cos(gap),-1.2)
+    .absarc(0,0,13.14,-gap,-Math.PI,true).absarc(0,0,13.14,-Math.PI,gap,true);
   clip.lineTo(18,1.2).lineTo(18,5).closePath();
-  for(const v of [-3.1,3.1])bore(clip,16,v,1);
-  const shaft=axisTube(inner,outer,[[-22,6],[-22,13],[-21,14],[start+79,14],[start+87,15.7],
-    [length-113,15.7],[length-105,14],[length,14],[length,6]]);
+  for(const v of [-3.1,3.1])bore(clip,16,v,1.08);
+  const retainer=onShaft(cast(clip,1.5,.08,24).rotateY(Math.PI/2).translate(-18.75,0,0));
+  const shaft=onShaft(driveProfile([[-22,6],[-22,13],[-21,14],[-19.56,14],[-19.56,13],
+    [-17.99,13],[-17.99,14],[18,14],[18,15],[19,15.3],[24,15.3],[26,14],
+    [start+79,14],[start+87,15.7],[length-113,15.7],[length-105,14],[length,14],[length,6]],
+    (r,x,_,i)=>r===14&&x<=18?r-spline(i):r));
   const [inBoot,inBand,inSmall]=driveBoot(inner,outer,start),[outBoot,outBand,outSmall]=driveBoot(outer,inner,23);
-  return [[[cup,steel],[[inBoot],rubber]],[[[outBand],steel]],[[bolts,steel]],[[[inBand],steel]],[[[outBoot],rubber]],
-    [[cap,iron]],[[[shaft],graphite],[driveStub(outer),steel]],[[joint,iron]],[[pads,steel]],
-    [[[inSmall,outSmall],steel]],[[[plate(clip,-18.75,1.5,.08)],steel]]];
+  return [[[cup,steel]],[[[outBand],steel]],[[bolts,steel]],[[[inBand],steel]],[[[outBoot],rubber]],
+    [[cap,iron]],[[[shaft],graphite],[driveStub(outer,axis),steel]],[[joint,iron]],[[[pads[0]],steel]],
+    [[[inSmall],steel]],[[[retainer],steel]],[[[outSmall],steel]],[[[inBoot],rubber]],
+    [[[pads[1]],steel]],[[[pads[2]],steel]]];
 }
 
 const chassisIndex=new Map<string,{key:string,right:boolean,count:number,seed?:string}>();
@@ -1628,7 +2672,7 @@ chassisNode("8_502",752);
 function chassisPart(target:string,fit:FrontFit,sku?:string){
   const {key,right,seed}=chassisIndex.get(target)!;
   if(sku&&sku!=="981-"+seed)return;
-  const spy=fit.version==="spyder",pr=spy?"X73":fit.pasm?"475":"029";
+  const spy=fit.version==="spyder",pr=suspensionPr(fit);
   const sheet=key.endsWith("_502")?"502-000":key.endsWith("_5013")?"501-003":"501-001";
   const side=right?"右":"左";
   const row=(n:number,name:string,oem:string,alternate="")=>({
@@ -1646,18 +2690,19 @@ function chassisPart(target:string,fit:FrontFit,sku?:string){
     case "9_5011":return row(spy?20:21,side+"后横摆臂","981.331.053.00");
     case "0_5013":{
       if(spy)return row(1,"后稳定杆","981.333.705.70","X73");
+      if(pr==="X73")return row(1,"后稳定杆","981.333.703.14",pr);
       if(!fit.pasm)return row(1,"后稳定杆","981.333.703.11","029");
       const spec=rearBrakeSpec(fit);
       const suffix=spec==="009"?"10":spec==="008"?"12":null;
-      return row(1,"后稳定杆","","475 · 219：981.333.703.11；220："+(suffix?"981.333.703."+suffix:"待核对 008 / 009"));
+      return row(1,"后稳定杆","",pr+" · 219：981.333.703.11；220："+(suffix?"981.333.703."+suffix:"待核对 008 / 009"));
     }
     case "1_5013":return row(5,side+"后稳定杆连接杆",right?"997.343.070.04":"997.343.069.04");
     case "2_5013":return row(3,side+"后稳定杆卡圈","996.333.777.01");
     case "3_5013":return row(2,side+"后稳定杆支撑座",spy?"997.333.792.90":"996.333.792.27");
-    case "0_502":return row(spy?10:6,side+"后螺旋弹簧 · "+pr,spy?"981.333.980.09":fit.pasm?"981.333.531.08":"981.333.531.17");
+    case "0_502":return row(spy?10:6,side+"后螺旋弹簧 · "+pr,spy?"981.333.980.09":pr==="X73"?"981.333.980.10":fit.pasm?"981.333.531.08":"981.333.531.17");
     case "1_502":return row(spy?9:7,side+"后减振器防尘罩","981.333.505.00");
     case "3_502":return row(spy?4:2,side+"后减振器顶座","981.333.059.01");
-    case "4_502":return row(1,side+"后减振器 · "+pr,spy?"981.333.980.17":fit.pasm?"981.333.045.18":"981.333.041.13");
+    case "4_502":return row(1,side+"后减振器 · "+pr,pr==="X73"?"981.333.980.17":fit.pasm?"981.333.045.18":"981.333.041.13");
     case "5_502":return row(spy?6:4,side+"后弹簧定心环","","按弹簧单条色标选择：黄标 3 mm：981.333.509.00；蓝标 6 mm：981.333.509.01");
     case "6_502":return row(spy?7:3,side+"后弹簧座",spy?"981.333.504.01":"987.333.504.00");
     case "7_502":return row(8,side+"后辅助弹簧","987.333.301.00");
@@ -1689,10 +2734,14 @@ const railSeats:Pair[]=[[210,-1405],[229,-1362],[289,-1226],[323,-1149]];
 const diagonalEnd:Pair=[485,-820];
 const plateSeat:Pair=[183,-1163];
 
-function supportPlate(){
+const plateShoulder:Pair[]=[[180,-1324],[169,-1257],[207,-1253],
+  [195,-1154],[182,-1123],[164,-1113],[145,-1116],[38,-1211],[17,-1225]];
+const cradleShoulder:Pair[]=[[232,-1312],[224,-1252],[205,-1196],
+  [194,-1150],[170,-1149],[146,-1183],[112,-1194],[63,-1234],[22,-1241]];
+
+function supportPlate(cradle=false){
   const half:Pair[]=[[34,-1660],[55,-1654],[74,-1632],[179,-1500],[207,-1455],
-    [250,-1363],[248,-1354],[180,-1324],[169,-1257],[207,-1253],
-    [195,-1154],[182,-1123],[164,-1113],[145,-1116],[38,-1211],[17,-1225]];
+    [250,-1363],[248,-1354],...(cradle?cradleShoulder:plateShoulder)];
   const skin=outline([...half,...half.slice().reverse().map(([x,z]):Pair=>[-x,z])],12);
   const parts:Shape[]=[];
   const hole=(x:number,z:number,r:number)=>skin.holes.push(new THREE.Path().absarc(x,z,r,0,2*Math.PI,true));
@@ -1724,11 +2773,14 @@ function supportPlate(){
   draw([[-65,-1366],[-44,-1396],[44,-1396],[65,-1366],[59,-1346],[23,-1326],
     [-23,-1326],[-59,-1346]],20,.15,.19,9);
   for(const s of [-1,1]){
-    const shoulder:Pair[]=[[246,-1358],[230,-1333],[201,-1310],[187,-1282],[189,-1267],
+    const shoulder:Pair[]=cradle?[[246,-1358],[227,-1304],[222,-1252],[215,-1232],
+      [191,-1220],[206,-1262],[213,-1311]]:[[246,-1358],[230,-1333],[201,-1310],[187,-1282],[189,-1267],
       [207,-1250],[162,-1250],[174,-1331]];
     parts.push(deck(shoulder.map(([x,z])=>[s*x,z]),48,7,[],8,1.35));
-    draw([[s*43,-1290],[s*104,-1346],[s*140,-1346],[s*166,-1321],[s*144,-1212],
-      [s*116,-1206],[s*44,-1267]],25,.14,.16,9);
+    const cutout:Pair[]=cradle?[[53,-1301],[86,-1351],[157,-1365],[208,-1344],
+      [188,-1251],[159,-1216],[121,-1225],[67,-1270]]:[[43,-1290],[104,-1346],[140,-1346],
+      [166,-1321],[144,-1212],[116,-1206],[44,-1267]];
+    draw(cutout.map(([x,z])=>[s*x,z]),cradle?31:25,.14,.16,9);
     for(const [x,z] of railSeats.slice(0,2))hole(s*x,z,6.4);
     hole(s*plateSeat[0],plateSeat[1],6.4);
     hole(s*34,-1580,5.8);
@@ -1740,13 +2792,17 @@ function supportPlate(){
   return parts;
 }
 
-function rearVee(){
-  const strip=deck([[-390,-1635],[-340,-1635],[-62,-1594],[62,-1594],[340,-1635],[390,-1635],
+function rearVee(pdk:boolean){
+  // Keep both mounting pads. Delay the upsweep until clear of the PDK pan;
+  // split the long triangular spans before bending, not just their endpoints.
+  const blank=deck([[-390,-1635],[-340,-1635],[-62,-1594],[62,-1594],[340,-1635],[390,-1635],
     [390,-1607],[340,-1607],[62,-1566],[-62,-1566],[-340,-1607],[-390,-1607]],50,8,
     [[-374,-1621,5.4],[-34,-1580,5.4],[34,-1580,5.4],[374,-1621,5.4]],10,1);
+  const strip=pdk?new TessellateModifier(36,10).modify(blank):blank;
+  const knee=pdk?171:62;
   const p=strip.attributes.position;
   for(let i=0;i<p.count;i++){
-    const t=THREE.MathUtils.clamp((Math.abs(p.getX(i))-62)/278,0,1);
+    const t=THREE.MathUtils.clamp((Math.abs(p.getX(i))-knee)/(340-knee),0,1);
     p.setY(i,p.getY(i)+146*t);
   }
   strip.computeVertexNormals();
@@ -1825,6 +2881,17 @@ function supportRail(){
 }
 
 const forkEye:XYZ=[547,47,-733],forkSeat:XYZ=[600,107,rearZ];
+function radiusArmRotation(side:number){
+  return new THREE.Matrix4().makeRotationX(.356).multiply(new THREE.Matrix4().makeRotationY(side*.112));
+}
+function radiusArmBasis(basis:THREE.Matrix4,right:boolean){
+  const [x,y,z]=forkSeat,side=right?-1:1;
+  const pivot=new THREE.Vector3(side*x,y,z).multiplyScalar(.001);
+  const inverse=radiusArmRotation(side);
+  inverse.setPosition(pivot.clone().sub(pivot.clone().applyMatrix4(inverse)));
+  return inverse.multiply(basis);
+}
+
 function armPoint(z:number):Pair{
   const t=THREE.MathUtils.clamp((z-rearZ)/(forkEye[2]-rearZ),0,1);
   return [THREE.MathUtils.lerp(forkSeat[0],forkEye[0],t),THREE.MathUtils.lerp(forkSeat[1],forkEye[1],t)];
@@ -1834,48 +2901,247 @@ function armHeight(d:number){
   return 24-13*d/(forkEye[2]-rearZ);
 }
 
-function radiusArm():Finish[]{
+function sportArmTip(g:Shape){
+  const p=g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const z=p.getZ(i),step=THREE.MathUtils.smoothstep;
+    const t=step(z,-1000,-775),bow=step(z,-993,-914)*(1-step(z,-914,-783));
+    const neck=step(z,-868,-818)*(1-step(z,-797,-766));
+    p.setXYZ(i,p.getX(i)+26.1*t-8.5*neck,p.getY(i)-52.6*t-21.2*bow+5.4*neck,z+58.7*t);
+  }
+  g.computeVertexNormals();
+}
+
+function armFlange(stations:Pair[]){
+  const start=stations[0][0]-1,end=stations[stations.length-1][0]+1;
+  const section=outline([[-10,-2.4],[10,-2.4],[10,2.4],[-10,2.4]],1);
+  const g=new THREE.ExtrudeGeometry(section,{depth:end-start,steps:160,curveSegments:3,bevelEnabled:false});
+  const p=g.attributes.position,step=THREE.MathUtils.smoothstep;
+  for(let i=0;i<p.count;i++){
+    const d=p.getZ(i)+start,z=forkSeat[2]+d;
+    let j=1;
+    while(j<stations.length-1&&d>stations[j][0])j++;
+    const [a,w]=stations[j-1],[b,v]=stations[j];
+    const width=THREE.MathUtils.lerp(w,v,THREE.MathUtils.clamp((d-a)/(b-a),0,1))+1;
+    const heel=step(z,-798,-792)*(1-step(z,-790,-786));
+    const seat=step(z,-783,-777)*(1-step(z,-771,-761));
+    const lip=2.45*heel+seat-1.5*step(z,-819,-807)*(1-step(z,-801,-796))
+      +4.5*step(z,-856,-837)*(1-step(z,-835,-828));
+    const x=p.getX(i)/10,edge=(1-x)*.5;
+    const shoulder=step(z,-789,-778)*(1-step(z,-773,-762));
+    const rise=edge*(3.85*heel-3*seat)+(1-edge)*1.9*shoulder;
+    p.setXYZ(i,x*width-edge*lip,p.getY(i)+rise,d);
+  }
+  return g;
+}
+
+// 501-001 #25. The unmodified source is in scan space, in metres.
+// Convert the measured eye centre and orthonormal scan axes to a single pose.
+function radiusPose(){
+  const seat=new THREE.Vector3(...forkSeat);
+  const axis=new THREE.Vector3(0,1,0).applyMatrix4(radiusArmRotation(1));
+  // A straight arm cannot reach both old points with a vertical fork.
+  // Keep the fork coaxial with #21, projecting the eye into its normal plane.
+  const along=seat.clone().sub(new THREE.Vector3(573.1,-5.6,-674.3)).projectOnPlane(axis);
+  const eye=seat.sub(along);
+  const scale=along.length()/0.248;
+  along.normalize();
+  const normal=along.clone().cross(axis);
+  const sourceX=new THREE.Vector3(-0.0858978698754,-0.106273454607,0.990619759947).normalize();
+  const sourceY=new THREE.Vector3(0.0942964183768,0.988964107017,0.114272396117).projectOnPlane(sourceX).normalize();
+  const scan=new THREE.Matrix4().makeBasis(sourceX,sourceY,sourceX.clone().cross(sourceY))
+    .setPosition(new THREE.Vector3(0.0565391161749,0.119601604878,-0.431847574474));
+  const pose=new THREE.Matrix4().makeBasis(along,axis,normal).setPosition(eye)
+    .scale(new THREE.Vector3().setScalar(scale)).multiply(scan.invert());
+  return {pose,axis,eye,scale};
+}
+
+// PET 501-001 #21 / #25, WM 421119. The M14 joint uses the measured
+// middle-sleeve faces in the fitted #21 mesh, not the vertical nominal axis.
+// Dimensions below are mesh datums in mm, not factory tolerances.
+const middleJoint={
+  centre:new THREE.Vector3(599.99838,107.03491,-1240.78868),
+  axis:new THREE.Vector3(-.14664706,.989188739,-.000527166).normalize(),
+  halfWidth:26.56477,
+  boreRadius:7.2
+};
+
+// #5 front eccentric ears: section centres on the installed, locked mesh.
+// The small axial bias and uniform fit are from the clear envelope between
+// the two angled walls. Never propagate this correction into the #8 datum.
+const lowerStudRoot=new THREE.Vector3(661.91884,156.47117,-1238.28760);
+const innerSleeveAxis=new THREE.Vector3(-.02819498,-.0036471,.99959579).normalize();
+function rearWishboneFit(lift:number){
+  const rear=new THREE.Vector3(440.9539,49.9338,-1272);
+  const front=new THREE.Vector3(447.4066,49.3208,-1196);
+  const axis=front.clone().sub(rear).normalize();
+  const at=rear.lerp(front,.5).addScaledVector(axis,3.17);
+  at.y+=lift;
+  const pivot=new THREE.Vector3(...sportLowerSeat);
+  const turn=new THREE.Quaternion().setFromUnitVectors(innerSleeveAxis,axis);
+  const scale=.932;
+  // Swing #21 about the raised eccentric, holding the ball root at its
+  // previous height. Project the pivot-to-ball vector into the swing plane.
+  const lever=lowerStudRoot.clone().sub(pivot).multiplyScalar(scale).applyQuaternion(turn).projectOnPlane(axis);
+  const tangent=axis.clone().cross(lever).y;
+  const angle=Math.asin((lever.y-lift)/Math.hypot(lever.y,tangent))-Math.atan2(lever.y,tangent);
+  turn.premultiply(new THREE.Quaternion().setFromAxisAngle(axis,angle));
+  const pose=new THREE.Matrix4().compose(at,turn,new THREE.Vector3().setScalar(scale))
+    .multiply(new THREE.Matrix4().makeTranslation(-pivot.x,-pivot.y,-pivot.z));
+  const centre=middleJoint.centre.clone().applyMatrix4(pose);
+  const normal=middleJoint.axis.clone().applyQuaternion(turn);
+
+  // #25 and #26 are installed through radiusArmBasis. Solve in that frame,
+  // keeping the body-side eye fixed while the fork follows the middle sleeve.
+  const {eye}=radiusPose();
+  const seat=new THREE.Vector3(...forkSeat);
+  const rotation=radiusArmRotation(1);
+  const from=seat.clone().sub(eye);
+  const to=centre.sub(seat).applyMatrix4(rotation).add(from);
+  const ratio=to.length()/from.length();
+  const swing=new THREE.Quaternion().setFromUnitVectors(from.normalize(),to.normalize());
+  const guide=new THREE.Matrix4().compose(eye,swing,new THREE.Vector3().setScalar(ratio))
+    .multiply(new THREE.Matrix4().makeTranslation(-eye.x,-eye.y,-eye.z));
+  const forkAxis=normal.transformDirection(rotation).applyQuaternion(swing.clone().invert());
+  return {pose,scale,guide,forkAxis,ratio};
+}
+
+type WishboneFit=ReturnType<typeof rearWishboneFit>;
+
+function fitRadiusFork(casting:Shape,axis:THREE.Vector3,fit?:WishboneFit){
+  // radiusArmBasis undoes this rotation about forkSeat upon installation.
+  const rotation=radiusArmRotation(1);
+  const seat=new THREE.Vector3(...forkSeat);
+  const target=fit?seat:middleJoint.centre.clone().sub(seat).applyMatrix4(rotation).add(seat);
+  const normal=fit?.forkAxis??middleJoint.axis.clone().transformDirection(rotation);
+  const turn=new THREE.Quaternion().setFromUnitVectors(axis,normal);
+  const local=rotation.clone().invert();
+  const v=casting.attributes.position;
+  const point=new THREE.Vector3(),offset=new THREE.Vector3();
+  // The scanned 39.591 mm throat overlaps the 53.130 mm sleeve. Move
+  // each drilled lug as a unit and blend only the cast root into the shank.
+  const ratio=fit?.ratio??1;
+  const opening=(middleJoint.halfWidth*(fit?.scale??1)+.02-19.7955)/ratio;
+  for(let i=0;i<v.count;i++){
+    point.fromBufferAttribute(v,i);
+    offset.copy(point).sub(seat).applyMatrix4(local);
+    if(offset.z>=64)continue;
+    const weight=1-THREE.MathUtils.smoothstep(offset.z,34,64);
+    const side=THREE.MathUtils.clamp(offset.y/8,-1,1);
+    // Cancel the guide scale at the two drilled ears so the M14 bores
+    // retain their original diameter and the lugs remain rigid.
+    offset.copy(point).sub(seat).divideScalar(ratio).addScaledVector(axis,side*opening).applyQuaternion(turn).add(target);
+    point.lerp(offset,weight);
+    v.setXYZ(i,point.x,point.y,point.z);
+  }
+  casting.computeVertexNormals();
+}
+
+function fittedRadiusArm(source:THREE.Object3D|undefined,hasLower:boolean,fit?:WishboneFit):Finish[]{
+  const body=source?.getObjectByName("PART_007_1");
+  const bush=source?.getObjectByName("PART_007_2");
+  const sleeve=source?.getObjectByName("PART_007_3");
+  if(!(body instanceof THREE.Mesh && bush instanceof THREE.Mesh && sleeve instanceof THREE.Mesh))
+    return radiusArm(true);
+  const {pose,axis}=radiusPose();
+  const part=(m:THREE.Mesh)=>m.geometry.clone().applyMatrix4(pose);
+  const casting=part(body);
+  if(hasLower)fitRadiusFork(casting,axis,fit);
+  if(fit){
+    casting.applyMatrix4(fit.guide);
+    pose.premultiply(fit.guide);
+  }
+  // PET #24 is separate hardware, not part of the fork casting.
+  return [[[casting],alloy],[[part(bush)],rubber],[[part(sleeve)],steel]];
+}
+
+function radiusArm(cradle=false,aligned=false):Finish[]{
   const [x,y,z]=forkSeat,[ex,ey,ez]=forkEye;
   const length=ez-z;
-  const stations:Pair[]=[[45,15],[112,13],[251,11],[392,10],[length-21,13]];
+  const stations:Pair[]=cradle?[[45,15],[112,13],[251,11],[312,11],[349,8.5],[386,10],[421,10],[446,10],[465,9],[length-16.6,9]]:
+    [[aligned?49:45,15],[112,13],[251,11],[392,10],[length-21,13]];
   const web=stations.map(([d]):Pair=>[d,armHeight(d)-1.5]);
   const spine=pierced([...web,...web.map(([d,h]):Pair=>[d,-h]).reverse()],
     [[[61,-12],[119,-9],[119,9],[61,12]]],9,9,1).rotateY(-Math.PI/2);
   const castings:Shape[]=[spine];
   for(const s of [-1,1]){
     const flange=stations.map(([d,w]):Pair=>[w,d]);
-    const lip=deck([...flange,...flange.map(([w,d]):Pair=>[-w,d]).reverse()],0,4.8,[],4,1);
+    const lip=cradle&&s>0?armFlange(stations):
+      deck([...flange,...flange.map(([w,d]):Pair=>[-w,d]).reverse()],0,4.8,[],4,1);
     const p=lip.attributes.position;
     for(let i=0;i<p.count;i++)p.setY(i,p.getY(i)+s*(armHeight(p.getZ(i))-2.4));
     castings.push(lip);
   }
+  const refine=cradle?new TessellateModifier(28,16):null,step=THREE.MathUtils.smoothstep;
   for(const g of castings){
+    if(refine){
+      const mesh=mergeVertices(g===castings[2]?g:refine.modify(g),.00001);
+      g.setIndex(mesh.index);
+      for(const key of ["position","normal","uv"])g.setAttribute(key,mesh.getAttribute(key));
+      g.clearGroups();
+    }
     const p=g.attributes.position;
     for(let i=0;i<p.count;i++){
       const depth=z+p.getZ(i),[cx,cy]=armPoint(depth);
-      p.setXYZ(i,p.getX(i)+cx,p.getY(i)+cy,depth);
+      const rib=cradle?step(depth,-942,-897)*(1-step(depth,-868,-800)):0;
+      const waist=cradle?step(depth,-809,-786)*(1-step(depth,-775,-752)):0;
+      p.setXYZ(i,p.getX(i)+cx,p.getY(i)*(1+.215*rib-.23*waist)+cy,depth);
     }
     g.computeVertexNormals();
   }
+  const cheeks:Shape[]=[];
   for(const s of [-1,1]){
     const ear=deck([[x-21,z+62],[x-16,z+13],[x-16,z-8],[x-9,z-16],[x+9,z-16],
       [x+16,z-8],[x+16,z+11],[x+9,z+62]],y+s*22,8,[[x,z,7.35]],10,1.05);
-    const p=ear.attributes.position;
+    const cheek=aligned?new TessellateModifier(11,8).modify(ear):ear;
+    const p=cheek.attributes.position;
     for(let i=0;i<p.count;i++){
       const u=THREE.MathUtils.smoothstep(p.getZ(i)-z,35,62);
       p.setY(i,p.getY(i)-u*(7+s*1.5));
     }
-    ear.computeVertexNormals();
-    castings.push(ear);
+    cheek.computeVertexNormals();
+    cheeks.push(cheek);
   }
-  castings.push(bush(ex,ey-4.5,ez,24,15,25),bush(ex,ey+12,ez,16.5,15,8));
+  castings.push(...cheeks);
+  const sleeve=cradle?axisTube([ex,ey,ez],[ex,ey+1,ez],[
+    [-28.3,15],[-28.3,15.6],[-22,17.5],[7,17.5],[8,16.5],[8,15]]):bush(ex,ey-4.5,ez,24,15,25);
+  castings.push(sleeve,bush(ex,ey+12,ez,16.5,15,8));
+  if(cradle){
+    const rim=sleeve.attributes.position;
+    for(let i=0;i<rim.count;i++){
+      const inset=THREE.MathUtils.smoothstep(ex-rim.getX(i),8,17);
+      const bevel=1-THREE.MathUtils.smoothstep(rim.getY(i)-ey,-28,-14);
+      rim.setY(i,rim.getY(i)+6.9*inset*bevel);
+    }
+    sleeve.computeVertexNormals();
+    const gusset=outline([[-16,-26.7],[-21.5,-24],[-31,-7],[-27,-4],[-16,-7]],2);
+    castings.push(cast(gusset,14,.6).rotateY(-Math.PI/2).translate(ex,ey,ez));
+  }
   const pin=[between([x,y-26,z],[x,y+26,z],6.9),bush(ex,ey,ez,9,6,41)];
-  return [[castings,alloy],[[bush(ex,ey,ez,15,9,32)],rubber],[pin,steel]];
+  const seal=bush(ex,ey,ez,15,9,32);
+  if(cradle)for(const g of [...castings,seal,...pin])sportArmTip(g);
+  if(aligned){
+    // The body-side mount sets the arm angle, not the fork's through axis.
+    // Keep the fork square through the transverse arm, then blend into the shank.
+    const rotation=radiusArmRotation(1);
+    const pivot=new THREE.Vector3(x,y,z),v=new THREE.Vector3(),q=new THREE.Vector3();
+    for(const g of [...cheeks,pin[0]]){
+      const p=g.attributes.position;
+      for(let i=0;i<p.count;i++){
+        v.fromBufferAttribute(p,i);
+        q.copy(v).sub(pivot).applyMatrix4(rotation).add(pivot);
+        v.lerp(q,1-THREE.MathUtils.smoothstep(v.z-z,46,61));
+        p.setXYZ(i,v.x,v.y,v.z);
+      }
+      g.computeVertexNormals();
+    }
+  }
+  return [[castings,alloy],[[seal],rubber],[pin,steel]];
 }
 
 // 501-001 #1: the slotted sill sits on the front plate seam. Only the ears rise to the side members.
 const beamEar:XYZ=[299,285,-1186];
-function rearCrossmember(){
+function rearCrossmember(cradle=false){
   const [ex,ey,ez]=beamEar;
   const foot:Pair[]=[[0,-1182],[174,-1182],[217,-1191],[258,-1228],[281,-1244],
     [302,-1240],[306,-1224],[299,-1192],[306,-1171],[335,-1163],[341,-1148],[333,-1132],
@@ -1907,7 +3173,8 @@ function rearCrossmember(){
   for(const z of [-17,17])parts.push(cast(wall,4,.7,5).translate(0,0,z).applyMatrix4(lean));
   const lid=outline([[-96,-19],[96,-19],[96,19],[-96,19]],2);
   for(const s of sides){
-    lid.holes.push(outline([[s*3,-8],[s*84,-8],[s*84,8],[s*3,8]],9));
+    const slot=cradle?10:8;
+    lid.holes.push(outline([[s*3,-slot],[s*84,-slot],[s*84,slot],[s*3,slot]],9));
     const path=top.slice(1,9).map(([x,y]):Pair=>[s*x,y]);
     const returnEdge=path.map(([x,y]):Pair=>[x,y-4]).reverse();
     parts.push(cast(outline([...path,...returnEdge],8),34,.7).applyMatrix4(lean));
@@ -1919,31 +3186,455 @@ function rearCrossmember(){
   return parts;
 }
 
-function rearFrame():Chassis {
-  return {"0_5011":[[supportPlate(),steel]],"2_5011":[[rearCrossmember(),alloy]],"3_5011":[[rearVee(),steel]]};
+function rearCradleChannel(){
+  const half:Pair[]=[[0,-1558],[137,-1558],[189,-1555],[221,-1535],[302,-1521],
+    [327,-1521],[327,-1476],[208,-1476],[148,-1482],[0,-1482]];
+  const rail=outline([...half,...half.slice(1,-1).reverse().map(([x,z]):Pair=>[-x,z])],12);
+  const parts:Shape[]=[];
+  for(const s of [-1,1]){
+    rail.holes.push(outline([[s*98,-1543],[s*147,-1543],[s*147,-1513],[s*98,-1513]],11));
+    rail.holes.push(new THREE.Path().absarc(s*274,-1496,6,0,2*Math.PI,true),
+      new THREE.Path().absarc(s*205,-1525,6,0,2*Math.PI,true));
+    parts.push(bush(s*274,83,-1496,11,5.8,32),bush(s*77,68,-1518,13,6,60),
+      cast(outline([[s*2,95],[s*134,95],[s*153,102],[s*146,111],[s*2,111]],4),4,.65)
+        .translate(0,0,-1485),
+      bush(s*205,74,-1525,10,6,45));
+  }
+  parts.push(cast(rail,6,1.1,8).rotateX(Math.PI/2).translate(0,97,0),
+    deck([[-142,-1556],[142,-1556],[140,-1551],[-140,-1551]],103,13,[],2,.8));
+  return parts;
 }
 
-function lowerCasting(hx:number,casting:Shape[],pins:Shape[],seals:Shape[]):Finish[]{
+function rearCradlePlate(){
+  const half:Pair[]=[[0,-1740],[72,-1740],[108,-1727],[120,-1680],[156,-1676],
+    [208,-1671],[239,-1663],[297,-1668],[376,-1682],[401,-1663],[398,-1639],
+    [380,-1615],[295,-1593],[263,-1572],[250,-1547],[255,-1503],[226,-1470],
+    [186,-1489],[161,-1535],[144,-1561],[117,-1574],[77,-1560],[0,-1560]];
+  const edge=half.slice(1,-1).reverse().map(([x,z]):Pair=>[-x,z]);
+  const skin=outline([...half,...edge],17),parts:Shape[]=[];
+  for(const s of [-1,1]){
+    for(const [x,z,r] of [[34,-1580,6],[67,-1712,6],[142,-1656,6],[205,-1525,6],[368,-1659,8]])
+      skin.holes.push(new THREE.Path().absarc(s*x,z,r+1,0,2*Math.PI,true));
+    const slot=(points:Pair[],r:number)=>skin.holes.push(outline(points.map(([x,z])=>[s*x,z]),r));
+    slot([[268,-1643],[302,-1643],[302,-1632],[268,-1632]],4);
+    slot([[317,-1658],[338,-1658],[338,-1642],[317,-1642]],3);
+    slot([[157,-1598],[185,-1581],[208,-1578],[220,-1592],[189,-1607]],9);
+    slot([[225,-1648],[246,-1649],[250,-1637],[226,-1634]],5);
+    const swage=(path:Pair[],width:number,height:number)=>{
+      const rail=new THREE.CatmullRomCurve3(path.map(([x,z])=>new THREE.Vector3(s*x,42,z)));
+      const profile=outline([[-width,0],[-width*.65,height*.3],[-width*.42,height],
+        [width*.42,height],[width*.65,height*.3],[width,0],[width,-2],[-width,-2]],1.6);
+      const steps=path.length*5;
+      const g=new THREE.ExtrudeGeometry(profile,{steps,depth:1,bevelEnabled:false,curveSegments:3});
+      const centers=rail.getSpacedPoints(steps);
+      const tangents=centers.map((_,i)=>rail.getTangentAt(i/steps));
+      const p=g.attributes.position;
+      for(let i=0;i<p.count;i++){
+        const u=p.getX(i),v=p.getY(i),j=Math.round(p.getZ(i)*steps);
+        const a=centers[j],b=tangents[j];
+        p.setXYZ(i,a.x+u*b.z,a.y+v,a.z-u*b.x);
+      }
+      return g;
+    };
+    parts.push(bush(s*368,46,-1659,15,8,12),bush(s*205,46,-1525,12,6,12),
+      swage([[41,-1595],[92,-1616],[151,-1622],[213,-1619],[266,-1623],[345,-1634],[371,-1635]],5,5),
+      swage([[25,-1728],[82,-1720],[106,-1688],[120,-1676],[141,-1670],[170,-1666],[204,-1660],[237,-1656],[307,-1660]],4,6),
+      swage([[135,-1582],[154,-1572],[191,-1542],[220,-1547],[230,-1579],[227,-1607]],5,10),
+      swage([[239,-1551],[246,-1577],[282,-1601],[330,-1613],[371,-1625]],5,9));
+  }
+  parts.push(cast(skin,6,1,8).rotateX(Math.PI/2).translate(0,39,0));
+  const step=THREE.MathUtils.smoothstep;
+  for(const g of parts){
+    const p=g.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const x=Math.abs(p.getX(i)),z=p.getZ(i);
+      const lip=8*step(x,255,331)*step(z,-1639,-1595);
+      const rise=10*step(x,121,170)*step(z,-1600,-1530)*step(Math.hypot(x-205,z+1525),16,45);
+      const taper=step(x,217,277)*(1-step(x,337,398))*step(z,-1635,-1585);
+      p.setXYZ(i,p.getX(i),p.getY(i)+lip+rise,z-4*taper);
+    }
+    g.computeVertexNormals();
+  }
+  return parts;
+}
+
+function rearCradleBrace(){
+  const parts:Shape[]=[deck([[-93,-1730],[93,-1730],[93,-1694],[-93,-1694]],72,10,
+    [[-67,-1712,6],[67,-1712,6]],12,1)];
+  for(const side of [-1,1]){
+    const tip=side>0?308.9:311;
+    const profile:Pair[]=[[75,72],[91,80],[138,119],[308,263],[364,tip-6],[382,tip],[410,tip]];
+    const path=profile.map(([x,y]):XYZ=>[side*x,y,-1712+87*THREE.MathUtils.smoothstep(x,77,417)]);
+    for(const dz of [-12,12])parts.push(pipe(path.map(([x,y,z])=>[x,y,z+dz]),5));
+    for(let i=1;i<path.length;i++){
+      const a=new THREE.Vector3(...path[i-1]),b=new THREE.Vector3(...path[i]);
+      const delta=b.clone().sub(a);
+      parts.push(new THREE.BoxGeometry(delta.length()+3,10,25)
+        .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1,0,0),delta.normalize()))
+        .translate(...a.lerp(b,.5).toArray()));
+    }
+    parts.push(bush(side*421,tip,side>0?-1625.3:-1623.9,17,6,11),bush(side*67,55,-1712,13,6,26),
+      bush(side*67,65,-1712,17,6,9));
+  }
+  return parts;
+}
+
+function rearBridgeShape(parts:Shape[],side=false){
+  for(const g of parts){
+    const p=g.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+      const k=THREE.MathUtils.clamp((y-97)/192,0,1);
+      const crown=1-THREE.MathUtils.smoothstep(Math.abs(x),110,185);
+      const rise=side?0:(18+3*crown)*THREE.MathUtils.smoothstep(y,50,94)*(1-k);
+      p.setXYZ(i,x+Math.sign(x)*(side?85.6:100)*k,y+rise,z+(side?101.2:51)*k);
+    }
+    g.computeVertexNormals();
+  }
+  return parts;
+}
+
+function rearTower(){
+  const [x,y,z]=pdkSeat;
+  const wall=mountFace([[-86,0],[-51,0],[-30,-26],[-22,-60],[22,-60],[30,-26],[51,0],[86,0],[83,-17],[44,-42],[33,-73],[43,-130],
+    [8,-173],[-54,-186],[-79,-151],[-53,-107],[-48,-68],[-79,-35]],x,13,[],9,1)
+    .translate(0,y-8,z);
+  const flange:Pair[]=[[-54,-49],[-22,-77],[11,-82],[23,-78],[66,-17],
+    [76,50],[69,70],[42,75],[-12,83],[-54,46],[-55,0]];
+  const parts:Shape[]=[wall,deck(flange.map(([u,v])=>[x+u,z+v]),y-5,10,
+    [[x,z,43],[x,z+lugPitch,4.5],[x,z-lugPitch,4.5],[x+62,z+53,5.5]],9,1)];
+  const web:Pair[]=[[-34,-9],[69,-9],[59,-31],[21,-66],[-22,-85],[-42,-41]];
+  parts.push(mountFace(web,x+52,9,[],7,1).translate(0,y,z),
+    bush(x+62,y-13,z+53,11,5.5,20));
+  for(const v of [-25,13,53]){
+    const fin=outline([[19,-8],[v<0?56:72,-8],[v<0?56:71,-16],[51,-46],[22,-67]],4);
+    parts.push(cast(fin,5,.8).translate(x,y,z+v));
+  }
+  for(const s of [-1,1]){
+    const a=z+s*68;
+    parts.push(bush(x,y-14,a,13,4.5,20),bush(x,y+5,a,8,4,8),
+      mountFace([[-68,-5],[-30,-5],[-16,-52],[-27,-108],[-49,-120],[-38,-58]],x,41,[],6,.8)
+        .scale(1,1,s).translate(0,y,z));
+    if(s<0)reverseWinding(parts[parts.length-1]);
+  }
+  const leg=outline([[x+35,y-32],[x+60,y-31],[x+50,y-87],[x+33,y-116],
+    [x+31,y-184],[x+9,y-197],[x+7,y-111]],10);
+  parts.push(cast(leg,26,1.5).translate(0,0,z-48),
+    mountFace([[-76,-8],[-55,-8],[-32,-65],[-46,-113],[-52,-184],
+    [-75,-198],[-87,-165],[-76,-107],[-63,-68]],x+11,18,[],6,1).translate(0,y,z));
+  return parts;
+}
+
+// WM 4X00IN p.1067: tyre contact plane to the underside of #9 BETWEEN
+// the ribs at the wishbone mount. At the original #8 pose the web is at
+// Y=7.195 mm; the viewer's 20" rear tread reaches Y=-96.627 mm.
+// wheelSizer adds 0.55 mm of radius per inch down (265/35 → 40 → 45).
+function rearSupportLift(fit:FrontFit){
+  const {inch}=wheels[wheelCode(fit)??"423"];
+  const pr=suspensionPr(fit);
+  const height=(inch===20?163:164)-(pr==="475"?10:pr==="X73"?20:0);
+  const groundY=-96.627-(20-inch)*.55;
+  return groundY+height-7.195;
+}
+
+type RearSupports={plate?:Shape,diagonal?:Shape,vee?:Shape,crossmember?:Shape,sideMember?:Shape};
+
+// PET 501-001 #8 retains its saved orientation. The two #21 sleeve centres
+// are 161.0062 mm apart in the same assembly. Use their ratio on all axes.
+function rearPlateGeometry(lift:number,source?:THREE.Object3D,diagonal?:THREE.Object3D,vee?:THREE.Object3D,crossmember?:THREE.Object3D,sideMember?:THREE.Object3D):RearSupports{
+  const plate=source?.getObjectByName("P08_PART_001");
+  if(!(plate instanceof THREE.Mesh)||!plate.geometry.index)return {};
+  plate.updateWorldMatrix(true,false);
+  const span=new THREE.Vector3(...forkSeat).distanceTo(new THREE.Vector3(...sportLowerSeat));
+  const mm=1000*span/161.0062;
+  // Shift the common #8 datum 95 mm rearward to clear the engine with
+  // #1 and both #5 castings. #9 and #12 follow without changing bore spacing.
+  const pose=new THREE.Matrix4().makeScale(mm,mm,mm).multiply(plate.matrixWorld);
+  pose.setPosition(0,27.2+lift,-1184);
+  // #12 and #8 both have a 44 mm pitch. Turn the arms forward and keep
+  // the centre holes at x=±22, z=-495. The lower flange clears the raised lip.
+  const brace=vee?.getObjectByName("P12_PART_005");
+  const seat=new THREE.Matrix4().makeRotationY(Math.PI).setPosition(0,31.15,-495);
+  return {
+    plate:plate.geometry.clone().applyMatrix4(pose),
+    ...rearPlateSupports(pose,diagonal,crossmember,sideMember),
+    vee:brace instanceof THREE.Mesh&&brace.geometry.index
+      ? brace.geometry.clone().applyMatrix4(seat.premultiply(pose)) : undefined
+  };
+}
+
+// Local bore centres in mm. The right rail is mirrored by installIndexedRear.
+function rearPlateSupports(platePose:THREE.Matrix4,source?:THREE.Object3D,crossmember?:THREE.Object3D,sideMember?:THREE.Object3D){
+  const brace=source?.getObjectByName("P09_PART_004");
+  if(!(brace instanceof THREE.Mesh)||!brace.geometry.index)return {};
+  const beam=crossmember?.getObjectByName("P01_PART_002");
+  if(beam instanceof THREE.Mesh&&beam.geometry.index){
+    // Fit the four outer holes exactly. The scale and fore/aft offset minimise
+    // the worst remaining error at #8's two rear seats, in plate units.
+    const unit=platePose.getMaxScaleOnAxis();
+    const scale=.973667169*unit;
+    const origin=new THREE.Vector3().setFromMatrixPosition(platePose);
+    origin.add(new THREE.Vector3(0,4.16,-6.834490116).multiplyScalar(unit));
+    const frame=new THREE.Matrix4().makeRotationY(Math.PI);
+    frame.scale(new THREE.Vector3(scale,scale,scale)).setPosition(origin);
+
+    // Level the web at the rear seat instead of inheriting the pitch of #8.
+    const height=new THREE.Vector3(174,-3.8,-311).applyMatrix4(platePose).y-.06;
+    const front=new THREE.Vector3(-337,0,-31.3).applyMatrix4(frame).setY(height);
+    const rear=new THREE.Vector3(-280.6,0,84.5).applyMatrix4(frame).setY(height);
+    const from=new THREE.Vector3(377.624961,0,-34.496120);
+    const span=new THREE.Vector3(493.434242,0,-26.256080).sub(from);
+    const rail=rearRailPose(from,span,front,rear.sub(front));
+    const diagonal=brace.geometry.clone().applyMatrix4(rail);
+    return {
+      diagonal,
+      sideMember:fitRearSideMember(sideMember,rail,diagonal),
+      crossmember:beam.geometry.clone().applyMatrix4(frame)
+    };
+  }
+
+  // Without the new crossmember keep the original two-hole fit on #8.
+  const from=new THREE.Vector3(667.100699,0,-9.094535);
+  const span=new THREE.Vector3(716.230711,0,-3.647769).sub(from);
+  const target=new THREE.Vector3(195,-3.8,-260);
+  const pitch=new THREE.Vector3(174,-3.8,-311).sub(target);
+  const rail=rearRailPose(from,span,target,pitch);
+  return {diagonal:brace.geometry.clone().applyMatrix4(rail.premultiply(platePose))};
+}
+
+// #5: the two end bores fix the uniform scale and yaw; the two intermediate
+// bores share the same pitch pattern. Seat the horizontal foot on top of #9.
+function fitRearSideMember(source:THREE.Object3D|undefined,rail:THREE.Matrix4,diagonal:Shape){
+  const part=source?.getObjectByName("P05_PART_003");
+  if(!(part instanceof THREE.Mesh)||!part.geometry.index)return;
+  part.updateWorldMatrix(true,false);
+  diagonal.computeBoundingBox();
+  const top=diagonal.boundingBox!.max.y;
+  const front=new THREE.Vector3(377.624961,0,-34.496120).applyMatrix4(rail).setY(top);
+  const back=new THREE.Vector3(716.230711,0,-3.647769).applyMatrix4(rail).setY(top);
+  // Source scene in metres, installed frame in millimetres.
+  const from=new THREE.Vector3(.372291991,.046887587,-1.188024205);
+  const span=new THREE.Vector3(.242580365,.046887587,-1.558471288).sub(from);
+  const pose=rearRailPose(from,span,front,back.sub(front));
+  return part.geometry.clone().applyMatrix4(pose.multiply(part.matrixWorld));
+}
+
+function rearRailPose(from:THREE.Vector3,span:THREE.Vector3,target:THREE.Vector3,pitch:THREE.Vector3){
+  const scale=pitch.length()/span.length();
+  // Seat the flat face (y=0) on the underside of #8, with the channels facing out.
+  const angle=Math.atan2(span.z,span.x)-Math.atan2(pitch.z,pitch.x);
+  const pose=new THREE.Matrix4().makeRotationY(angle);
+  pose.scale(new THREE.Vector3(scale,scale,scale));
+  pose.setPosition(target.sub(from.applyMatrix4(pose)));
+  return pose;
+}
+
+function rearFrame(cradle:boolean,pdk:boolean,fittedVee:boolean,fittedBeam:boolean):Chassis {
+  const frame:Chassis={};
+  if(!fittedBeam)frame["2_5011"]=[[cradle?rearBridgeShape(rearCrossmember(true)):rearCrossmember(),alloy]];
+  if(!fittedVee)frame["3_5011"]=[[cradle?rearCradleBrace():rearVee(pdk),steel]];
+  return frame;
+}
+
+function armSection(rim:Shape,station:number){
+  const {position,uv}=rim.attributes;
+  const points:THREE.Vector3[]=[],coords:number[]=[];
+  const vertex=(i:number)=>({
+    p:new THREE.Vector3().fromBufferAttribute(position,i),
+    t:new THREE.Vector2().fromBufferAttribute(uv as THREE.BufferAttribute,i)
+  });
+  type Corner=ReturnType<typeof vertex>;
+  const emit=(...items:Corner[])=>{
+    for(const {p,t} of items){points.push(p);coords.push(t.x,t.y);}
+  };
+  const split=(a:Corner,b:Corner)=>{
+    const [l,r]=a.p.x<b.p.x?[a,b]:[b,a];
+    const ratio=(station-l.p.x)/(r.p.x-l.p.x);
+    return {p:l.p.clone().lerp(r.p,ratio),t:l.t.clone().lerp(r.t,ratio)};
+  };
+  for(let i=0;i<position.count;i+=3){
+    const tri=[vertex(i),vertex(i+1),vertex(i+2)];
+    const k=tri.findIndex((a,j)=>tri.every((b,t)=>j===t||(a.p.x<station)!==(b.p.x<station)));
+    if(k<0){emit(...tri);continue;}
+    const a=tri[k],b=tri[(k+1)%3],c=tri[(k+2)%3],u=split(a,b),v=split(a,c);
+    emit(a,u,v,u,b,c,u,c,v);
+  }
+  return new THREE.BufferGeometry().setFromPoints(points).setAttribute("uv",new THREE.Float32BufferAttribute(coords,2));
+}
+
+function armCrown(rim:Shape){
+  const g=[425,480,500].reduce<Shape>(armSection,rim);
+  const p=g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),relief=4.2*Math.max(0,Math.min((x-425)/55,(500-x)/20));
+    p.setY(i,p.getY(i)-relief);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+// PET 501-001 #21: establish the common scan frame before fitting the casting.
+// The sleeve centres set position and uniform scale. Orient the inboard
+// sleeve towards the pivot ears without straightening the tilted ball stud.
+function lowerArmGeometry(source?:THREE.Object3D,fit?:WishboneFit){
+  if(!source)return;
+  let sleeveStart=0,sleeveEnd=0,innerStart=0,innerEnd=0,studStart=0,studEnd=0,vertices=0;
+  const sections=[
+    ["Casting","InnerEye","MiddleBoss","BallSeat"],
+    ["InnerShell","InnerSleeve","MiddleRim","MiddleSleeve","BallCap","Clip","Retainer","Stud"],
+    ["InnerBush","MiddleBushing","Boot"],
+  ];
+  const parts:Shape[]=[];
+  const counts:number[]=[];
+  for(const section of sections){
+    let count=0;
+    for(const name of section){
+      const mesh=source.getObjectByName("21_"+name);
+      if(!(mesh instanceof THREE.Mesh) || !mesh.geometry.index)return;
+      parts.push(mesh.geometry);
+      const n=mesh.geometry.attributes.position.count;
+      if(name==="MiddleSleeve"){sleeveStart=vertices;sleeveEnd=vertices+n;}
+      if(name==="InnerSleeve"){innerStart=vertices;innerEnd=vertices+n;}
+      if(name==="Stud"){studStart=vertices;studEnd=vertices+n;}
+      vertices+=n;
+      count+=mesh.geometry.index.count;
+    }
+    counts.push(count);
+  }
+  const g=mergeGeometries(parts);
+  if(!g)return;
+  let offset=0;
+  for(const [i,count] of counts.entries()){
+    g.addGroup(offset,count,i);
+    offset+=count;
+  }
+  const centre=(name:string)=>{
+    const mesh=source.getObjectByName("21_"+name) as THREE.Mesh;
+    mesh.geometry.computeBoundingBox();
+    return mesh.geometry.boundingBox!.getCenter(new THREE.Vector3());
+  };
+  const origin=centre("InnerSleeve");
+  const span=centre("MiddleSleeve").sub(origin);
+  const pivot=new THREE.Vector3(...sportLowerSeat);
+  const target=new THREE.Vector3(...forkSeat).sub(pivot);
+  const scale=target.length()/span.length();
+  const frame=(x:THREE.Vector3,y:THREE.Vector3,at:THREE.Vector3)=>{
+    x.normalize();
+    y.projectOnPlane(x).normalize();
+    return new THREE.Matrix4().makeBasis(x,y,x.clone().cross(y)).setPosition(at);
+  };
+  // Scan-space inner bore direction, measured in the original GLB.
+  const scan=frame(span,new THREE.Vector3(-.02486998,-.02185674,-.99945173),origin);
+  const pose=frame(target,new THREE.Vector3(0,0,1),pivot);
+  pose.scale(new THREE.Vector3().setScalar(scale)).multiply(scan.invert());
+  g.applyMatrix4(pose);
+  // Preserve the scanned OD, seat faces and entry chamfers. Only the
+  // middle sleeve has a 12.04 mm ID incompatible with the M14 through bore.
+  const {centre:middle,axis,boreRadius}=middleJoint;
+  const v=g.attributes.position;
+  const radial=new THREE.Vector3();
+  for(let i=sleeveStart;i<sleeveEnd;i++){
+    radial.fromBufferAttribute(v,i).sub(middle).projectOnPlane(axis);
+    const r=radial.length();
+    if(r>=7)continue;
+    radial.setLength(boreRadius/(fit?.scale??1)-6.02087);
+    v.setXYZ(i,v.getX(i)+radial.x,v.getY(i)+radial.y,v.getZ(i)+radial.z);
+  }
+  if(fit){
+    // Keep the M12 stud at its measured size. Its base, not its tip, follows
+    // the scaled socket. Both bore diameters remain clear of their M12/M14 pins.
+    for(let i=innerStart;i<innerEnd;i++){
+      radial.fromBufferAttribute(v,i).sub(pivot).projectOnPlane(innerSleeveAxis);
+      if(radial.length()>=8)continue;
+      radial.multiplyScalar(1/fit.scale-1);
+      v.setXYZ(i,v.getX(i)+radial.x,v.getY(i)+radial.y,v.getZ(i)+radial.z);
+    }
+    const root=lowerStudRoot;
+    for(let i=studStart;i<studEnd;i++){
+      radial.fromBufferAttribute(v,i).sub(root).divideScalar(fit.scale).add(root);
+      v.setXYZ(i,radial.x,radial.y,radial.z);
+    }
+    g.applyMatrix4(fit.pose);
+  }
+  return g;
+}
+
+function lowerCasting(hx:number,casting:Shape[],pins:Shape[],seals:Shape[],cradle=false,aligned=false):Finish[]{
   const [cx,y,z]=forkSeat;
   const web=deck([[392,z-17],[464,z-28],[560,z-41],[cx+10,z-45],[hx-11,z-31],[hx+16,z-20],
     [hx+23,z-9],[hx+23,z+9],[hx+13,z+24],[cx+8,z+45],[561,z+41],[462,z+28],[392,z+17]],y,10,
     [[cx,z,22],[hx,z,16],[cx-51,z,7.5],[471,z,4.6]],14,1.6);
-  const ribs=[web];
+  // Split long faces before lifting the two ends, keeping the fork seat flat.
+  const ribs:Shape[]=[aligned?new TessellateModifier(48,6).modify(web):web];
   for(const s of [-1,1]){
     const edge=(path:Pair[],h:number)=>deck(path.map(([a,b])=>[a,z+s*b]),y,h,[],5,1.1);
-    ribs.push(edge([[393,13],[470,24],[561,37],[cx+9,40],[hx-9,26],[hx+12,17],
-      [hx+15,22],[hx-9,31],[cx+10,45],[560,42],[470,29],[393,18]],22),
+    let rim:Shape=cradle&&s<0?uprightSweep([
+      [-y,392,z-15.5,9,1.2],[-y-2,396,z-16,10.5,3.4],[-y-11.6,407,z-17,11,3.6],
+      [-y-12,420,z-19,11,3.6],[-y-9,429,z-20.5,11,3.6],[-y+.35,436,z-21.5,11,3.6],
+      [-y+10.4,447,z-23.5,11,3.6],[-y+9.7,454,z-24,11,3.6],[-y+5,462,z-25.5,11,3.6],
+      [-y,470,z-26.5,11,3.6],[-y,495,z-30,11,3.6],[-y,525,z-34,11,3.6],
+      [-y,560,z-39.5,11,3.6],[-y,cx+5,z-42.5,11,3.6],[-y,cx+11,z-42,11,3.6],
+      [-y,cx+28,z-37,11,3.6],[-y,hx-25,z-33,11,3.6],[-y,hx-9,z-28,11,3.6],
+      [-y,hx+10,z-22.4,11,3.5],[-y,hx+14,z-21.2,9.5,1.8]
+    ]).rotateZ(-Math.PI/2):edge([[393,13],[470,24],[561,37],[cx+9,40],[hx-9,26],[hx+12,17],
+      [hx+15,22],[hx-9,31],[cx+10,45],[560,42],[470,29],[393,18]],22);
+    if(cradle&&s>0){
+      rim=new TessellateModifier(150,3).modify(rim);
+      const p=rim.attributes.position,step=THREE.MathUtils.smoothstep;
+      for(let i=0;i<p.count;i++){
+        const x=p.getX(i),offset=p.getZ(i)-z;
+        const side=1-step(offset,25,27.6);
+        const seat=71*(1-step(x,364,469));
+        const crown=35-.39*(x-470);
+        const front=THREE.MathUtils.lerp(.94*seat,crown,step(x,390,457))*(1-step(x,490,550));
+        const lift=THREE.MathUtils.lerp(seat,front,side);
+        p.setY(i,p.getY(i)+lift*step(p.getY(i),y,y+10));
+        p.setZ(i,p.getZ(i)+.44*side*step(x,464,477)*(1-step(x,480,530)));
+      }
+    }
+    ribs.push(rim,
       edge([[412,8],[489,13],[cx-13,28],[cx-16,32],[487,18],[412,12]],18),
       edge([[cx+15,27],[hx-10,14],[hx-10,19],[cx+19,31]],19));
+  }
+  if(cradle){
+    const lip=outline([[cx-54,99],[cx-23,114],[cx+7,115],[hx-19,123],[hx+1,121],
+      [hx+4,110],[hx+1,91],[hx-6,77],[hx-19,68],[cx+22,57],[cx+6,46],[cx-9,39],[cx-39,34],[cx-46,42]],6);
+    const rim=mergeVertices(new TessellateModifier(12,10).modify(cast(lip,9,2,6)),.00001);
+    const p=rim.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const t=THREE.MathUtils.smoothstep(p.getX(i),cx+10,hx+4);
+      const roll=1-THREE.MathUtils.smoothstep(p.getY(i),36,63);
+      p.setZ(i,p.getZ(i)+z-41+18*t-4*roll);
+    }
+    rim.computeVertexNormals();
+    const outboard=uprightSweep([
+      [607,-1374,-77,2.5,14],[605,-1371,-69,4,25],[599.7,-1363,-67,9.2,24],
+      [581,-1347,-65,10.4,25],[570,-1333,-64,8,26],[566,-1310,-67,6,25],
+      [564,-1280,-71,7,24]
+    ]).rotateX(Math.PI/2);
+    const inboard=uprightSweep([
+      [523.65,-1356,-40.4,2.3,15.4],[518.75,-1350,-43.8,5.6,21.7],[513.55,-1339,-50,7.7,28],
+      [507.34,-1327,-54,7,32],[506,-1310,-61,5,30],[511,-1290,-79,4,25],
+      [518,-1262,-92,4,16]
+    ]).rotateX(Math.PI/2);
+    casting.push(rim,outboard,inboard);
   }
   for(const g of ribs){
     const p=g.attributes.position;
     for(let i=0;i<p.count;i++){
       const t=THREE.MathUtils.smoothstep(p.getX(i),392,cx-45);
-      p.setY(i,p.getY(i)+(129-y)*(1-t)+(119-y)*THREE.MathUtils.smoothstep(p.getX(i),cx+32,hx));
+      const rise=(119-y)*THREE.MathUtils.smoothstep(p.getX(i),cx+32,hx);
+      if(cradle){
+        const [u,v,w]=sportLowerSeat;
+        const k=1-t;
+        const arch=g===web?1.65*THREE.MathUtils.smoothstep(z-p.getZ(i),0,17)*
+          (1-THREE.MathUtils.smoothstep(p.getX(i),398,455)):0;
+        p.setXYZ(i,p.getX(i)+(u-378)*k,p.getY(i)+(v-y)*k+rise+arch,p.getZ(i)+(w-z)*k);
+      }else p.setY(i,p.getY(i)+(129-y)*(1-t)+rise);
     }
     g.computeVertexNormals();
   }
+  if(cradle)ribs[4]=armCrown(ribs[4]);
   casting.push(...ribs,bush(cx,y,z,32,22,33),bush(hx,119,z,21,10,22),
     between([hx,114,z],[hx,171,z],8),between([hx,164,z],[hx,174,z],11));
   seals.push(bush(cx,y,z,22,10,30),bush(hx,127,z,15,8,7));
@@ -1951,8 +3642,151 @@ function lowerCasting(hx:number,casting:Shape[],pins:Shape[],seals:Shape[]):Fini
   return [[casting,alloy],[pins,steel],[seals,rubber]];
 }
 
-function toeLinkWeb(end:XYZ){
-  const [x,y,z]=end,length=x-377;
+// 501-001 #16: local +X goes from ball centre to sleeve and -Z follows the stud.
+// The casting and bushes remain rigid. Fit the integral stud to the installed
+// carrier before mirroring, without adding a fastener or moving the carrier.
+const toeGroups=[
+  ["16_Casting","16_Crimp"],
+  ["16_Closure","16_BushSleeve","16_Pin","16_TopClip"],
+  ["16_SilentBlock","16_Gaiter","16_Wire"],
+];
+function toeParts(source?:THREE.Object3D){
+  if(!source)return;
+  const parts:Shape[][]=[];
+  for(const names of toeGroups){
+    const section:Shape[]=[];
+    for(const name of names){
+      const node=source.getObjectByName(name);
+      if(!(node instanceof THREE.Mesh))return;
+      section.push(node.geometry);
+    }
+    parts.push(section);
+  }
+  return parts;
+}
+
+function toePlacement(right:boolean){
+  // Section fit of the 981 carrier mesh, in the unmirrored assembly frame (mm).
+  // 56.90 is the last clear axial offset before taper contact, not an OE dimension.
+  const normal=new THREE.Vector3(.274512,-.089141,.957443).normalize();
+  const bore=new THREE.Vector3(588.0744+rearFace(right,false)-rearFace(false,false),194.1597,-1451.0004);
+  const ball=bore.clone().addScaledVector(normal,-56.90);
+  // Recover the original inboard centre before mirroring. Yaw about the
+  // installed ball only: keep both heights, link length and stud pose.
+  const axis=new THREE.Vector3(.287,-.094,1).normalize();
+  const datum=new THREE.Vector3(588.07+rearFace(right,false)-rearFace(false,false),194.15,-1451)
+    .addScaledVector(axis,-60);
+  const along=new THREE.Vector3(...sportToeSeat).sub(datum).projectOnPlane(axis).normalize();
+  const length=340.966;
+  const span=datum.addScaledVector(along,length).sub(ball);
+  const yaw=new THREE.Matrix4().makeRotationY(Math.atan2(-span.z,-span.x));
+  // Move both ends out equally. The ball to bore line now meets the
+  // transverse arm at 90 degrees in plan without changing either height.
+  ball.x=bore.x;
+  const eye=span.applyMatrix4(yaw).add(ball);
+  along.transformDirection(yaw);
+  axis.transformDirection(yaw);
+  const pose=new THREE.Matrix4().makeBasis(along,along.clone().cross(axis),axis.clone().negate())
+    .setPosition(eye.clone().addScaledVector(along,-length));
+  return {pose,axis,eye,normal,ball,bore};
+}
+
+// PET 501-001 #16. The visible joint is square in plan. Inside the
+// casting the smooth taper follows the original angled bore and stops
+// below its far face; do not generate the projecting threaded extension.
+function toeStud(bore:THREE.Vector3,normal:THREE.Vector3){
+  const taper:Pair[]=[[-21,0],[-21,6.5],[-17,7.25],[1,7.1],[9,5.35],[12,5.35],[12,0]];
+  const g=new THREE.LatheGeometry(taper.map(([z,r])=>new THREE.Vector2(r,z)),40);
+  g.deleteAttribute("uv");
+  return g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),normal))
+    .translate(bore.x,bore.y,bore.z);
+}
+
+// Extend the existing boot to the uneven rear face of the V497 carrier.
+// Axial offsets sampled at the lip on the fitted mesh (mm, not OE specs).
+function toeBootLip(bore:THREE.Vector3,ball:THREE.Vector3){
+  const face=[-17,-16.7,-16.5,-16.6,-16.5,-16.5,-16.4,-16.1,-15.2,-13.9,-12.6,-12,
+    -12.1,-13.5,-15,-16.3,-17.7,-18.8,-18.9,-18.9,-18.6,-18.3,-17.9,-17.4];
+  const rim:Pair[]=[[9,-31],[13,-31],[13.5,-29],[13.5,-25],[15,-23],[15,0],[14,0],[8.5,-21],[9,-31]];
+  const g=new THREE.LatheGeometry(rim.map(([r,z])=>new THREE.Vector2(r,z)),face.length).rotateX(Math.PI/2);
+  const p=g.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const j=i%rim.length;
+    const index=(Math.floor(i/rim.length)+3*face.length/4)%face.length;
+    if(j===5||j===6)p.setZ(i,face[index]-(j===5 ? .4 : 1.25));
+    p.setY(i,p.getY(i)+(ball.y-bore.y)*(1-THREE.MathUtils.smoothstep(p.getZ(i),-31,-21)));
+  }
+  g.deleteAttribute("uv");
+  g.computeVertexNormals();
+  return g.translate(bore.x,bore.y,bore.z);
+}
+
+function fittedToeArm(parts:Shape[][],right:boolean):Finish[]{
+  const {pose,axis,eye,normal,ball,bore}=toePlacement(right);
+  const along=eye.clone().sub(ball).normalize();
+  const up=along.clone().cross(axis).normalize();
+  const arm=new THREE.Matrix4().makeBasis(along,up,along.clone().cross(up)).setPosition(ball);
+  const colors=[alloy,steel,rubber];
+  return parts.map((section,i)=>{
+    const shapes=section.map((g,j)=>{
+      const name=toeGroups[i][j];
+      if(name==="16_Pin")return toeStud(bore,normal);
+      const frame=name==="16_BushSleeve"?pose:arm;
+      return g.clone().scale(1000,1000,1000).applyMatrix4(frame);
+    });
+    if(i===2)shapes.push(toeBootLip(bore,ball));
+    return [shapes,colors[i]];
+  });
+}
+
+// Same plan alignment for the procedural fallback and its support.
+function fallbackToeSeat():XYZ{
+  const [x,y,z]=sportToeSeat;
+  const [u,,w]=sportToeEye;
+  return [u-Math.hypot(u-x,w-z),y,w];
+}
+
+function sportToeArm():Finish[]{
+  const [x,y,z]=fallbackToeSeat();
+  const [u,v,w]=sportToeEye;
+  const a:XYZ=[x+22,y,z],b:XYZ=[u-18,v,w];
+  const span=b[0]-a[0];
+  const rail=axisTube(a,[a[0]+1,y,z],[[4,6.5],[4,14],[15,13],[23,12],[34,11],[50,10.5],
+    [span-45,10.5],[span-24,10.5],[span-18,10.5],[span-13,9.5],[span-10,9.5],[span-4,11],
+    [span-4,8.5],[span-10,8.5],[span-10,0],[11,0],[11,6.5]]);
+  const shaft=rail.attributes.position;
+  for(let i=0;i<shaft.count;i++){
+    const d=shaft.getX(i)-a[0],t=d/span;
+    const lift=THREE.MathUtils.smoothstep(d,11,34)*THREE.MathUtils.smoothstep(span-d,10,14);
+    const cy=THREE.MathUtils.lerp(d<span/2?y:v,THREE.MathUtils.lerp(y+9.6,v+4.7,t),lift);
+    shaft.setY(i,shaft.getY(i)+cy-y);
+  }
+  rail.computeVertexNormals();
+  const casting:Shape[]=[rail,axisTube(b,[b[0]+1,v,w],[[-4,10],[-4,11],[-3,12],[.6,12],[4,10.15],[4,10]]),
+    deck([[x-26,z-10],[x+26,z-10],[x+26,z+10],[x-26,z+10]],y-23,7,[],5,1)];
+  const seals:Shape[]=[eyeX(...b,10,8,8)];
+  for(const sign of [-1,1]){
+    const cx=x+sign*22;
+    casting.push(eyeX(cx,y,z,20,11,8),boxAt(cx,y-18,z,8,10,19));
+    seals.push(eyeX(cx,y,z,11,6,8));
+  }
+  const cap=axisTube([u,v,w],[u,v,w+1],[[-2.7,5],[-2.7,12.6],[-4.65,12.6],[-4.65,12.95],
+    [-2.04,12.95],[-2.04,8.95],[19.5,8.95],[19.5,5]]);
+  const pins=[between([x-32,y,z],[x+32,y,z],6),eyeX(x-29,y,z,12,6,6),
+    between([u-27,v,w],[u-14,v,w],8),cap,between([u,v,w-2.7],[u,v,w+19.5],5)];
+  const plug=new THREE.CylinderGeometry(12.35,12.55,1.15,64,3);
+  const surface=plug.attributes.position;
+  for(let i=0;i<surface.count;i++){
+    const t=surface.getY(i)/1.15+.5;
+    surface.setY(i,surface.getY(i)+.16*t*(1-Math.hypot(surface.getX(i),surface.getZ(i))/12.35));
+  }
+  plug.computeVertexNormals();
+  seals.push(plug.rotateX(-Math.PI/2).translate(u,v,w-3.275));
+  return [[casting,alloy],[pins,steel],[seals,0x72777a]];
+}
+
+function toeLinkWeb(inner:number,end:XYZ){
+  const [x,y,z]=end,length=x-inner;
   const web=outline([[14,-16],[36,-9],[length-30,-8],[length-15,-12],[length,-15],
     [length,15],[length-15,12],[length-30,8],[36,9],[14,16]],10);
   const rails=[cast(web,7,1.3)];
@@ -1961,7 +3795,7 @@ function toeLinkWeb(end:XYZ){
       [length,s*15],[length-13,s*13],[length-32,s*9],[38,s*10],[14,s*16]],6);
     rails.push(cast(ledge,19,1.4));
   }
-  const axis=new THREE.Matrix4().makeShear((y-161)/length,(z+1445)/length,0,0,0,0).setPosition(377,161,-1445);
+  const axis=new THREE.Matrix4().makeShear((y-161)/length,0,0,0,0,0).setPosition(inner,161,z);
   return rails.map(g=>g.applyMatrix4(axis));
 }
 
@@ -1996,6 +3830,78 @@ const cableSeat=(upper:boolean):XYZ=>upper?[35,388,-1548]:[-35,378,-1502];
 const shiftLink="RearSusp981__shiftLink";
 
 const pdkShift="RearSusp981__shiftPDK";
+
+function parkingCableSeat(){
+  const ball:XYZ=[-200.11,204+pdkLift,-1633];
+  const ferrule:XYZ=[-216,324+pdkLift,-1474];
+  const direction=new THREE.Vector3(...ferrule).sub(new THREE.Vector3(...ball));
+  const span=direction.length();
+  direction.normalize();
+  return {ball,ferrule,direction,span};
+}
+
+// PET 701-001/7, WM 371319. Fit the fork to the ferrule groove and
+// the two-hole foot to the outside of the lifted PDK casting (car mm).
+function parkingCableBracket():Finish[]{
+  const {ferrule,direction}=parkingCableSeat();
+  const up=new THREE.Vector3().crossVectors(direction,new THREE.Vector3(1,0,0)).normalize();
+  const inward=new THREE.Vector3().crossVectors(up,direction);
+  const frame=new THREE.Matrix4().makeBasis(inward,up,direction).setPosition(...ferrule);
+  const fork=new THREE.Shape();
+  fork.moveTo(-10.1,12).lineTo(-10.1,0).absarc(0,0,10.1,Math.PI,2*Math.PI,false);
+  fork.lineTo(10.1,12).lineTo(12,15).lineTo(16,15).quadraticCurveTo(18,15,18,12);
+  fork.lineTo(18,7).quadraticCurveTo(18,3,22,1).lineTo(31,-15).lineTo(31,-30);
+  fork.lineTo(26,-30).quadraticCurveTo(24,-30,22,-27).lineTo(14,-20);
+  fork.quadraticCurveTo(11,-18,6,-18).lineTo(0,-18).absarc(0,0,18,-Math.PI/2,-Math.PI,true);
+  fork.lineTo(-18,12).quadraticCurveTo(-18,15,-16,15).lineTo(-12,15).closePath();
+  const rib=outline([[21,0],[30,0],[30,-19],[27,-19],[21,-4]],2);
+  // Carry the fork above the PDK console, retaining its foot on the case.
+  const foot=outline([[-24,-9],[10,-9],[15,-14],[15,-24],[10,-29],[-19,-29],[-24,-24]],4);
+  for(const x of [6,-10])foot.holes.push(new THREE.Path().absarc(x,-18,4.75,0,2*Math.PI,true));
+  return [[[
+    cast(fork,4.8,.35,12).applyMatrix4(frame),
+    cast(rib,3,.45).rotateX(Math.PI/2).translate(0,-27,0).applyMatrix4(frame),
+    mountFace([[-1491,299],[-1480,299],[-1450,341],[-1450,354],
+      [-1465,351],[-1491,309]],-185,5,[],3,.5),
+    cast(foot,5.5,.5,12).rotateY(Math.PI/2+.04).translate(-184.29,310,-1474),
+  ],steel]];
+}
+
+// PET 701-001/5, WM 371319. Car-space mm, from the tunnel adjuster to
+// the exposed ball of PDK981__parkingLever. The intermediate bends are fitted.
+function parkingLockCable():Finish[]{
+  const {ball,ferrule,direction,span}=parkingCableSeat();
+  const rear=(d:number):XYZ=>new THREE.Vector3(...ball).addScaledVector(direction,d).toArray();
+  const front=(d:number):XYZ=>[0,271,68-d];
+  const jacket=(path:XYZ[],segments:number,r:number)=>new THREE.TubeGeometry(
+    new THREE.CatmullRomCurve3(path.map(p=>new THREE.Vector3(...p))),segments,r,16);
+  // The cable runs through the existing saddle and the rear bulkhead boot.
+  const pass:XYZ=[0,266,-532];
+  const sheath:Shape[]=[
+    jacket([front(15),front(54),front(157),[0,220,-314],[0,222,-475],pass],60,5.5),
+    jacket([pass,[0,322,-571],[0,539,-637],[0,661,-748],[-8,702,-931],
+      [-30,697,-1098],[-64,652,-1233],[-94,535,-1278],[-230,424,-1384],
+      [-216,413,-1401],rear(span+29),rear(span+16)],148,8.6),
+    spun(front(0),front(1),[[58,5.5],[58,8],[61,9],[157,9],[160,8],[160,5.5]]),
+  ];
+  const boot=outline([[-31,-16],[31,-16],[35,-10],[35,10],[29,17],[-29,17],[-35,10],[-35,-10]],6);
+  boot.holes.push(new THREE.Path().absarc(0,0,9.6,0,2*Math.PI,true));
+  sheath.push(cast(boot,10,.85,8).rotateX(Math.PI/4).translate(...pass),
+    spun(pass,[0,267,-533],[[-9,6],[-9,12],[-5,15],[5,15],[12,10],[12,9]]));
+  const coupling=(a:XYZ,b:XYZ,r:number)=>spun(a,b,[
+    [-16,4],[-16,8],[-14,10],[-6,10],[-5,12],[-3,12],[-3,9.4],
+    [3,9.4],[3,12],[6,12],[7,10],[12,10],[14,11],[16,11],[18,r],[18,4]]);
+  const collars=[coupling(front(0),front(1),5.5),coupling(ferrule,rear(span+1),8.6)];
+  const core=[between([0,271,153],front(-13),3),between(rear(9),rear(span-14),3.1)];
+  // Cup opening faces the lever. Keep the joint cavity clear of the 11 mm ball.
+  const socket=spun(ball,[ball[0]-1,ball[1],ball[2]],[
+    [-4.6,4.9],[-4.6,8.6],[-3.4,10.5],[3.5,10.5],[5,9.7],[6.7,8.2],
+    [7.8,5],[7.8,1.8],[5.7,1.8],[4.8,3.8],[3,5.3],[0,5.95],[-3,5.3]]);
+  const ends=[socket,spun(ball,ferrule,[[9,3.2],[9,5],[14,5],[17,4],[31,4],
+    [32,5.4],[38,5.4],[40,4],[40,3.2]]),
+    spun(ferrule,ball,[[15,3.3],[15,7.2],[21,7.2],[23,6],[79,5.5],[82,6],[85,5],[85,3.3]])];
+  return [[sheath,rubber],[collars,iron],[core,steel],[ends,graphite]];
+}
 
 function pdkSelector():Chassis{
   const foot=deck([[-60,146],[-15,146],[-15,137],[15,137],[15,146],[60,146],
@@ -2060,7 +3966,8 @@ function pdkSelector():Chassis{
     deck([[-45,66],[-18,66],[-18,79],[-22,91],[-43,91]],289,4,[[-32,75,3.5],[-32,85,2.8]],4,.45,6),
     deck([[18,66],[45,66],[43,85],[26,85],[18,80]],289,4,[[32,75,3.5]],4,.45,6)];
   return {Housing:[[walls,rubber],[cap,0x383b3e],[pads,iron],[[shaft,pin],steel]],
-    Stand:[[seat,steel]],Adjuster:[[adjust,graphite],[[neck,eye],iron]]};
+    Stand:[[seat,steel]],Cable:parkingLockCable(),CableBracket:parkingCableBracket(),
+    Adjuster:[[adjust,graphite],[[neck,eye],iron]]};
 }
 
 function cabinShift():Chassis{
@@ -2387,13 +4294,20 @@ function gearboxPart(key:string,fit:FrontFit){
   }
 }
 
-function hydraulicMount(active:boolean):Finish[]{
-  const [x,y,z]=mountDatum;
-  const lathe=(profile:Pair[])=>axisTube(mountDatum,[x,y+1,z],profile);
-  const shell:Shape[]=[lathe(active?
+// Installed vehicle coordinates (mm). Both hydraulic units share the same
+// shoulder and vertical axis; only the cap and shell change with Sport Chrono.
+const pdkSeat:XYZ=[320,341.55,-1462];
+
+function hydraulicMount(active:boolean,seat:XYZ,cradle=false):Finish[]{
+  const [x,y,z]=seat;
+  const lathe=(profile:Pair[])=>axisTube(seat,[x,y+1,z],profile);
+  const fitted=!active&&cradle;
+  const shell:Shape[]=[lathe(fitted?
+    [[-25,0],[-25,27],[-24,40],[-21,47],[-19,50],[-17,51],[9,51],[12,52],[37,52],[39,51],[39,0]]:active?
     [[-24,0],[-24,26],[-22,38],[-20,44],[-17,46],[18,46],[19,48],[31,48],[31,0]]:
     [[-24,0],[-24,22],[-23,35],[-20,45],[-17,48],[8,48],[10,51],[21,51],[21,0]])];
-  const cap=lathe(active?
+  const cap=lathe(fitted?
+    [[38,0],[38,51],[40,51],[43,48],[44,45],[44,42],[41,41],[41,0]]:active?
     [[29,0],[29,52],[31,55],[41,55],[44,53],[46,46],[48,45],[59,45],
       [62,42],[63,37],[75,36],[80,34],[83,29],[84,0]]:
     [[19,0],[19,52],[34,52],[40,50],[43,45],[43,42],[41,41],[41,0]]);
@@ -2423,19 +4337,64 @@ function hydraulicMount(active:boolean):Finish[]{
       .translate(x,y,z),boxAt(x-64,y+41,z+9,11,2,13));
     for(const u of [-4,4])trim.push(between([x-64+u,y+29,z-3],[x-64+u,y+29,z+14],1));
   }else{
-    trim.push(lathe([[40,0],[40,42],[44,42],[48,37],[51,31],[51,0]]));
+    const crown=lathe(fitted?[[40,0],[40,42],[48,42],[51,39],[51,37],[51,0]]:
+      [[40,0],[40,42],[44,42],[48,37],[51,31],[51,0]]);
+    if(!cradle)trim.push(crown);
+    else dark.push(crown);
     dark.push(lathe([[41,41],[41,43],[44,43],[44,41]]));
   }
   return [[shell,alloy],[trim,steel],[dark,rubber]];
 }
 
-function bracketDatum(right:boolean,manual:boolean){
+function bracketDatum(right:boolean){
   const [x,y,z]=mountDatum;
-  return {inner:manual?127:right?135:140,top:y-(right?4:1),bottom:y-(right?134:116),x,y:y-46,z};
+  return {inner:127,top:y-(right?4:1),bottom:y-(right?134:116),x,y:y-46,z};
+}
+
+// PET 306-000 #1 (PR 250). Each mounting face uses its lower bore as the
+// fore/aft datum. Keep the vertical pattern independent of the outer seat.
+function pdkBracket(right:boolean):Finish[]{
+  const [x,cy,z]=pdkSeat;
+  const top=cy-32.05,inner=right?204:185;
+  const [bore,lower,upper]=right?[-1484.1,151.55,292.58]:[-1475.97,150.75,283.62];
+  const edge=.65,radius=5.35,root=inner+5;
+  // Fold the outside flange back at the waist, leaving both bolt seats open.
+  const plane=z;
+  const rim=bore-12;
+  const seat:Pair[]=[[plane+3,top-edge],[rim,top-edge],[rim,upper-12],
+    [bore+5,upper-30],[bore+8,lower+34],[rim,lower+13],
+    [rim,lower-12],[plane+3,lower-12]];
+  const face=mountFace(seat,inner+3,6,[[bore,upper,radius],[bore,lower,radius]],5,edge,16);
+  const pad=(h:number,start:number)=>eyeX((start+inner)/2,h,bore,10,radius,inner-start);
+  const parts:Shape[]=[face,pad(upper,right?188:153),pad(lower,right?185:180.5)];
+
+  // The pressed web opens into a round window and sweeps into the vertical
+  // mounting sleeve. Press the rib into the plane of the outer eye.
+  const sweep=(g:Shape)=>g.translate(0,0,plane);
+  const web=outline([[root-2,top-2],[x-8,top-2],[x-8,top-30],
+    [x-24,top-30],[x-40,top-36],[x-58,top-54],
+    [root+18,lower+22],[root+4,lower-9],[root-2,lower-9]],11);
+  const windowX=root+.34*(x-root),windowY=top-37;
+  web.holes.push(new THREE.Path().absarc(windowX,windowY,12+edge,0,2*Math.PI,true));
+  parts.push(sweep(cast(web,6,edge,16)));
+  const start=windowX+17,end=x-19;
+  parts.push(sweep(new RoundedBoxGeometry(end-start,11,11,3,5)
+    .translate((start+end)/2,top-17,0)));
+  // Returned top lip, lower stiffening rib and integral outer eye.
+  parts.push(sweep(cast(outline([[root-1,top-edge],[x-11,top-edge],[x-11,top-4],
+    [root-1,top-4]],1),16,edge)));
+  parts.push(sweep(cast(outline([[root,lower+1],[root+16,lower+29],
+    [x-55,top-53],[x-38,top-36],[x-22,top-30],[x-11,top-30],
+    [x-11,top-26],[x-24,top-26],[x-42,top-33],[x-60,top-50],
+    [root+11,lower+31],[root,lower+12]],5),12,.6)));
+  const underside=cy-64;
+  parts.push(bush(x,(underside+top)/2,z,13.5,6.35,top-underside));
+  return [[parts,blackSteel]];
 }
 
 function transmissionBracket(right:boolean,manual:boolean):Finish[]{
-  const {x,y,z,inner,top,bottom}=bracketDatum(right,manual);
+  if(!manual)return pdkBracket(right);
+  const {x,y,z,inner,top,bottom}=bracketDatum(right);
   const web=outline([[inner+1,top+13],[inner+38,top+10],[x-35,y+19],[x-10,y+16],
     [x-9,y-13],[x-31,y-14],[x-54,y-19],[inner+42,bottom+19],[inner+34,bottom-12],
     [inner,bottom-12]],9);
@@ -2446,7 +4405,7 @@ function transmissionBracket(right:boolean,manual:boolean):Finish[]{
   }else web.holes.push(new THREE.Path().absarc(inner+39,y,10.8,0,2*Math.PI,true));
   const direction=right?-1:1;
   const face=z+direction*13;
-  const parts=[cast(web,4,.65,6).translate(0,0,face),
+  const parts:Shape[]=[cast(web,4,.65,6).translate(0,0,face),
     bush(x,y,z,14,6.35,28),
     deck([[x-20,z-13],[x+7,z-13],[x+12,z-8],[x+12,z+8],[x+7,z+13],[x-20,z+13]],y,18,[[x,z,6.35]],3,.7,12)];
   const edge=(pts:Pair[],depth=18)=>cast(outline(pts,3),depth,.7).translate(0,0,face-direction*(depth/2-1));
@@ -2456,7 +4415,7 @@ function transmissionBracket(right:boolean,manual:boolean):Finish[]{
       [x-27,y-16],[x-10,y-15],[x-10,y-11],[x-33,y-12],[x-55,y-17],
       [inner+39,bottom+20],[inner+31,bottom-8],[inner,bottom-8]],8));
   if(!right)parts.push(edge([[inner+55,y+6],[x-26,y+6],[x-23,y+1],[x-27,y-4],[inner+55,y-4],[inner+52,y+1]],7));
-  const height=manual?6:5;
+  const height=6;
   const plate=mountFace([[-19,bottom-13],[18,bottom-13],[18,top+14],[-19,top+14],
     [-19,top-12],[-8,top-26],[-6,bottom+24],[-19,bottom+11]],
     inner+height/2,height,[[0,top,5.35],[0,bottom,5.35]],5,.65,12);
@@ -2465,11 +4424,11 @@ function transmissionBracket(right:boolean,manual:boolean):Finish[]{
 }
 
 function transmissionSpacer(right:boolean,upper:boolean):Finish[]{
-  const {inner,top,bottom,z}=bracketDatum(right,true);
+  const {inner,top,bottom,z}=bracketDatum(right);
   return [[[eyeX(inner+16,upper?top:bottom,z,10.2,5.1,20)],steel]];
 }
 
-function rearSideMember(){
+function rearSideMember(cradle:boolean,right:boolean,pdk:boolean){
   const wall=(profile:Pair[],x:number,depth:number,r=8,window?:Pair[])=>{
     const shape=outline(profile,r);
     if(window)shape.holes.push(outline(window,r));
@@ -2488,7 +4447,7 @@ function rearSideMember(){
     return cast(outline([[0,76],[0,84],[len*.6,96],[len,h],[len,75]],7),7,.85)
       .rotateY(-Math.atan2(v-z,u-x)).translate(x,0,z);
   };
-  const parts:Shape[]=[...rearClampSeat(),...gearboxSeats(),
+  const parts:Shape[]=[...rearClampSeat(),...(pdk?rearTower():gearboxSeats()),
     cast(sole,12,.85).rotateX(Math.PI/2).translate(0,72,0),
     rib(224,-1411,315,-1475,174),rib(238,-1373,316,-1416,132),
     rib(195,-1169,316,-1269,157),rib(292,-1236,316,-1257,135),rib(324,-1164,326,-1220,151),
@@ -2497,10 +4456,22 @@ function rearSideMember(){
       [1320,81],[1282,69]],319,12,11,
       [[1221,94],[1226,138],[1258,145],[1262,105],[1255,91]]),
     wall([[1261,77],[1292,96],[1354,95],[1406,102],[1430,77],[1389,77],[1330,79],[1280,71]],343,6),
-    wall([[1210,154],[1215,253],[1220,298],[1250,298],[1264,244],[1281,186],
-      [1328,102],[1276,116],[1258,165]],316,10,13),
+  ];
+  // Blender control sections in (-Z,Y) from the installed inner joint envelopes.
+  // Retain the mounting bosses and the side member's lower return.
+  const relief=pdk&&!cradle;
+  const front=[
+    relief?wall([[1210,154],[1215,253],[1220,298],[1250,298],[1253,246],[1253,161],[1273,139],[1328,102],[1276,116],[1244,157]],316,10,8):
+      wall([[1210,154],[1215,253],[1220,298],[1250,298],[1264,244],[1281,186],
+        [1328,102],[1276,116],[1258,165]],316,10,13),
     wall([[1213,138],[1211,252],[1219,299],[1227,299],[1224,240],[1236,184],[1225,139]],327,28,7),
-    wall([[1247,300],[1256,300],[1270,242],[1289,180],[1333,101],[1322,99],[1274,174],[1257,237]],329,32),
+    relief?wall([[1247,300],[1256,300],[1263,248],[1263,176],[1272,153],[1333,101],[1322,99],[1259,145],[1249,170],[1249,244]],330,28):
+      wall([[1247,300],[1256,300],[1270,242],[1289,180],[1333,101],[1322,99],[1274,174],[1257,237]],329,32),
+  ];
+  const ribCap=wall([[1222,166],[1231,171],[1236,227],[1235,276],[1226,258]],329,23,5);
+  const baseRib=wall([[1287,100],[1314,102],[1323,98],[1298,79],[1284,77]],331,21,5);
+  if(cradle)parts.push(...rearBridgeShape([...front,ribCap],true),baseRib);
+  else parts.push(...front,
     wall([[1361,101],[1397,132],[1415,202],[1424,255],[1424,303],[1502,304],
       [1504,112],[1484,77],[1471,84],[1473,198],[1418,195],[1412,101],[1390,94]],315,12,10),
     wall([[1407,194],[1417,247],[1423,293],[1451,295],[1503,296],[1500,192]],322,10,9),
@@ -2512,9 +4483,8 @@ function rearSideMember(){
       [288,-1506],[274,-1487],[285,-1457]],303,12,[[335,-1466,6.3]],13,1),
     wall([[1427,293],[1465,250],[1497,233],[1496,300],[1433,306]],296,7),
     wall([[1423,201],[1428,196],[1461,231],[1497,284],[1497,296],[1458,241]],333,16,5),
-    wall([[1222,166],[1231,171],[1236,227],[1235,276],[1226,258]],329,23,5),
-    wall([[1287,100],[1314,102],[1323,98],[1298,79],[1284,77]],331,21,5),
-    wall([[1460,239],[1499,192],[1497,298],[1479,301]],360,8)];
+    ribCap,baseRib,
+    wall([[1460,239],[1499,192],[1497,298],[1479,301]],360,8));
   for(const [x,z] of bosses){
     const base=z===plateSeat[1]?50:46;
     parts.push(bush(x,(base+68)/2,z,15,5.8,68-base));
@@ -2523,7 +4493,14 @@ function rearSideMember(){
   parts.push(bush(ex,ey,ez-29,15,5.6,20,true),
     cast(outline([[ex+9,ey-11],[317,ey-31],[319,ey+9],[ex+9,ey+11]],4),12,.7)
       .translate(0,0,ez-31));
-  for(const z of [-1236,-1466])parts.push(bush(335,304,z,z===-1236?21:23,6.2,27));
+  if(cradle){
+    const [u,v,w]:XYZ=right?[420.6,315.7,-1135.5]:[420.6,318.5,-1134.1];
+    const flange=outline([[ex-8,ey+8],[u-17,v-16],[u-8,v-35],[ex+42,ey-33],[ex-6,ey-11]],8);
+    for(const cx of [ex+34,ex+61])flange.holes.push(new THREE.Path().absarc(cx,ey-5,4,0,2*Math.PI,true));
+    const slope=(w-ez+29)/(u-ex);
+    parts.push(bush(u,v-13.5,w,16,6.2,27),cast(flange,9,.8)
+      .applyMatrix4(new THREE.Matrix4().makeShear(0,slope,0,0,0,0).setPosition(0,0,ez-29-ex*slope)));
+  }else for(const z of [-1236,-1466])parts.push(bush(335,304,z,z===-1236?21:23,6.2,27));
   return parts;
 }
 
@@ -2534,28 +4511,124 @@ function pivotEar(x:number,y:number,z:number,rise:number){
   return cast(body,9,1.1,3).translate(0,0,z);
 }
 
-function rearLinks(x:number):Chassis {
-  const side=rearSideMember();
+function sportPivotEar(z:number){
+  const [x,y]=sportLowerSeat;
+  const plate=outline([[309,71],[328,68],[x-31,y-19],[x+4,y-24],[x+20,y-14],[x+22,y+10],
+    [x+7,y+23],[x-16,y+27],[343,136],[319,144],[314,109]],9);
+  plate.holes.push(outline([[x-11,y-7],[x+11,y-7],[x+11,y+7],[x-11,y+7]],7));
+  plate.holes.push(outline([[333,87],[368,82],[357,103],[335,116]],5));
+  return cast(plate,9,1,6).translate(0,0,z);
+}
+
+// 981.331.651.00, PET 501-001 #26 (#19 on Spyder). The nut is separate:
+// a hexagonal opening in the sheet and two rolled stops, not a round bushing.
+// Dimensions are a photo fit in mm, not OE tolerances.
+function radiusNutLock(){
+  const flat=17,halfDepth=16.65,t=1.3,top=8.5,lip=2.4;
+  const inner=1.05,outer=inner+t,first=flat+outer+inner,last=26.6;
+  const web=new THREE.Shape().setFromPoints([
+    new THREE.Vector2(-flat,-halfDepth),new THREE.Vector2(flat,-halfDepth),
+    new THREE.Vector2(flat,halfDepth),new THREE.Vector2(-flat,halfDepth),
+  ]);
+  const radius=18.3/Math.sqrt(3);
+  const hex=new THREE.Path().setFromPoints(Array.from({length:6},(_,i)=>{
+    const a=i*Math.PI/3;
+    return new THREE.Vector2(radius*Math.cos(a),radius*Math.sin(a));
+  }));
+  hex.closePath();
+  web.holes.push(hex);
+  const bend=new THREE.Shape();
+  const q=Math.PI/2;
+  bend.moveTo(flat,0);
+  bend.absarc(flat,outer,outer,-q,0,false);
+  bend.lineTo(first-inner,top-outer);
+  bend.absarc(first,top-outer,inner,Math.PI,q,true);
+  bend.lineTo(last,top-t);
+  bend.absarc(last,top-outer,inner,q,0,true);
+  bend.lineTo(last+inner,lip);
+  bend.lineTo(last+outer,lip);
+  bend.lineTo(last+outer,top-outer);
+  bend.absarc(last,top-outer,outer,0,q,false);
+  bend.lineTo(first,top);
+  bend.absarc(first,top-outer,outer,q,Math.PI,false);
+  bend.lineTo(flat+inner,outer);
+  bend.absarc(flat,outer,inner,0,-q,true);
+  bend.closePath();
+  const extrude=(shape:THREE.Shape,depth:number)=>
+    new THREE.ExtrudeGeometry(shape,{depth,bevelEnabled:false,curveSegments:12});
+  const end=extrude(bend,2*halfDepth).translate(0,0,-halfDepth);
+  const opposite=end.clone().rotateY(Math.PI);
+  const shell=mergeGeometries([extrude(web,t).rotateX(-q),end,opposite]);
+  // Remove both internal caps at each web/bend join. The seams share edges.
+  const p=shell.attributes.position,faces:number[]=[];
+  for(let i=0;i<p.count;i+=3){
+    const x=p.getX(i);
+    if(Math.abs(Math.abs(x)-flat)<1e-5&&p.getX(i+1)===x&&p.getX(i+2)===x)continue;
+    faces.push(i,i+1,i+2);
+  }
+  return toCreasedNormals(shell.setIndex(faces),Math.PI/5);
+}
+
+function placedNutLock(scanned:boolean,cradle:boolean,fit?:WishboneFit){
+  const plate=radiusNutLock();
+  if(!scanned){
+    const [x,y,z]=forkEye;
+    plate.rotateY(Math.PI/2).translate(x,y+20.55,z);
+    if(cradle)sportArmTip(plate);
+    return plate;
+  }
+  const {axis,eye,scale}=radiusPose();
+  const along=new THREE.Vector3(...forkSeat).sub(eye).projectOnPlane(axis).normalize();
+  const seat=eye.clone().addScaledVector(axis,.01013*scale);
+  if(fit){
+    // Follow the fitted sleeve, not the uniform scale of the control arm.
+    seat.applyMatrix4(fit.guide);
+    along.transformDirection(fit.guide);
+    axis.transformDirection(fit.guide);
+  }
+  const pose=new THREE.Matrix4().makeBasis(along,axis,along.clone().cross(axis));
+  return plate.applyMatrix4(pose.setPosition(seat.addScaledVector(axis,.05)));
+}
+
+function rearLinks(x:number,cradle:boolean,right:boolean,pdk:boolean,aligned:boolean,radius?:THREE.Object3D,toe?:Shape[][],hasLower=false,hasSideMember=false,fit?:WishboneFit):Chassis {
+  const side=hasSideMember?[]:rearSideMember(cradle,right,pdk);
   const pins:Shape[]=[],elastomer:Shape[]=[];
   const pivot=(cx:number,y:number,z:number,r:number,rise:number)=>{
-    const parts=[bush(cx,y,z,r,r-4,43,true)];
-    for(const s of [-1,1])side.push(pivotEar(cx,y,z+s*26,rise));
+    const shell=cradle?axisTube([cx,y,z],[cx,y,z+1],[
+      [-20.5,r-4],[-21.5,r-3],[-21.5,r-1],[-20.5,r],
+      [20.5,r],[21.5,r-1],[21.5,r-3],[20.5,r-4]
+    ]):bush(cx,y,z,r,r-4,43,true);
+    if(cradle){
+      const p=shell.attributes.position;
+      for(let i=0;i<p.count;i++){
+        const dx=p.getX(i)-cx,dy=p.getY(i)-y,radius=Math.hypot(dx,dy);
+        const relief=1.55*THREE.MathUtils.smoothstep(dx-dy,15,31)*Math.max(0,radius-r+3)/3;
+        p.setXY(i,cx+dx*(1-relief/radius),y+dy*(1-relief/radius));
+      }
+      shell.computeVertexNormals();
+    }
+    if(!hasSideMember)for(const s of [-1,1])side.push(cradle?sportPivotEar(z+s*26):pivotEar(cx,y,z+s*26,rise));
     elastomer.push(bush(cx,y,z,r-4,10,42,true));
     pins.push(bush(cx,y,z,10,6,51,true),between([cx,y,z-34],[cx,y,z+34],5.9));
-    return parts;
+    return [shell];
   };
-  const lower=pivot(378,129,-1242,25,52);
-  const lowerParts=lowerCasting(x-89,lower,pins.splice(0),elastomer.splice(0));
+  const lower=cradle?pivot(...sportLowerSeat,25,52):pivot(378,129,-1242,25,52);
+  const lowerParts=cradle&&hasLower?[]:lowerCasting(x-89,lower,pins.splice(0),elastomer.splice(0),cradle,aligned&&!cradle);
+  const lock=placedNutLock(cradle&&!!radius?.getObjectByName("PART_007_1"),cradle,fit);
+  if(cradle){
+    return {"5_5011":[[side,alloy]],"6_5011":fittedRadiusArm(radius,hasLower,fit),"7_5011":toe?fittedToeArm(toe,right):sportToeArm(),
+      "8_5011":[[[lock],iron]],"9_5011":lowerParts};
+  }
   const tx=x-63,ty=rearY-66,tz=rearZ-178;
-  const track=[...pivot(377,161,-1445,21,38),...toeLinkWeb([tx-41,ty,tz]),
+  const inner=tx-41-Math.hypot(tx-41-377,tz+1445);
+  const track=[...pivot(inner,161,tz,21,38),...toeLinkWeb(inner,[tx-41,ty,tz]),
     eyeX(tx-41,ty,tz,17,6,25),
     between([tx-43,ty,tz],[tx+27,ty,tz],7.8),eyeX(tx+24,ty,tz,12,7,9)];
   elastomer.push(eyeX(tx-24,ty,tz,14,8,10));
   return {"5_5011":[[side,alloy]],
-    "6_5011":radiusArm(),
+    "6_5011":radiusArm(false,aligned),
     "7_5011":[[track,alloy],[pins,steel],[elastomer,rubber]],
-    "8_5011":[[[deck([[530,-747],[562,-747],[563,-713],[530,-713]],71,6,[[547,-733,6.5]],4,.7),
-      boxAt(530,65,-733,4,17,32),boxAt(563,65,-733,4,17,32)],iron]],
+    "8_5011":[[[lock],iron]],
     "9_5011":lowerParts};
 }
 
@@ -2691,7 +4764,7 @@ function suspensionUnit(fit:FrontFit){
   if(!active&&!fit.pasm)return;
   const pasm=!manual&&fit.pasm;
   const system=pasm?(active?"PASM/PADM":"PASM"):"PADM";
-  const option=manual?"X73 · 140":pasm?(active?"475 · 140":"475"):"029 · 140";
+  const option=suspensionPr(fit)+(active?" · 140":"");
   const family=pasm?(active?"450":"440"):"465";
   const early=!manual&&fit.year<=2013;
   const suffix=manual?"14":early&&pasm?(active?"06":"09"):"11";
@@ -2774,6 +4847,99 @@ function rearLevelSupport():Shape[]{
     deck([[374,-1422],[374,-1405],[362,-1407],[361,-1419]],299.7,2,[[367,-1413,2.5]],2,.3,10)
   ]);
   return [flange,...mount];
+}
+
+// Boxster 009/029, PET 501-001/19. The sender hangs from the outer
+// crossmember bolt (WM 420619); the clip travels with #21 (WM 421119).
+// Coordinates are static fits to the installed meshes, not OE dimensions.
+function fittedLevelSender(lift:number,arm:WishboneFit):Finish[]{
+  const rise=lift-59.178;
+  const beamX=402.89218,beamY=338.29+rise;
+  const flange=outline([[-13,-8],[-6,-13],[12,-12],[29,-10],[29,10],
+    [12,11],[0,13],[-9,10],[-13,5]],3);
+  flange.holes.push(new THREE.Path().absarc(0,0,5.95,0,2*Math.PI,true));
+  const cheek=cast(flange,2.6,.35,12);
+  // Seat follows the face slope while the through bore remains parallel to Z.
+  const pos=cheek.getAttribute("position");
+  for(let i=0;i<pos.count;i++)
+    pos.setZ(i,pos.getZ(i)+.06497*pos.getY(i));
+  cheek.computeVertexNormals();
+  cheek.translate(beamX,beamY,-1187.74);
+  const fold=deck([[432.47,-1186.79],[435,-1187.6],[437.84,-1190.5],[438.2,-1194.43],
+    [435.6,-1194.43],[435.2,-1191.7],[433.9,-1190.2],[432.47,-1189.39]],beamY,19,[],.65,.18);
+  const dx=436.9,py=330+rise;
+  const plate=(outline:Pair[],x:number,width:number,holes:XYZ[]=[],r=3)=>
+    levelPlate(outline,x,width,holes,r).translate(0,rise,0);
+  const bores:XYZ[]=[[1267,315,2.75],[1288,345,2.75]];
+  const support=plate([[1195,329],[1228,325],[1248,318],[1262,308],[1273,308],
+    [1296,340],[1296,350],[1285,353],[1270,346],[1240,346],[1195,348]],
+    dx,2.6,[...bores,[1234,335,3]],3);
+  const stiffener=plate([[1201,334],[1230,330],[1255,320],[1258,322],
+    [1233,333],[1201,337]],434.9,1.35,[],1);
+  const shell=[
+    plate([[1254,318],[1264,307],[1272,308],[1297,340],[1296,351],[1286,353],
+      [1255,341]],441.75,7,bores,4),
+    plate([[1256,325],[1260,320],[1276,321],[1291,334],[1287,340],
+      [1273,343],[1258,340]],451.78,13,[],4),
+    plate([[1261,343.77],[1275,343.77],[1278,354],[1262,354]],451.9,12.2,[],3),
+    plate([[1260,354.74],[1281,354.74],[1281,359],[1261,359]],450.5,18,[],1),
+    plate([[1267,347],[1273,347],[1274,353.8],[1268,353.8]],459.04,2,[],1),
+    plate([[1263,359.75],[1279,359.75],[1281,367],[1265,368]],450.5,15,[],1),
+    eyeX(459.4,py,-1275,10,5,2.2)
+  ];
+  const crank:Shape[]=[
+    plate([[1219,319],[1222,311],[1230,310],[1277,319],[1286,327],
+      [1283,338],[1272,341],[1224,326]],464,6,
+      [[1275,330,5.5],[1244,322,2.25],[1227,318,3.35]],4),
+    eyeX(468.08,py,-1275,10,5.5,2.08),eyeX(468.08,py-12,-1227,7.6,3.28,2.08)
+  ];
+  for(const [a,b,c,d] of [[1236,322,1263,334],[1236,314,1263,322],[1249,325,1255,322.4]])
+    crank.push(between([467.89,b+rise,-a],[467.89,d+rise,-c],.85));
+
+  // Saddle wraps the two raised ribs. Keep the channel open underneath;
+  // the retaining return is part of the clip, not a new washer or bolt.
+  const clip=levelPlate([[1205.77,118.13],[1220,118.13],
+    [1225,119.05],[1259,119.05],[1266,113],[1266,88],[1260,81.41],
+    [1246,81.41],[1246,79.3],[1261,79.3],[1269,87],[1269,114],
+    [1260,122],[1224,121.6],[1219,120.4],[1205.77,120.4]],509,18,[],1.7);
+  const clipPos=clip.getAttribute("position");
+  for(let i=0;i<clipPos.count;i++){
+    const u=clipPos.getX(i)-509;
+    clipPos.setY(i,clipPos.getY(i)-.138*u);
+  }
+  clip.computeVertexNormals();
+  const tongue=deck([[467,-1173],[486,-1173],[515,-1190],[518,-1205],
+    [500,-1205],[498,-1199],[480,-1189],[467,-1189]],119.05,2.6,[],3,.35,8);
+  const tab=levelPlate([[1189,120.74],[1189,151],[1181,155],[1173,151],
+    [1173,120.74]],468.5,3,[[1181,146,3.35]],3);
+  const rib=levelPlate([[1176,120.74],[1186,120.74],[1183,135],[1179,135]],471.19,2.3,[],1);
+  const delta=arm.pose.clone().multiply(rearWishboneFit(59.178).pose.invert());
+  const lower=[clip,tongue,tab,rib];
+  for(const g of lower)g.applyMatrix4(delta);
+  const end=new THREE.Vector3(484,146,-1181).applyMatrix4(delta);
+  const eye:XYZ=[483,py-12,-1227],foot:XYZ=end.toArray();
+  const len=end.distanceTo(new THREE.Vector3(...eye));
+  // A capped revolved profile needs one triangle per pole per sector.
+  function solid(a:XYZ,b:XYZ,path:Pair[]){
+    const g=axisTube(a,b,path),index=g.getIndex()!;
+    const keep:number[]=[],p=g.getAttribute("position");
+    const same=(i:number,j:number)=>p.getX(i)===p.getX(j)&&p.getY(i)===p.getY(j)&&p.getZ(i)===p.getZ(j);
+    for(let i=0;i<index.count;i+=3){
+      const tri=[index.getX(i),index.getX(i+1),index.getX(i+2)];
+      if(tri.every((j,k)=>!same(j,tri[(k+1)%3])))keep.push(...tri);
+    }
+    return g.setIndex(keep);
+  }
+  const link:Shape[]=[solid(eye,foot,[[9.04,0],[9.04,4],[10,5.9],[12,6],[16,4.5],
+    [len-16,4.5],[len-12,6],[len-10,5.9],[len-9.04,4],[len-9.04,0]]),
+    between([458.32,py,-1275],[469,py,-1275],4.96)];
+  for(const [x,y,z,upper] of [[483,318,-1227,true],[484,146,-1181,false]] as const){
+    const parts=[new THREE.SphereGeometry(9,24,16).translate(x,y,z),
+      solid([x,y,z],[x+1,y,z],[[-22,0],[-22,3.1],[-13.8,3.1],[-13.7,5.4],
+        [-12.5,6.8],[-10,6.8],[-9.03,4.8],[-9.03,0]])];
+    for(const g of parts)link.push(upper?g.translate(0,rise,0):g.applyMatrix4(delta));
+  }
+  return [[[cheek,fold,support,stiffener,...lower],steel],[shell,rubber],[crank,0x48875c],[link,graphite]];
 }
 
 function rearLevelSender(integral:boolean):Finish[]{
@@ -2866,6 +5032,8 @@ function rearAccessory(target:string,fit:FrontFit){
     switch(target.slice(pdkShift.length)){
       case "Housing":return {...row("701-001 · 1","PDK 选挡机构（含壳体）","9G1.426.011.10","PR 250"),successor:"9G142601111"};
       case "Stand":return {...row("701-001 · 2","驻车锁拉线中央通道支座","9G1.426.209.00","PR 250"),eur:13.44};
+      case "Cable":return row("701-001 · 5","PDK 驻车锁拉索","9G2.426.033.10","PR 250");
+      case "CableBracket":return row("701-001 · 7","PDK 驻车锁拉索变速箱端支座","9G2.426.211.05","PR 250");
       case "Adjuster":return {...row("701-001 · 6","驻车锁拉线可调端","9G1.426.035.00","PR 250"),eur:452.52};
     }
   }
@@ -2905,7 +5073,72 @@ function rearAccessory(target:string,fit:FrontFit){
     return row("501-003 · 4",side+"后稳定杆卡圈螺栓（2 件）","900.378.107.01","M8 × 45");
 }
 
-function rearAirGuide(){
+// PET 501-001 #29, PR 009: two 14 mm saddles on the indexed #25.
+// Section bounds and longitudinal slopes in the radiusPose frame, before
+// applying the common guide transform. These are mesh fits, not OE dimensions.
+const guideStations=[
+  {z:-1012,x0:575.293,x1:602.203,y0:11.783,y1:61.210,dx0:-.04669,dx1:-.05262,dy0:-.42631,dy1:-.45371,reach:9.1,rake:.17},
+  {z:-1079,x0:578.640,x1:605.647,y0:40.138,y1:91.138,dx0:-.05111,dx1:-.04431,dy0:-.38678,dy1:-.43145,reach:6.25,rake:-.20},
+];
+
+function guideSaddle({z,x0,x1,y0,y1,dx0,dx1,dy0,dy1,reach,rake}:typeof guideStations[number]){
+  const edge=.45,clearance=.065,allowance=edge+clearance;
+  // Blend the mounting web into the outer wall, above the I-section waist.
+  const bracket=outline([
+    [x0-3,y0-3],[x1+3,y0-3],[x1+3,y1-10],[x1+reach,y1-8.5],
+    [x1+reach,y1-3.5],[x1+3,y1-2],[x1+3,y1+3],[x0-3,y1+3]
+  ],2.2);
+  const left=x0-allowance,right=x1+allowance,low=y0-allowance,high=y1+allowance;
+  bracket.holes.push(outline([[left,low],[right,low],[right,high],[left,high]],1.8));
+  const clip=cast(bracket,14,edge,6);
+  const p=clip.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),d=p.getZ(i);
+    const slope=THREE.MathUtils.lerp(dx0,dx1,(x-x0)/(x1-x0));
+    const dx=THREE.MathUtils.lerp(slope,rake,THREE.MathUtils.smoothstep(x-x1,3,reach-1));
+    const dy=THREE.MathUtils.lerp(dy0,dy1,(y-y0)/(y1-y0));
+    p.setXYZ(i,x+d*dx,y+d*dy,z+d);
+  }
+  clip.computeVertexNormals();
+  return clip;
+}
+
+// Loft the rolled lips together: the outlet curls across the wheel end,
+// whereas the original parallel edges left the lower return almost straight.
+// Stations [Z, upper X/Y, lower X/Y] are a PET silhouette fit in mm.
+function fittedRearAirGuide(){
+  const stations=[
+    [-991,607,77,620,49],[-1000,605,88,617,42],[-1014,604,98,614,41],
+    [-1038,600,110,613,54],[-1063,599,124,615,61],[-1083,600,136,619,66],
+    [-1105,604,141,632,84],[-1118,614,145,648,98],[-1126,630,135,663,104],
+    [-1133,650,129,681,109],[-1136,680,125,710,117]
+  ];
+  const upper=new THREE.CatmullRomCurve3(stations.map(([z,x,y])=>new THREE.Vector3(x,y,z)));
+  const lower=new THREE.CatmullRomCurve3(stations.map(([z,,,x,y])=>new THREE.Vector3(x,y,z)));
+  const wall=new THREE.BoxGeometry(1,1,1,1,10,80);
+  const p=wall.attributes.position;
+  for(let i=0;i<p.count;i++){
+    const u=.5-p.getZ(i),v=p.getY(i)+.5;
+    const top=upper.getPoint(u),bottom=lower.getPoint(u);
+    const tangent=lower.getTangent(u).lerp(upper.getTangent(u),v);
+    const normal=bottom.clone().sub(top).cross(tangent).normalize();
+    const q=bottom.lerp(top,v).addScaledVector(normal,p.getX(i)*3.6);
+    p.setXYZ(i,q.x,q.y,q.z);
+  }
+  wall.computeVertexNormals();
+  const bead=(curve:THREE.Curve<THREE.Vector3>)=>new THREE.TubeGeometry(curve,80,2.5,20);
+  const vanes:Shape[]=[wall,bead(upper),bead(lower)];
+  // The rib runs on the back of the duct, between the rolled edges.
+  const rib=stations.map(([z,x,y,bottomX,bottomY]):XYZ=>[
+    THREE.MathUtils.lerp(x,bottomX,.28)-1.6,THREE.MathUtils.lerp(y,bottomY,.28),z
+  ]);
+  vanes.push(pipe(rib,1.2));
+  for(const u of [0,1])vanes.push(between(upper.getPoint(u).toArray(),lower.getPoint(u).toArray(),2.5));
+  return [...vanes,...guideStations.map(guideSaddle)];
+}
+
+function rearAirGuide(indexedArm=false){
+  if(indexedArm)return fittedRearAirGuide();
   const vanes:Shape[]=[];
   const lip:XYZ[]=[],sill:XYZ[]=[],rail:XYZ[]=[];
   const sections=[
@@ -2959,14 +5192,23 @@ function rearAirGuide(){
 }
 
 const clampX=335,clampLow=37,clampHigh=107;
-function rearClamp(){
+const sportBarSeat:XYZ=[365,93,-1545],barSeat:XYZ=[clampX,72,-1549];
+function rearClamp(cradle=false){
   const ears=outline([[-18,27],[18,27],[18,117],[-18,117]],9);
-  const parts:Shape[]=[eyeX(clampX,72,-1549,25,21,35)];
+  const parts:Shape[]=[cradle?eyeX(...sportBarSeat,20,17,19):eyeX(...barSeat,25,21,35)];
   for(const y of [clampLow,clampHigh]){
     ears.holes.push(new THREE.Path().absarc(0,y,5,0,2*Math.PI,true));
   }
   parts.push(cast(ears,6,.6,9).translate(clampX,0,-1521));
-  for(const s of [-1,1])parts.push(between([clampX+s*11,72,-1522],[clampX+s*11,72,-1530],6));
+  for(const s of [-1,1]){
+    if(cradle){
+      const [x,y,z]=sportBarSeat;
+      parts.push(deck([[clampX+8,-1521],[clampX+17,-1521],[x+9,z+3],[x+8,z-6],
+        [x-9,z-6],[x-11,z+2],[clampX+8,-1530]],y+s*18,4,[],2,.45),
+        eyeX(x+s*8,y,z,21,17,2.5));
+    }
+    else parts.push(between([clampX+s*11,72,-1522],[clampX+s*11,72,-1530],6));
+  }
   return parts;
 }
 
@@ -2993,51 +5235,525 @@ function rearBracePlate(){
   return parts;
 }
 
-function rearClampHardware(spy:boolean){
+type BarMount={unit:number;origin:THREE.Vector3;pitch:number};
+function placeBarMount(g:Shape,{origin,pitch}:BarMount){
+  return g.rotateX(pitch).translate(origin.x,origin.y,origin.z);
+}
+// PET drawing units: centre to ear hole and rear face of the ear.
+const earPitchHalf=52,earFace=19.6;
+function rearClampHardware(spy:boolean,mount?:BarMount){
   const parts:Shape[]=[];
-  for(const y of [clampLow,clampHigh]){
-    const z=y===clampLow&&spy?-1528:-1524;
-    parts.push(between([clampX,y,z],[clampX,y,z+45],3.9),
-      bush(clampX,y,z-1,8.2,3.7,2,true),
-      new THREE.CylinderGeometry(7.5,7.5,6,6).rotateX(Math.PI/2).translate(clampX,y,z-5));
+  for(const side of [-1,1]){
+    const x=mount?0:clampX;
+    const y=mount?side*earPitchHalf*mount.unit:side<0?clampLow:clampHigh;
+    const z=mount?earFace*mount.unit:side<0&&spy?-1528:-1524;
+    parts.push(between([x,y,z],[x,y,z+45],3.9),
+      bush(x,y,z-1,8.2,3.7,2,true),
+      new THREE.CylinderGeometry(7.5,7.5,6,6).rotateX(Math.PI/2).translate(x,y,z-5));
   }
+  if(mount)for(const g of parts)placeBarMount(g,mount);
   return parts;
 }
 
-function rearBar(x:number,spy:boolean,right:boolean):Chassis {
+function barShoulder(side:number){
+  const rings:[number,number,number,number,number][]=[
+    [532.81,152.84,-1401.56,7.32,1.2],[525.43,150.75,-1402.73,2.28,0.83],[520.41,142.52,-1408.87,2.75,1.01],
+    [511.62,128.12,-1415.15,3.74,0.88],[515.98,106.47,-1416.24,5.71,1.38],
+    [485.98,93.86,-1408.31,12.52,0.49],[482.21,81.01,-1407.02,5.69,0.76],
+  ];
+  const axis=new THREE.Vector3(-41.5*side,-56.5,-23.5).normalize();
+  const rotation=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),axis);
+  const g=new THREE.CylinderGeometry(1,1,1,64,rings.length-1);
+  const p=g.attributes.position,v=new THREE.Vector3();
+  for(let i=0;i<p.count;i++){
+    const [x,y,z,r,flat]=rings[Math.round((p.getY(i)+.5)*(rings.length-1))];
+    v.set(p.getX(i)*r,0,p.getZ(i)*r).applyQuaternion(rotation);
+    p.setXYZ(i,side*x+v.x,y+v.y*flat,z+v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function shapeBarEnd(tube:THREE.TubeGeometry,side:number,eye:number,angle:number,root:number){
+  const {position,normal}=tube.attributes;
+  const {radialSegments,tubularSegments}=tube.parameters;
+  const stride=radialSegments+1,count=20;
+  const index=(i:number)=>side>0?tubularSegments-count+i:count-i;
+  const center=(i:number)=>{
+    const j=index(i)*stride;
+    return new THREE.Vector3().fromBufferAttribute(position,j)
+      .lerp(new THREE.Vector3().fromBufferAttribute(position,j+radialSegments/2),.5);
+  };
+  const start=center(0),lead=center(1).sub(center(-1)).setLength(19).add(start);
+  const curve=new THREE.CubicBezierCurve3(start,lead,new THREE.Vector3(side*(eye-1),161,-1404),
+    new THREE.Vector3(side*eye,sportDropFoot[1]+root*Math.sin(angle),sportDropFoot[2]+root*Math.cos(angle)));
+  const rotation=new THREE.Quaternion(),v=new THREE.Vector3();
+  for(let i=1;i<=count;i++){
+    const old=center(i),target=curve.getPoint(i/count);
+    rotation.setFromUnitVectors(tube.tangents[index(i)],curve.getTangent(i/count).multiplyScalar(side));
+    for(let j=index(i)*stride;j<(index(i)+1)*stride;j++){
+      v.fromBufferAttribute(position,j).sub(old).applyQuaternion(rotation).add(target);
+      position.setXYZ(j,v.x,v.y,v.z);
+      v.fromBufferAttribute(normal,j).applyQuaternion(rotation);
+      normal.setXYZ(j,v.x,v.y,v.z);
+    }
+  }
+}
+
+// V497 lower ear pair in carrier coordinates. The upper stud is horizontal,
+// so use the bore's plan direction and the height at its rear entrance.
+const linkEarAxis=new THREE.Vector3(-.033916,-.001371,1).normalize();
+const linkEar=(face:number)=>new THREE.Vector3(face-217.82855,rearY+76.56008,rearZ-7.212);
+
+// PET 501-003. Seat both clamps on the mirrored rear faces of 501-001
+// #5. The casting lacks tapped holes: use its lower lip and upper pad.
+// Keep the original scale, ball housings and the knuckle-side stud pose.
+function stabilizerAssembly(root:THREE.Object3D,lift:number){
+  const bar=root.getObjectByName("tripo_node_8343f07c-fb82-4816-8222-db11a0b04841");
+  const rod=root.getObjectByName("P05_CouplingRod_981");
+  if(!(bar instanceof THREE.Mesh)||!bar.geometry.index||!rod)return;
+  const pitch=rod.userData.centrePitch;
+  const parts=rod.children.filter((o):o is THREE.Mesh=>o instanceof THREE.Mesh);
+  if(!(pitch>0)||rod.position.x>=0||parts.length!==4||parts.some(o=>!o.geometry.index))return;
+
+  const left=rearFace(false,false),right=rearFace(true,false);
+  const midX=(left-right)/2;
+  const axis=linkEarAxis.clone().setY(0).normalize();
+  const seat=linkEar((left+right)/2).addScaledVector(linkEarAxis,-38.55);
+  // 33.25 model units to the upper washer, 287.7 between ball centres.
+  const washer=pitch*33.25/287.7;
+  const scale=seat.x/(-rod.position.x+washer*axis.x);
+  const upper=seat.addScaledVector(axis,-washer*scale);
+  const unit=pitch*scale/287.7;
+  // Scene mm, relative to the same support lift as fitRearSideMember.
+  // In each pre-mirror frame the bushing sits just outside the #1 collar.
+  const origin=new THREE.Vector3(488.6*unit,50.3+lift,-1582.565);
+  const mount={unit,origin,pitch:THREE.MathUtils.degToRad(4.5)};
+  // Keep both arms above the toe links with the clamp axis fixed.
+  const pitchX=THREE.MathUtils.degToRad(-36);
+  // Rotate the rigid span around its bearing line, not the link eyes.
+  const eye=origin.clone().setX(0).add(new THREE.Vector3(0,22.8-.86,235.8)
+    .multiplyScalar(unit).applyAxisAngle(new THREE.Vector3(1,0,0),pitchX));
+  const tube=bar.geometry.clone().translate(0,pitch/2-rod.position.y,-rod.position.z)
+    .rotateY(Math.PI).rotateX(pitchX)
+    .scale(scale,scale,scale).translate(0,eye.y,eye.z);
+
+  const yaw=Math.atan2(axis.z,-axis.x);
+  const foot=new THREE.Vector3(upper.x,eye.y,eye.z);
+  // Remove only triangles bridging the two existing 25-unit neck rings.
+  // Rigids on either side retain their original normals and stud lengths.
+  function joint(mesh:THREE.Mesh,top:THREE.Vector3){
+    const g=mesh.geometry.toNonIndexed();
+    const {position,normal}=g.attributes;
+    const keep:number[]=[];
+    const v=new THREE.Vector3(),Y=new THREE.Vector3(0,1,0);
+    for(let i=0;i<position.count;i+=3){
+      const head=position.getY(i)>0;
+      if((position.getY(i+1)>0)!==head||(position.getY(i+2)>0)!==head)continue;
+      keep.push(i,i+1,i+2);
+      const angle=head?yaw:Math.PI;
+      for(let j=i;j<i+3;j++){
+        v.fromBufferAttribute(position,j);
+        v.y+=head?-pitch/2:pitch/2;
+        v.applyAxisAngle(Y,angle).multiplyScalar(scale).add(head?top:foot);
+        position.setXYZ(j,v.x,v.y,v.z);
+        v.fromBufferAttribute(normal,j).applyAxisAngle(Y,angle);
+        normal.setXYZ(j,v.x,v.y,v.z);
+      }
+    }
+    g.setIndex(keep);
+    return g.toNonIndexed();
+  }
+  // Straight shank between the existing horizontal neck rings. Shear the
+  // open cylinder so the ends sit flush without tilting either ball stud.
+  const links=[midX,-midX].map(dx=>{
+    const top=upper.clone().add(new THREE.Vector3(dx,0,0));
+    const [body,boot,stud,drive]=parts.map(mesh=>joint(mesh,top));
+    const start=top.clone().add(new THREE.Vector3(0,-25*unit,0));
+    const end=foot.clone().add(new THREE.Vector3(0,25*unit,0));
+    const span=start.clone().sub(end);
+    const center=start.clone().lerp(end,.5);
+    const shear=new THREE.Matrix4().makeShear(0,0,span.x/span.y,span.z/span.y,0,0);
+    const radius=6.08*unit;
+    const shaft=new THREE.CylinderGeometry(radius,radius,span.y,80,1,true)
+      .applyMatrix4(shear.setPosition(center)).deleteAttribute("uv").toNonIndexed();
+    return mergeGeometries([mergeGeometries([body,stud,drive,shaft]),boot],true);
+  });
+  return {tube,mount,links};
+}
+
+// 501-003 / 5. On the V497 casting the link passes through the LOWER
+// pair of ears (WM 427119, fig. 3), not the strut clamp screw above it.
+// Values here are fits in the installed model, not Porsche dimensions.
+function indexedRearLink(face:number):Finish[]{
+  const upperAxis=linkEarAxis;
+  const lowerAxis=new THREE.Vector3(-1,0,0);
+  const upper=linkEar(face).addScaledVector(upperAxis,-62);
+  // Use the same joint spacing on both sides. The bar is centred,
+  // whereas the two wheel faces have slightly different offsets.
+  const lower=new THREE.Vector3(face-177.557,sportDropFoot[1],sportDropFoot[2]);
+  const metal:number[]=[],rubberBoots:number[]=[];
+  const steps=64,angle=2*Math.PI/steps;
+  const tri=(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3,dst=metal)=>{
+    dst.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z);
+  };
+  function join(a:THREE.Vector3[],b:THREE.Vector3[],dst=metal,open=false){
+    for(let i=0;i<a.length;i++){
+      if(open&&(i<4||i>=steps-4))continue;
+      const j=(i+1)%a.length;
+      if(!a[i].equals(a[j]))tri(a[i],a[j],b[i],dst);
+      if(!b[i].equals(b[j]))tri(b[i],a[j],b[j],dst);
+    }
+  }
+  function socket(origin:THREE.Vector3,end:THREE.Vector3,n:THREE.Vector3,top:boolean){
+    const stem=end.clone().sub(origin).normalize();
+    const x=stem.clone().projectOnPlane(n).normalize();
+    const y=new THREE.Vector3().crossVectors(n,x);
+    const z=new THREE.Vector3().crossVectors(stem,y);
+    const circle=(t:number,r:number,style:"round"|"hex"|"torx"="round")=>
+      Array.from({length:steps},(_,i)=>{
+        const a=i*angle,sector=Math.PI/3;
+        const k=style==="hex"?1/Math.cos(a-sector*Math.round(a/sector)):
+          style==="torx"?1+.12*Math.cos(6*a):1;
+        return origin.clone().addScaledVector(n,t)
+          .addScaledVector(x,r*k*Math.cos(a)).addScaledVector(y,r*k*Math.sin(a));
+      });
+    let row=circle(-12.3,0);
+    function extend(next:THREE.Vector3[],dst=metal,open=false){
+      join(row,next,dst,open);row=next;
+    }
+    // Rolled closure and bearing housing. Leave a window in the cylindrical
+    // wall for the neck so the forged rod has no internal end caps.
+    for(const [t,r] of [[-12.3,6.8],[-13.4,8.2],[-13.4,10.5],[-12,12.5],
+      [-10.4,13.9],[-8.2,14.6],[-6,14.8]])extend(circle(t,r));
+    const windowRows=[row];
+    for(let i=1;i<=8;i++){
+      extend(circle(-6+1.5*i,14.8),metal,true);
+      windowRows.push(row);
+    }
+    const neck:THREE.Vector3[]=[];
+    for(let k=0;k<32;k++){
+      const j=k<8?0:k<16?k-8:k<24?8:32-k;
+      const i=k<8?k-4:k<16?4:k<24?20-k:-4;
+      neck.push(windowRows[j][(i+steps)%steps]);
+    }
+    let previous=neck;
+    for(const [t,r] of [[17.65,5.4],[21.3,4.52],[25,4.12]]){
+      const ring=neck.map((_,i)=>{
+        const a=i*Math.PI/16-Math.PI*.75;
+        return origin.clone().addScaledVector(stem,t).addScaledVector(y,r*Math.cos(a))
+          .addScaledVector(z,r*Math.sin(a));
+      });
+      join(previous,ring);previous=ring;
+    }
+    extend(circle(6.8,14.4));extend(circle(7.2,13.6));
+    // The boots and the integral studs belong to the coupling rod; no
+    // separate nuts or bolts. The upper stud follows the longitudinal through bore.
+    const seat=top?23.70:lower.x-(sportDropFoot[0]-21.5+5.5)-.035;
+    for(const [t,r] of [[7.35,13.8],[8,15.3],[9.4,15.3],[10.3,14.1],[11,13.7],
+      [seat-6.6,11],[seat-5.6,8.5],[seat-5,8.5],[seat-4.85,7.65]])
+      extend(circle(t,r),rubberBoots);
+    extend(circle(seat-4.8,8.45,"hex"));
+    extend(circle(seat-1.9,8.45,"hex"));
+    extend(circle(seat-1.4,top?11.3:10.2));
+    extend(circle(seat-.25,top?11.3:10.2));
+    extend(circle(seat,top?10.95:9.85));
+    // Keep the nominal stud envelopes even where the scanned carrier bore
+    // is undersize. Do not shrink the shaft to hide a casting discrepancy.
+    const radius=top?6:5,tip=top?115:45.5;
+    extend(circle(seat,radius));extend(circle(tip-.9,radius));
+    extend(circle(tip,radius-.9));
+    for(const h of [tip,tip-.5,tip-4.6])extend(circle(h,top?2.73:2.2,"torx"));
+    extend(circle(tip-4.6,0));
+    return previous;
+  }
+  const a=socket(upper,lower,upperAxis,true),b=socket(lower,upper,lowerAxis,false);
+  let start=0;
+  for(let i=1;i<b.length;i++)if(a[0].distanceToSquared(b[i])<a[0].distanceToSquared(b[start]))start=i;
+  join(a,b.map((_,i)=>b[(start+b.length-i)%b.length]));
+  const surface=(coords:number[])=>toCreasedNormals(new THREE.BufferGeometry()
+    .setAttribute("position",new THREE.Float32BufferAttribute(coords,3)),Math.PI/5);
+  return [[[surface(metal)],steel],[[surface(rubberBoots)],rubber]];
+}
+
+// PET 501-003, WM 429019: rear-facing saddle, M8 pair on each side,
+// single transverse M10 eye per arm. Only for the fitted 009/029 assembly.
+// Section, pitch and rear envelope are model fits, not production dimensions.
+// The current side casting has no matching pair of threaded holes.
+function fittedStabilizerSeat(lift:number):XYZ{
+  return [356,67+lift,-1578.6];
+}
+
+// Local pitch obtained from the rear surfaces of #5 at both feet and
+// the rubber back. Keep the same transform for the two existing bolts.
+function saddlePitch(g:Shape,y:number,z:number){
+  return g.translate(0,-y,-z).rotateX(-2.84*Math.PI/180).translate(0,y,z);
+}
+
+function fittedStabilizer(right:boolean,lift:number,face:number,mount?:BarMount):Chassis{
+  const [cx,cy,cz]=fittedStabilizerSeat(lift);
+  const point=(x:number,y:number,z:number)=>new THREE.Vector3(x,y,z);
+  const X=point(1,0,0),Y=point(0,1,0),Z=point(0,0,1);
+  const at=mount?point(0,0,0):point(cx,cy,cz),ringSize=48;
+  function place(g:Shape){
+    if(!mount)return saddlePitch(g,cy,cz);
+    const {unit}=mount;
+    return placeBarMount(g.scale(unit,unit,unit),mount);
+  }
+  const row=(n:number,fn:(i:number)=>THREE.Vector3)=>Array.from({length:n},(_,i)=>fn(i));
+  const xyz:number[]=[];
+  const bridge=(a:THREE.Vector3[],b:THREE.Vector3[],skip=0)=>{
+    for(let i=skip;i<a.length;i++){
+      const j=(i+1)%a.length;
+      for(const p of [a[i],a[j],b[j],b[j],b[i],a[i]])xyz.push(p.x,p.y,p.z);
+    }
+  };
+  function finish(){
+    const raw=new THREE.BufferGeometry().setAttribute("position",new THREE.Float32BufferAttribute(xyz,3));
+    xyz.length=0;
+    return toCreasedNormals(raw,Math.PI/4);
+  }
+  // Width and thickness stations run continuously into the forged eyes
+  // and the two pierced tabs. No discs across the neck or overlapped caps.
+  function rect(o:THREE.Vector3,h:THREE.Vector3,w:THREE.Vector3,a:number,b:number){
+    return row(ringSize,i=>{
+      const k=i%24,s=i<24?1:-1;
+      return o.clone().addScaledVector(h,s*a*(k<16?1:1-(k-16)/4))
+        .addScaledVector(w,s*b*(k<16?k/8-1:1));
+    });
+  }
+  function eye(o:THREE.Vector3,h:THREE.Vector3,w:THREE.Vector3,a:number,b:number,reach:number,r:number){
+    const t=h.clone().cross(w),base=rect(o,h,w,a,b);
+    const center=o.clone().addScaledVector(t,reach);
+    const rim=(x:number)=>row(64,i=>{
+      const angle=(i-24)*Math.PI/32;
+      const y=i<16?b*(i/8-1):i<24?b:i<56?b*Math.cos(angle):-b;
+      const z=i<16?-reach:i<24?reach*(i-24)/8:i<56?b*Math.sin(angle):reach*(56-i)/8;
+      return center.clone().addScaledVector(h,x).addScaledVector(w,y).addScaledVector(t,z);
+    });
+    const bore=(x:number,radius:number)=>row(64,i=>{
+      const q=(i-24)*Math.PI/32;
+      return center.clone().addScaledVector(h,x).addScaledVector(w,radius*Math.cos(q)).addScaledVector(t,radius*Math.sin(q));
+    });
+    const front=rim(a),back=rim(-a);
+    let edge=front;
+    for(const next of [bore(a,r+.65),bore(a-.65,r),bore(.65-a,r),bore(-a,r+.65),back]){
+      bridge(edge,next);edge=next;
+    }
+    let wall=back;
+    for(let i=1;i<=8;i++){
+      const next=i===8?front:rim(-a+i*a/4);
+      bridge(wall,next,16);wall=next;
+    }
+    return base;
+  }
+
+  // #3: pressed channel with raised edges, radiused returns and two
+  // pierced ears. The assembly uses #1 drawing units; fallback uses mm.
+  const gauge=mount?2.7:2,halfWidth=mount?15:11.7;
+  const arch=mount?28.5:21.5,bend=mount?6:4;
+  const earZ=mount?earFace+gauge:17.5,earY=mount?earPitchHalf:35,reach=mount?15:9;
+  for(const s of [-1,1]){
+    const tab=(y:number,z:number,ny:number,nz:number)=>{
+      const normal=point(0,ny,s*nz);
+      const section=rect(at.clone().add(point(0,s*y,z)),normal,X,gauge,halfWidth);
+      // Twin stiffening beads on the outside, fading out before the feet.
+      const rise=mount?3.2*(1-THREE.MathUtils.smoothstep(z,0,earZ-bend))
+        :1.65*(1-THREE.MathUtils.smoothstep(z,0,13.5));
+      for(let i=1;i<16;i++){
+        const offset=Math.abs(Math.abs(i-8)-6);
+        const bead=offset===0?1:offset===1 ? .65 : 0;
+        section[(s<0?0:24)+i].addScaledVector(normal,-s*rise*bead);
+      }
+      return section;
+    };
+    let prev=tab(0,-arch,0,1);
+    for(let i=1;i<=24;i++){
+      const q=i*Math.PI/48,c=Math.cos(q),u=Math.sin(q);
+      const next=tab(arch*u,-arch*c,-u,c);
+      bridge(prev,next);prev=next;
+    }
+    for(let i=0;i<=10;i++){
+      const q=i*Math.PI/20,c=Math.cos(q),u=Math.sin(q);
+      const next=tab(arch+bend*(1-c),earZ-bend*(1-u),-c,u);
+      bridge(prev,next);prev=next;
+    }
+    bridge(prev,eye(at.clone().add(point(0,s*(earY-reach),earZ)),point(0,0,s),X,
+      gauge,halfWidth,reach,mount?6.35:4.45));
+  }
+  const strap=place(finish());
+
+  // #2: through bore on the transverse bar, chamfered ends and two
+  // retaining lips flanking the strap. The relief is on the rear face.
+  if(mount){
+    const ring=(x:number,r:number)=>row(128,i=>{
+      const q=i*Math.PI/64,c=Math.cos(q),u=Math.sin(q);
+      if(r<18)return point(x,r*c,r*u);
+      const flat=Math.min(r/Math.max(Math.abs(c),1e-8),24.7/Math.max(u,1e-8),r+4);
+      const relief=1.3*(1-THREE.MathUtils.smoothstep(Math.abs(c),.025,.09));
+      const k=u>0?flat:r-relief;
+      return point(x,k*c,k*u);
+    });
+    let prev=ring(-22,17.1);
+    for(const [x,r] of [[-22,23.4],[-21.5,25.4],[-20,27.6],[-18.5,28.7],[-16.8,28.7],
+      [-15.3,25.65],[15.3,25.65],[16.8,28.7],[18.5,28.7],[20,27.6],[21.5,25.4],
+      [22,23.4],[22,17.1],[20.9,15.93],[-20.9,15.93],[-22,17.1]]){
+      const next=ring(x,r);
+      bridge(prev,next);prev=next;
+    }
+    return {"2_5013":[[[strap],steel]],"3_5013":[[[place(finish())],rubber]]};
+  }
+
+  // Legacy plate-mounted bearing when the PET bar is unavailable.
+  const bushRing=(x:number,r:number,flat=false)=>row(128,i=>{
+    const q=i*Math.PI/64,c=Math.cos(q),u=Math.sin(q);
+    const k=flat&&u>0
+      ? Math.min(r/Math.max(1e-9,Math.abs(c)),19.39/u,25.5/Math.sqrt(1+.26*c*c))
+      : r;
+    return at.clone().add(point(x,k*c,k*u));
+  });
+  let previous=bushRing(-18,11.8);
+  for(const [x,r] of [[-18,19.8],[-17,21.7],[-15,22],[-13,21.7],[-11.8,19.46],
+    [0,19.46],[11.8,19.46],[13,21.7],[15,22],[17,21.7],[18,19.8],[18,11.8],
+    [17.2,11.05],[-17.2,11.05],[-18,11.8]]){
+    const next=bushRing(x,r,r>16);
+    bridge(previous,next);previous=next;
+  }
+  const bearing=saddlePitch(finish(),cy,cz);
+  const components:Chassis={
+    "2_5013":[[[strap],steel]],"3_5013":[[[bearing],rubber]]
+  };
+  components["1_5013"]=indexedRearLink(face);
+  if(right)return components;
+
+  // One swept section from centre through the locating bead and double
+  // bend to the flattened eye. Retain the installed link axes at both ends.
+  const radius=11,foot=sportDropFoot,ex=foot[0]-21.5;
+  const round=(o:THREE.Vector3,t:THREE.Vector3,r:number)=>{
+    const h=Y.clone().cross(t).normalize(),w=t.clone().cross(h).normalize();
+    return row(ringSize,i=>{
+      const q=(i-8)*Math.PI/24;
+      return o.clone().addScaledVector(h,r*Math.cos(q)).addScaledVector(w,r*Math.sin(q));
+    });
+  };
+  // Centre passes under the PDK case, behind its sump and above #8.
+  // Both sides use the same curve, even where casing clearance differs.
+  const mid=point(0,78,-1615);
+  let last=round(mid,X,radius);
+  const through=(next:THREE.Vector3[])=>{bridge(last,next);last=next;};
+  const sweep=(points:THREE.Vector3[],steps:number)=>{
+    const path=new THREE.CatmullRomCurve3(points);
+    for(let i=1;i<=steps;i++)through(round(path.getPointAt(i/steps),path.getTangentAt(i/steps),radius));
+  };
+  sweep([mid,point(69,78,-1615),point(92,79,-1615),point(121,87.5,-1616),
+    point(145,88.5,-1614),point(166,89,-1610),point(182,92,-1604),
+    point(202,99,-1595),point(231,107,-1587),point(270,cy-11,cz),
+    point(294,cy-10,cz),point(326,cy-1,cz),point(cx-25,cy,cz),point(cx-20,cy,cz)],54);
+  for(const [dx,r] of [[18.4,11],[19.2,12.8],[20.4,14],[23.6,14],[24.8,12.8],[25.6,11],[39,11]])
+    through(round(point(cx+dx,cy,cz),X,r));
+  const axis=point(0,.57,.822).normalize(),across=axis.clone().cross(X);
+  const lug=(distance:number)=>point(ex,foot[1],foot[2]).addScaledVector(axis,-distance);
+  sweep([point(cx+39,cy,cz),point(424,cy,cz),point(441,cy-3,cz+3),
+    point(452,cy-15,cz+12),point(459,cy-57,-1534),point(465,cy-69,-1514),
+    point(477,cy-67,-1489),point(510,93,-1439),point(537,123,-1400),
+    point(552,134,-1388),lug(30),lug(27)],76);
+  for(let i=1;i<=4;i++){
+    const o=lug(27-i*2.5);
+    const flat=rect(o,X,across,5.5,13.5),s=THREE.MathUtils.smoothstep(i,0,4);
+    through(round(o,axis,radius).map((p,j)=>p.lerp(flat[j],s)));
+  }
+  through(eye(lug(15),X,across,5.5,13.5,15,5.4));
+  const half=xyz.length;
+  for(let i=0;i<half;i+=9){
+    for(const j of [i,i+6,i+3])xyz.push(-xyz[j],xyz[j+1],xyz[j+2]);
+  }
+  components["0_5013"]=[[[finish()],graphite]];
+  return components;
+}
+
+function rearBar(x:number,spy:boolean,right:boolean,cradle=false,carrierX?:number,seatLift?:number,mount?:BarMount):Chassis {
+  if(seatLift!==undefined&&carrierX!==undefined)return fittedStabilizer(right,seatLift,carrierX,mount);
   const r=spy?11:10;
   const bar:Shape[]=[];
+  const low:XYZ=cradle?sportDropFoot:[622,156,-1356];
+  const eye=cradle?low[0]-21.5:600;
   if(!right){
-    const slope=spy ? .51 : .46,root=spy?-46:-24;
-    const path:XYZ[]=[[0,72,-1549],[300,72,-1549],[374,72,-1549]];
+    const slope=spy ? .51 : cradle ? -.58 : .46,root=spy?-46:-24;
+    const path:XYZ[]=cradle?[[0,78,-1545],[92,78,-1546],[150,74,-1543],[190,77.5,-1537],[228,88.5,-1535],
+      [264,102,-1551],[291,103,-1559],[313,97,-1554],[337,93,-1545],[348,93,-1545],sportBarSeat,[380,93,-1545]]:
+      [[0,72,-1549],[300,72,-1549],[374,72,-1549]];
     if(spy)path.push([473,72,-1549],[513,76,-1544],[544,88,-1520],[575,110,-1464]);
+    else if(cradle)path.push([383,93,-1545],[395.71,94.8,-1542.53],[407.3,89.99,-1535.1],[418.93,78.16,-1514.27],
+      [434.37,64.89,-1480.82],[458.07,60.35,-1456.1],[480.51,60.24,-1437.87],[501.58,74.83,-1415.96],
+      [508.15,95.94,-1388.68],[533.11,136.58,-1393.97],[554.93,158.47,-1397.22]);
     else path.push([410,72,-1549],[441,77,-1537],[474,88,-1498],[501,91,-1486],
       [552,96,-1471],[580,113,-1441]);
-    path.push([597,156+(root-20)*Math.sin(slope),-1356+(root-20)*Math.cos(slope)],
+    path.push(cradle&&!spy?[584.06,177.55,-1388.29]:[597,156+(root-20)*Math.sin(slope),-1356+(root-20)*Math.cos(slope)],
       [600,156+root*Math.sin(slope),-1356+root*Math.cos(slope)]);
     const mirror=path.slice(1).reverse().map(([x,y,z]):XYZ=>[-x,y,z]);
-    bar.push(pipe([...mirror,...path],r));
+    const tube=pipe([...mirror,...path],r);
+    if(cradle&&!spy){
+      const {position,normal}=tube.attributes;
+      const stride=tube.parameters.radialSegments+1;
+      const center=new THREE.Vector3(),offset=new THREE.Vector3();
+      for(let i=0;i<position.count;i+=stride){
+        center.fromBufferAttribute(position,i).add(offset.fromBufferAttribute(position,i+(stride-1)/2)).multiplyScalar(.5);
+        const x=Math.abs(center.x),step=THREE.MathUtils.smoothstep;
+        const bend=step(x,394,405)*(1-step(x,414,456));
+        const rise=1.63*step(x,411,494.4)*
+          (1-step(center.y,74,95))+.32*bend;
+        const lift=step(x,392,414)*(1-step(x,463,485));
+        if(!rise&&!lift)continue;
+        for(let j=i;j<i+stride;j++){
+          offset.fromBufferAttribute(normal,j).multiplyScalar(rise);
+          position.setXYZ(j,position.getX(j)+offset.x,position.getY(j)+offset.y+lift,position.getZ(j)+offset.z);
+        }
+      }
+    }
+    const endAngle=cradle&&!spy ? -.23 : slope;
+    if(cradle&&!spy)for(const side of [-1,1])shapeBarEnd(tube,side,eye,endAngle,root);
+    bar.push(tube);
+    if(cradle&&!spy){
+      bar.push(barShoulder(-1),barShoulder(1));
+      for(const side of [-1,1])bar.push(uprightSweep([
+        [-side*123,523,-1391,5,5],[-side*125,528,-1392,9,8],[-side*128,534,-1394,12,11],
+        [-side*131,541,-1396,13,13],[-side*137,548,-1397,15,15],[-side*146,555,-1399,17,17],
+        [-side*156,561,-1401,17,16],[-side*162,566,-1401,11,9]
+      ]).rotateZ(-side*Math.PI/2));
+    }
     const last=spy?24:0;
     const end=outline([[root-5,-8],[-last-11,-13],[last+6,-13],[last+13,-7],
       [last+13,7],[last+6,13],[-last-11,13],[root-5,8]],6);
     for(const u of spy?[-24,0,24]:[0])end.holes.push(new THREE.Path().absarc(u,0,6.5,0,2*Math.PI,true));
     for(const s of [-1,1]){
-      bar.push(cast(end,11,1,8).rotateY(-Math.PI/2).rotateX(-slope).translate(s*600,156,-1356),
-        axisTube([s*372,72,-1549],[s*373,72,-1549],[[-5,r],[-4,r+2],[-2,r+3],[2,r+3],[4,r+2],[5,r]]));
+      const [,y,z]=cradle?sportBarSeat:barSeat,lip=s*(cradle?382:372);
+      bar.push(cast(end,11,1,8).rotateY(-Math.PI/2).rotateX(-endAngle).translate(s*eye,low[1],low[2]),
+        axisTube([lip,y,z],[lip+s,y,z],[[-5,r],[-4,r+2],[-2,r+3],[2,r+3],[4,r+2],[5,r]]));
     }
   }
-  const high:XYZ=[x-strutInset-38,rearY+134,rearZ-49],low:XYZ=[622,156,-1356];
+  if(cradle&&carrierX!==undefined)return {
+    "0_5013":[[bar,graphite]],"1_5013":indexedRearLink(carrierX),
+    "2_5013":[[rearClamp(true),steel]],"3_5013":[[[eyeX(...sportBarSeat,17,r,24)],rubber]]
+  };
+  const high:XYZ=cradle?sportDropHead:[x-strutInset-38,rearY+134,rearZ-(spy?49:dropLugZ)];
+  const stud=cradle?high[0]+53:x-strutInset+19;
   const length=new THREE.Vector3(...high).distanceTo(new THREE.Vector3(...low));
   const head=([a,b,c]:XYZ,dir:number)=>axisTube([a,b,c],[a+dir,b,c],
     [[-11,0],[-11,10],[-10,13],[-8,14.5],[2,14.5],[4,15],[6,14],[7,11],[7,0]]);
   const link=[axisTube(low,high,[[11,0],[11,8],[15,6],[21,4.5],[length-21,4.5],
     [length-15,6],[length-11,8],[length-11,0]]),head(low,-1),head(high,1),
-    between(high,[x-strutInset+19,high[1],high[2]],5.9),between(low,[584,low[1],low[2]],5),
-    eyeX(x-strutInset+16,high[1],high[2],10,6,8),eyeX(587,156,-1356,9,5,7)];
+    between(high,[stud,high[1],high[2]],5.9),between(low,[eye-16,low[1],low[2]],5),
+    eyeX(stud-3,high[1],high[2],10,6,8),eyeX(eye-13,low[1],low[2],9,5,7)];
   const seal=([a,b,c]:XYZ,dir:number)=>axisTube([a,b,c],[a+dir,b,c],
     [[6,6],[6,13],[8,15.5],[11,15.5],[14,12],[16,9],[16,6]]);
-  return {"0_5013":[[bar,graphite]],"1_5013":[[link,steel],[[seal(high,1),seal(low,-1)],rubber]],
-    "2_5013":[[rearClamp(),steel]],"3_5013":[[[eyeX(335,72,-1549,21,r,38)],rubber]]};
+  const boots=[seal(high,1),seal(low,-1)];
+  if(cradle){
+    const [a,b,c]=high;
+    boots.push(eyeX(a-9,b,c,15,8,6));
+    link.push(eyeX(a-12,b,c,9,4,4));
+  }
+  return {"0_5013":[[bar,graphite]],"1_5013":[[link,steel],[boots,rubber]],
+    "2_5013":[[rearClamp(cradle),steel]],"3_5013":[[[cradle?eyeX(...sportBarSeat,17,r,24):eyeX(...barSeat,21,r,38)],rubber]]};
 }
 
 function rearSpringPan(right:boolean){
@@ -3075,25 +5791,33 @@ function rearCentringRing(){
   return [plate,sleeve];
 }
 
-function rearSpring(x:number,right:boolean,spy:boolean,pasm:boolean):Chassis {
+// WM 4X00IN: nominal vertical travel relative to 477, not wheel displacement.
+// The existing 475 upper seat is the fitted reference. Project the difference
+// onto the strut, keeping the lower housing and wheel carrier clamped together.
+const rearDropMm = {"477":0,"475":10,"X73":20} as const;
+
+function rearSpring(x:number,right:boolean,spy:boolean,pasm:boolean,lift:number,pr:ReturnType<typeof suspensionPr>,carrierX?:number):Chassis {
   const origin=new THREE.Vector3(x-strutInset,rearY+121,rearZ-9);
   const axis=new THREE.Vector3(-12,46,-3).normalize();
+  const travel=spy||pr==="029"?0:(rearDropMm["475"]-rearDropMm[pr])/axis.y;
+  origin.addScaledVector(axis,lift);
   const rotation=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),axis);
   const turn=(profile:Pair[])=>axisTube([0,0,0],[0,1,0],profile);
   const barrel:Pair[]=spy?[[47,25.7],[49,24]]:[[43,25.7],[46,27],[50,29.5],[53,30],[70,30],[74,28],[78,24]];
   const tab=outline([[24,17],[31,17],[34,22],[34,38],[31,44],[24,44]],2);
-  const damper:Shape[]=[turn([[-22,0],[-22,20],[-21,24],[-19,25.7],...barrel,
+  const tip=-22-(spy||pr==="029"?0:lift);
+  const damper:Shape[]=[turn([[tip,0],[tip,20],[tip+1,24],[tip+3,25.7],...barrel,
     [91,24],[92,25.5],[97,25.5],[99,24],[131,24],[131,10],[129,0]]),
     cast(tab,3,.55),...rearSpringPan(right)];
   const stem:Shape[]=[turn([[129,10],[129,24],[131,25],[136,25],[138,23],[138,16],[137,15],[137,10]]),
-    turn([[131,0],[131,10],[139,10],[140,9],[261,9],[264,7],[303,7],[304,0]])];
-  if(pasm)stem.push(bush(0,52,0,31,27,5),between([0,301,0],[0,311,0],6));
+    turn([[131,0],[131,10],[139,10],[140,9],[261+travel,9],[264+travel,7],[303+travel,7],[304+travel,0]])];
+  if(pasm)stem.push(bush(0,52,0,31,27,5),between([0,301+travel,0],[0,311+travel,0],6));
   const wire=spy?6.3:pasm?6:5.8;
   const turns=spy?4.25:4.75;
   const coilPoints:THREE.Vector3[]=[];
   for(let i=0;i<=240;i++){
     const t=i/240,a=(right?-1:1)*t*Math.PI*2*turns;
-    const y=105+wire+(121-2*wire)*(t-.35*Math.sin(t*Math.PI*2)/(2*Math.PI));
+    const y=105+wire+(121+travel-2*wire)*(t-.35*Math.sin(t*Math.PI*2)/(2*Math.PI));
     const radius=41+3.5*Math.sin(t*Math.PI)-1.5*t;
     coilPoints.push(new THREE.Vector3(radius*Math.cos(a),y,radius*Math.sin(a)));
   }
@@ -3129,9 +5853,10 @@ function rearSpring(x:number,right:boolean,spy:boolean,pasm:boolean):Chassis {
     "7_502":[[[stop],0xb39773]],
     "8_502":[[[bush(0,287,0,19,7,4),cast(nut,12,.5).rotateX(Math.PI/2).translate(0,295,0)],steel]]
   };
-  for(const group of Object.values(stack))for(const [parts] of group)
-    for(const g of parts)g.applyQuaternion(rotation).translate(origin.x,origin.y,origin.z);
-  return stack;
+  // Top mount, centring ring, upper spring seat, bump stop and retained hardware.
+  for(const key of ["3_502","5_502","6_502","7_502","8_502"])
+    for(const [parts] of stack[key])for(const g of parts)g.translate(0,travel,0);
+  return placeRearStrut(stack,origin,rotation,tip,carrierX);
 }
 
 // Fit the validated 186/020–021 channel to the four carrier seats and the forward pad.
@@ -3188,7 +5913,13 @@ function bindDiagonal(mesh: THREE.Mesh, right: boolean) {
   };
 }
 
-function prepareRearSuspension(root:THREE.Object3D,initial:FrontFit){
+function prepareRearSuspension(root:THREE.Object3D,initial:FrontFit,fittedCarrier:boolean,
+  buildSupports:(lift:number)=>RearSupports,radius?:THREE.Object3D,toe?:Shape[][],lowerSource?:THREE.Object3D,stabilizer?:THREE.Object3D){
+  let assembly:ReturnType<typeof stabilizerAssembly>;
+  const canLink=fittedCarrier&&lowerSource&&
+    ["PART_007_1","PART_007_2","PART_007_3"].every(name=>radius?.getObjectByName(name) instanceof THREE.Mesh);
+  let lift:number|undefined;
+  let supports:RearSupports={};
   const nodes:{key:string,right:boolean,mesh:THREE.Mesh,basis:THREE.Matrix4}[]=[];
   for(const [name,{key,right,count}] of chassisIndex){
     const mesh=root.getObjectByName(name);
@@ -3224,7 +5955,7 @@ function prepareRearSuspension(root:THREE.Object3D,initial:FrontFit){
   const drivetrain=[false,true].map(right=>{
     const side=right?"R":"L";
     const bracket=add(transPrefix+"Bracket"+side,transmissionBracket(right,manual),right);
-    const mount=add(transPrefix+"Mount"+side,hydraulicMount(active),right);
+    const mount=add(transPrefix+"Mount"+side,hydraulicMount(active,manual?mountDatum:pdkSeat),right);
     const spacers=[true,false].map(upper=>{
       const name=transPrefix+(upper?"SpacerTop":"SpacerBottom")+side;
       const {mesh}=add(name,transmissionSpacer(right,upper),right);
@@ -3237,31 +5968,43 @@ function prepareRearSuspension(root:THREE.Object3D,initial:FrontFit){
   add(rearBrace,[[rearBracePlate(),graphite]]);
   const hardware=[false,true].map(right=>{
     const suffix=right?"R":"L";
-    add(rearGuide+suffix,[[rearAirGuide(),0x2b2e30]],right);
-    return add(rearClampBolts+suffix,[[rearClampHardware(false),steel]],right);
+    const guide=add(rearGuide+suffix,[[rearAirGuide(),0x2b2e30]],right);
+    const bolts=add(rearClampBolts+suffix,[[rearClampHardware(false),steel]],right);
+    return {guide,bolts};
   });
   const diagonals = nodes.filter(n => n.key === "4_5011").map(({mesh,right,basis}) => {
-    // Fallback when viewing the suspension alone or before the body finishes loading.
-    installRear(mesh, [[supportRail(), steel]], right, basis);
-    return bindDiagonal(mesh, right);
+    const syncBody=bindDiagonal(mesh,right);
+    return (moved:boolean,body?:THREE.Object3D|null)=>{
+      const brace=supports.diagonal;
+      if(moved){
+        if(brace)installIndexedRear(mesh,brace,right,basis,[steel]);
+        else installRear(mesh,[[supportRail(),steel]],right,basis);
+      }
+      if(!brace&&body)syncBody(body);
+    };
   });
-  let prior:string|undefined;
+  let prior:string|undefined,positioned=false,profile=false,levelFitted=false;
   return (fit:FrontFit, body?:THREE.Object3D|null)=>{
-    if (body) for (const sync of diagonals) sync(body);
     const spy=fit.version==="spyder",pasm=fit.pasm&&!spy;
+    const nextLift=spy?0:rearSupportLift(fit);
+    const moved=lift!==nextLift;
+    if(moved){
+      lift=nextLift;
+      supports=spy?{}:buildSupports(nextLift);
+    }
+    for(const sync of diagonals)sync(moved,body);
     controller.visible=rearSuspensionVisible(controller.name,fit);
     for(const mesh of pdkParts)mesh.visible=!spy;
     for(const mesh of manualParts)mesh.visible=spy;
     for(const {sender,bracket} of levels){
-      if(spy!==manual&&!sender.right)installRear(sender.mesh,rearLevelSender(!spy),false,sender.basis);
       sender.mesh.visible=rearSuspensionVisible(sender.mesh.name,fit);
       bracket.mesh.visible=rearSuspensionVisible(bracket.mesh.name,fit);
     }
-    const next=mountStyle(fit);
-    if(spy!==manual||next.active!==active){
+    const next=mountStyle(fit),cradle=sportRearFit(fit);
+    if(spy!==manual||next.active!==active||cradle!==profile){
       for(const {bracket,mount,spacers,right} of drivetrain){
-        if(next.active!==active)installRear(mount.mesh,hydraulicMount(next.active),right,mount.basis);
-        if(spy!==manual){
+        installRear(mount.mesh,hydraulicMount(next.active,spy?mountDatum:pdkSeat,cradle),right,mount.basis);
+        if(spy!==manual||cradle!==profile){
           installRear(bracket.mesh,transmissionBracket(right,spy),right,bracket.basis);
           for(const mesh of spacers)mesh.visible=spy;
         }
@@ -3269,25 +6012,113 @@ function prepareRearSuspension(root:THREE.Object3D,initial:FrontFit){
       manual=spy;
       active=next.active;
     }
-    const tune=spy?"X73":pasm?"475":"029";
-    if(prior===tune)return;
-    const frame=!prior||spy!==(prior==="X73");
-    if(spy!==(prior==="X73"))for(const {mesh,basis,right} of hardware)
-      installRear(mesh,[[rearClampHardware(spy),steel]],right,basis);
+    const aligned=fit.version==="boxster"&&fit.blade==="009";
+    const pr=suspensionPr(fit);
+    const tune=spy?"spyder":pr;
+    if(!moved&&prior===tune&&aligned===positioned&&cradle===profile)return;
+    const {plate,vee:fittedVee,crossmember:fittedBeam,sideMember:fittedSide}=supports;
+    const seatLift=cradle&&fittedSide&&fittedCarrier?nextLift:undefined;
+    if(moved)assembly=undefined;
+    if(seatLift!==undefined&&stabilizer&&!assembly)assembly=stabilizerAssembly(stabilizer,seatLift);
+    const barSet=seatLift!==undefined?assembly:undefined;
+    const fitted=cradle&&canLink&&fittedSide?rearWishboneFit(nextLift):undefined;
+    const lower=cradle?lowerArmGeometry(lowerSource,fitted):undefined;
+    const frame=!prior||spy!==(prior==="spyder")||aligned!==positioned||cradle!==profile||(moved&&(!!fitted||seatLift!==undefined));
+    const linked=lower?fitted:undefined;
+    const levelArm=fittedBeam&&linked;
+    for(const {sender} of levels){
+      if(levelArm&&(moved||!levelFitted))
+        installRear(sender.mesh,fittedLevelSender(nextLift,levelArm),sender.right,sender.basis);
+      else if(!levelArm&&(levelFitted||(!sender.right&&(!prior||spy!==(prior==="spyder")))))
+        installRear(sender.mesh,rearLevelSender(sender.right||!spy),sender.right,sender.basis);
+    }
+    levelFitted=!!levelArm;
+    for(const {guide,bolts} of hardware){
+      if(aligned!==positioned||cradle!==profile||(moved&&linked)){
+        const vanes=rearAirGuide(!!linked);
+        if(linked)for(const g of vanes)g.applyMatrix4(linked.guide);
+        installRear(guide.mesh,[[vanes,0x2b2e30]],guide.right,
+          aligned?radiusArmBasis(guide.basis,guide.right):guide.basis);
+      }
+      if(frame){
+        const fasteners=rearClampHardware(spy,barSet?.mount);
+        if(!barSet&&seatLift!==undefined){
+          const [x,y,z]=fittedStabilizerSeat(seatLift);
+          // Keep the existing M8 pair rigid; seat its washer on the rear face.
+          for(const g of fasteners)saddlePitch(g.translate(x-clampX,y-(clampLow+clampHigh)/2,z+15.45+1524),y,z);
+        }
+        installRear(bolts.mesh,[[fasteners,steel]],bolts.right,bolts.basis);
+      }
+    }
     const sides=[false,true].map(right=>{
       const x=rearFace(right,spy);
-      return {...(frame?{...rearLinks(x),...rearBar(x,spy,right),...(!right&&rearFrame())}:{}),
-        ...rearSpring(x,right,spy,pasm)} as Chassis;
+      const carrierX=fittedCarrier&&!spy?x:undefined;
+      return {...(frame?{...rearLinks(x,cradle,right,!spy,aligned,radius,toe,!!lower,!!fittedSide,linked),...rearBar(x,spy,right,cradle,carrierX,seatLift,barSet?.mount),...(!right&&rearFrame(cradle,!spy,!!fittedVee,!!fittedBeam))}:{}),
+        ...(cradle?rearCoilover(right,carrierX):rearSpring(x,right,spy,pasm,aligned?28:0,pr,carrierX))} as Chassis;
     });
     for(const {key,right,mesh,basis} of nodes){
+      if(barSet&&(key==="0_5013"||key==="1_5013")){
+        if(frame){
+          if(key==="0_5013")installIndexedRear(mesh,barSet.tube,false,basis,[graphite]);
+          else installIndexedRear(mesh,barSet.links[Number(right)],right,basis,[steel,rubber]);
+        }
+        continue;
+      }
+      if(key==="5_5011"&&fittedSide){
+        if(moved)installIndexedRear(mesh,fittedSide,right,basis,[alloy]);
+        continue;
+      }
+      if(key==="2_5011"&&fittedBeam){
+        if(moved)installIndexedRear(mesh,fittedBeam,false,basis,[alloy]);
+        continue;
+      }
+      if(key==="3_5011"&&fittedVee){
+        if(moved)installIndexedRear(mesh,fittedVee,false,basis,[steel]);
+        continue;
+      }
+      if(key==="0_5011"){
+        if(moved){
+          if(plate)installIndexedRear(mesh,plate,false,basis,[steel]);
+          else installRear(mesh,[[supportPlate(),steel]],false,basis);
+        }
+        continue;
+      }
       const group=sides[Number(right)][key];
-      if(group)installRear(mesh,group,right,basis);
+      if(!group)continue;
+      if(cradle&&key==="9_5011"&&lower){
+        installIndexedRear(mesh,lower,right,basis,[alloy,steel,rubber]);
+        continue;
+      }
+      const swing=aligned&&(key==="6_5011"||key==="8_5011");
+      installRear(mesh,group,right,swing?radiusArmBasis(basis,right):basis);
     }
+    profile=cradle;
+    positioned=aligned;
     prior=tune;
   };
 }
 
-export function prepareRearRunning(root:THREE.Object3D,drive:boolean,fit:FrontFit){
+// Preserve the approved indexed casting. The generic procedural installer expands
+// triangles before welding and is unsuitable for this dense imported mesh.
+function installIndexedRear(mesh:THREE.Mesh,source:Shape,right:boolean,basis:THREE.Matrix4,colors:number[],carrierX?:number){
+  const local=basis.clone().invert().multiply(new THREE.Matrix4().makeScale(right?-.001:.001,.001,.001));
+  if(carrierX!==undefined)local.multiply(new THREE.Matrix4().makeTranslation(carrierX,rearY,rearZ));
+  const geometry=source.clone().applyMatrix4(local);
+  // The axle material array needs a group for both WebGL rendering and raycasting.
+  if(!geometry.groups.length)geometry.addGroup(0,geometry.index?.count ?? geometry.attributes.position.count,0);
+  if(local.determinant()<0)reverseWinding(geometry);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  mesh.geometry.dispose();
+  mesh.geometry=geometry;
+  if(!mesh.userData.frontAxle)mesh.material=colors.map(()=>new THREE.MeshStandardMaterial());
+  mesh.userData.preserveGarageMaterial=true;
+  mesh.userData.frontAxle=true;
+  mesh.userData.serviceColors=colors;
+  if(carrierX!==undefined)mesh.userData.rearCarrierSource="V497";
+}
+
+export function prepareRearRunning(root:THREE.Object3D,drive:boolean,fit:FrontFit,carrier?:THREE.BufferGeometry,radius?:THREE.Object3D,toe?:THREE.Object3D,lower?:THREE.Object3D,plate?:THREE.Object3D,diagonal?:THREE.Object3D,vee?:THREE.Object3D,crossmember?:THREE.Object3D,sideMember?:THREE.Object3D,stabilizer?:THREE.Object3D){
   const ids=drive?driveIds:hubIds;
   const counts=drive?[5128,2189,4360,2930,1963,1901,2231,3006]:[17755,4321,903,705,982];
   root.updateWorldMatrix(true,true);
@@ -3301,7 +6132,8 @@ export function prepareRearRunning(root:THREE.Object3D,drive:boolean,fit:FrontFi
   }));
   if(!pairs.every(side=>side.every((m,i)=>m instanceof THREE.Mesh&&
     (i>=counts.length||m.geometry.attributes.position.count===counts[i]))))return;
-  const fitSuspension=drive?undefined:prepareRearSuspension(root,fit);
+  const fitSuspension=drive?undefined:prepareRearSuspension(root,fit,!!carrier,
+    lift=>rearPlateGeometry(lift,plate,diagonal,vee,crossmember,sideMember),radius,carrier?toeParts(toe):undefined,lower,stabilizer);
   const fitBrakes=drive?undefined:prepareRearBrakes(root);
   const sides=pairs.map(side=>side.map(m=>{
     const mesh=m as THREE.Mesh;
@@ -3316,12 +6148,18 @@ export function prepareRearRunning(root:THREE.Object3D,drive:boolean,fit:FrontFi
     const spy=next.version==="spyder";
     fitSuspension?.(next,body);
     fitBrakes?.(next);
-    const spec=spy?"981SP":drive&&rearBrakeSpec(next)==="008"?"008":"009";
+    const profile=!drive&&sportRearFit(next);
+    const spec=profile?"009-coil":spy?"981SP":drive&&rearBrakeSpec(next)==="008"?"008":"009";
     if(spec===last)return;
     sides.forEach((side,i)=>{
       const x=rearFace(i===1,spy);
-      const parts=drive?rearHalfshaft(x,i===0,spec==="008",spy):rearUpright(x,spy,i===1);
+      const parts=drive?rearHalfshaft(x,i===0,spec==="008",spy):rearUpright(x,spy,i===1,profile,!!carrier&&!spy);
       side.forEach(({mesh,basis},j)=>{
+        if(!drive&&!spy&&carrier&&j===0){
+          installIndexedRear(mesh,carrier,i===1,basis,[0xb6b8b7],x);
+          return;
+        }
+        if(!drive&&j===0)delete mesh.userData.rearCarrierSource;
         const group=parts[j];
         installRear(mesh,group,i===1,basis);
       });

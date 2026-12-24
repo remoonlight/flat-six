@@ -47,6 +47,10 @@ export function LocatorPage({
   useEffect(() => {
     let cancelled = false;
     const reload = () => {
+      // The standalone tuning window saves mesh offsets separately from the scene.
+      void api().xrayGetMeshState().then((ms) => {
+        if (!cancelled) setMeshState(ms);
+      }).catch(() => {});
       void Promise.all([api().getVehicle(), api().modelOemLinksGet!()]).then(([v, links]) => {
         if (!cancelled) { setVehicle(v); setModelLinks(links.links); }
       }).catch(() => {});
@@ -99,13 +103,11 @@ export function LocatorPage({
       api().cmsListAssets().catch(() => [] as CmsAsset[]),
       api().cmsGetMeshMap().catch(() => null),
       api().xrayLayers().catch(() => null),
-      api().xrayGetMeshState().catch(() => null),
     ])
-      .then(([m, cmsAssets, mm, xray, ms]) => {
+      .then(([m, cmsAssets, mm, xray]) => {
         setAssets(cmsAssets);
         if (mm) setMeshMap(mm);
         if (xray) setXrayScene(xray);
-        if (ms) setMeshState(ms);
 
         const focusZone =
           (initialZoneId && m?.zones.find((z) => z.id === initialZoneId)) ||

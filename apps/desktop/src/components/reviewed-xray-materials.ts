@@ -8,7 +8,35 @@ type Base = { preserve?: boolean };
 type State = { original: THREE.Material | THREE.Material[]; originalGeometry: THREE.BufferGeometry; geometry?: THREE.BufferGeometry; materials: THREE.MeshPhysicalMaterial[]; signature: string; preserve?: boolean };
 const states = new WeakMap<THREE.Mesh, State>();
 const rules: Record<string, Rule> = review.parts;
-const profiles: Record<string, Profile> = review.profiles;
+const profiles: Record<string, Profile> = {
+  ...review.profiles,
+  stainless: { hex: "#C7CACC", metalness: 0.96, roughness: 0.27 },
+  "valve-blue": { hex: "#96D5FF", metalness: 0, roughness: 0.52 },
+};
+
+// Split PDK pieces share a source material, and some have no independent SKU.
+// These are visual finishes for the 981 model, not material specifications.
+const pdkFinishes = new Map<string, string>();
+function pdkFinish(finish: keyof typeof review.profiles | "stainless" | "valve-blue", ...keys: string[]) {
+  for (const key of keys) pdkFinishes.set("PDK981__" + key, finish);
+}
+pdkFinish("stainless", "atfSupply29", "atfReturn28");
+pdkFinish("alloy", "cooler", "gearOilCooler", "gearOilCoolerSeat", "housingNeck23");
+pdkFinish("steel", "flange", "shortFlange15", "parkingLever", "atfFrontHoseClamp", "atfRearHoseClamp",
+  "atfFrontRetainer", "atfRearRetainer", "atfLineRetainer");
+pdkFinish("valve-blue", "pipeValveFront", "pipeValveRear", "changeover20Front", "changeover20Rear");
+pdkFinish("rubber", "pipeFrontValveHose", "pipeCoolantHose8", "pipeCoolantHose22",
+  "pipeRearVacuum11", "pipeChangeoverVacuum11", "pipeVacuum17", "pipeFrontVacuum15",
+  "longFlangeSeal22", "neckGasket14", "gearOilCoolerSeal", "upperEndCapSeal", "lowerEndCapSeal",
+  "parkingShaftSeal", "atfReturnCoolerSeal30", "atfSupplyCoolerSeal30", "atfReturnCaseSeal30", "atfSupplyCaseSeal30");
+pdkFinish("polymer", "pan", "upperEndCap", "lowerEndCap", "valveBracket5", "valveBracket6", "hoseHolder9", "hoseHolder13",
+  "pipeSupport", "pipeShortBend", "pipeAtfRearElbow", "pipeAtfFrontElbow",
+  "pipeVacuum10", "pipeVacuum18", "pipeVacuum19", "pipeRearHoseClip", "pipeRearValveClip", "pipeFrontArcClip",
+  "pipeAuxiliary", "pipeFrontSurface", "pipeRearClipOuterLine", "pipeRearClipULine", "pipeRearClipUFlare",
+  "pipeRearDiagonalLine", "pipeRearDiagonalSocket", "pipeRearRiserLine", "pipeFrontArcLine", "pipeFrontHookLine",
+  "pipeFrontHookBend", "pipeFrontUpperLine", "pipeFrontMiddleLine", "pipeFrontLowerLine",
+  "pipeFrontBundleSleeve", "pipeFrontBundleTrunk", "pipeFrontBundleCollar");
+
 const grains = new WeakMap<object, THREE.DataTexture>();
 
 function carpetGrain(owner: object): THREE.DataTexture {
@@ -43,7 +71,8 @@ export function applyReviewedXrayMaterials(root: THREE.Object3D, links: readonly
     let link: ModelOemLink | undefined;
     for (let p: THREE.Object3D | null = mesh; p && !link; p = p.parent) link = scoped?.get(p.userData.garagePartName ?? p.name);
     const sku = link?.skus.find(s => rules[s]);
-    const rule = sku ? rules[sku] : null;
+    const pdk = assembly === "pm-302-000" ? pdkFinishes.get(mesh.name) : undefined;
+    const rule = pdk ? { finish: pdk } : sku ? rules[sku] : null;
     let state = states.get(mesh);
     const base = bases.get(mesh.uuid);
     if (!rule) {
@@ -55,8 +84,12 @@ export function applyReviewedXrayMaterials(root: THREE.Object3D, links: readonly
       }
       return;
     }
-    const signature = JSON.stringify({ sku, rule });
-    if (state?.signature === signature) return;
+    // Keep the live flow shader when an OEM link is added, removed or edited.
+    const signature = pdk ? "PDK981:" + pdk : JSON.stringify({ sku, rule });
+    if (state?.signature === signature) {
+      if (pdk) for (const mat of state.materials) mat.userData.garageXraySurface.sku = sku;
+      return;
+    }
     if (!state) { state = { original: mesh.material, originalGeometry: mesh.geometry, materials: [], signature: "", preserve: base?.preserve }; states.set(mesh, state); }
     if (rule.finish === "carpet" && !mesh.geometry.getAttribute("uv")) {
       // Generated PETKA meshes lack UVs. Project only a cloned geometry's new UVs;

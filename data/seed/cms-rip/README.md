@@ -13,7 +13,7 @@
 - `mesh-map.template.json` — mesh↔热点可恢复快照
 - 导出物：`.local/cms-rip/`（见 [ADR 004](../../../docs/adr/004-cms-rip-local-only.md)）
 
-CMS 既有参考入口只允许引擎与底盘，不使用 CMS 991 车身。当前车库透视机械层使用 [PETKA 图号分件](../petka-models/README.md)，车身／内饰见 [主模型说明](../flat-six/README.md)。Locator 保留既有单模型与 2D 对应能力；清单不代表缺失资产已补齐。
+Locator 的 CMS 参考入口只使用引擎与底盘。车库透视机械层使用 [PETKA 图号分件](../petka-models/README.md)，车身／内饰见 [主模型说明](../flat-six/README.md)。Locator 保留既有单模型与 2D 对应能力；清单不代表缺失资产已补齐。
 
 ## 从 seed 恢复（PowerShell）
 

@@ -1,0 +1,201 @@
+{
+  "version": 1,
+  "groups": {
+    "powercase": [
+      {
+        "id": "010-000-block",
+        "petFigure": "010-000",
+        "path": "010-000-block.gltf",
+        "nodes": [
+          "tripo_part_20"
+        ],
+        "buffers": [
+          "010-000-block-1.bin",
+          "010-000-block-2.bin",
+          "010-000-block-3.bin"
+        ]
+      },
+      {
+        "id": "320-000-housing",
+        "petFigure": "320-000",
+        "path": "320-000-housing.glb",
+        "nodes": [
+          "tripo_part_18",
+          "PDK981__upperEndCap",
+          "PDK981__lowerEndCap"
+        ]
+      },
+      {
+        "id": "320-005-flange-pan",
+        "petFigure": "320-005",
+        "path": "320-005-flange-pan.glb",
+        "nodes": [
+          "PDK981__flange",
+          "PDK981__pan"
+        ]
+      },
+      {
+        "id": "360-000-cooling",
+        "petFigure": "360-000",
+        "path": "360-000-cooling.glb",
+        "nodes": [
+          "PDK981__cooler",
+          "PDK981__gearOilCooler",
+          "PDK981__lines",
+          "PDK981__pipes"
+        ]
+      }
+    ],
+    "intake": [
+      {
+        "id": "107-010-banks",
+        "petFigure": "107-010",
+        "path": "107-010-banks.glb",
+        "nodes": [
+          "Intake 01-06",
+          "Intake 07-12"
+        ]
+      },
+      {
+        "id": "107-010-plenum",
+        "petFigure": "107-010",
+        "path": "107-010-plenum.gltf",
+        "nodes": [
+          "Centre plenum"
+        ],
+        "buffers": [
+          "107-010-plenum-1.bin",
+          "107-010-plenum-2.bin",
+          "107-010-plenum-3.bin"
+        ]
+      },
+      {
+        "id": "107-010-throttle",
+        "petFigure": "107-010",
+        "path": "107-010-throttle.glb",
+        "nodes": [
+          "Throttle body"
+        ]
+      }
+    ],
+    "carrier": [
+      {
+        "id": "501-001-carrier",
+        "petFigure": "501-001",
+        "path": "501-001-carrier.gltf",
+        "nodes": [
+          "RearCarrier981__casting"
+        ],
+        "buffers": [
+          "501-001-carrier-1.bin",
+          "501-001-carrier-2.bin",
+          "501-001-carrier-3.bin"
+        ]
+      }
+    ]
+  },
+  "sources": [
+    {
+      "path": "powercase-981.glb",
+      "bytes": 234802240,
+      "sha256": "e7c7fd9f46a173fb7cd54c07dfd79d4044a7290631a0d7012f829f2ab7a3d897"
+    },
+    {
+      "path": "intake-981.glb",
+      "bytes": 197250216,
+      "sha256": "b549811bb8bc256068b3b7530c90b1f190c33c4c3695a306ede00c4a2357f995"
+    },
+    {
+      "path": "rear-carrier-981.glb",
+      "bytes": 109362464,
+      "sha256": "7c71b661c9b19ba619de96ef6894d686dbe41f2ae4949cf91d5879696e621a2f"
+    }
+  ],
+  "files": [
+    {
+      "path": "010-000-block-1.bin",
+      "bytes": 38511948,
+      "sha256": "627e99cea2bf4cd567ea3affa09577328d79410b6c57befca50d1e23a04090ba"
+    },
+    {
+      "path": "010-000-block-2.bin",
+      "bytes": 38511948,
+      "sha256": "75fbf96d60e29ff58ddb81607b3d8493a9ae71259fcc1721d70ad8cfbf3e1532"
+    },
+    {
+      "path": "010-000-block-3.bin",
+      "bytes": 77028888,
+      "sha256": "67e78cd5e636c5772fff57f8b937f625738a83f8341cd6a8854716b35ac39451"
+    },
+    {
+      "path": "010-000-block.gltf",
+      "bytes": 1928,
+      "sha256": "0d190e98292616bf4a1aed9ac777cdd4ec220f35834343aa76c3d861b48a5eae"
+    },
+    {
+      "path": "320-000-housing.glb",
+      "bytes": 46287828,
+      "sha256": "de7fe08eafc00af6db341fdf221a4f7206960c4c6636fe4739e87cd85540a96c"
+    },
+    {
+      "path": "320-005-flange-pan.glb",
+      "bytes": 1779640,
+      "sha256": "854b929fd4ea7db61ec251605a294bbe5c38d115ce34d66b1ab2edabebdd4bb5"
+    },
+    {
+      "path": "360-000-cooling.glb",
+      "bytes": 32681596,
+      "sha256": "689ead14bca6a53ad9d09970191f7ed0f92c065feafe0d05cbd713a7db548c97"
+    },
+    {
+      "path": "107-010-banks.glb",
+      "bytes": 88370216,
+      "sha256": "aea8ccfbc0797ae42780dcd5e4ebc1adee4abd9d5f1d1377533aaddf5b0091e1"
+    },
+    {
+      "path": "107-010-plenum-1.bin",
+      "bytes": 27157752,
+      "sha256": "39628dcf4c8320ca96a00abe62c8e2723fcbca0eb7d0293e514d826833b59e06"
+    },
+    {
+      "path": "107-010-plenum-2.bin",
+      "bytes": 27157752,
+      "sha256": "2a1df255ec5bdd96fa5af89f8005025d758485e4cefc4f752f8dea813e5c4b7f"
+    },
+    {
+      "path": "107-010-plenum-3.bin",
+      "bytes": 54322416,
+      "sha256": "2e458a35cdad26c7024e874ac1642869b911ebedc5b92d40d3e56750d80b4f39"
+    },
+    {
+      "path": "107-010-plenum.gltf",
+      "bytes": 2305,
+      "sha256": "8c01f1fee949d9dcf7ddc51d0e83c18b9e63aadf13f4f8c5f0d9b353f331f428"
+    },
+    {
+      "path": "107-010-throttle.glb",
+      "bytes": 241512,
+      "sha256": "c937e54ae6427ce37adf2a3028aae0b8ab0917b5a0e35422d078a416e143940f"
+    },
+    {
+      "path": "501-001-carrier-1.bin",
+      "bytes": 27340104,
+      "sha256": "e428cb60d5f3d47d2b9f4230610ce1cf28db3bdcce8756d978e1c362cd762ce4"
+    },
+    {
+      "path": "501-001-carrier-2.bin",
+      "bytes": 27340104,
+      "sha256": "6117e3f87d53025395a094db55908a8ca1ab74d315d357a9c67768c7a10f94b8"
+    },
+    {
+      "path": "501-001-carrier-3.bin",
+      "bytes": 54681072,
+      "sha256": "c093eeb388877c15801b938f9378a8397c2d369874ec085f4ee54abe1f5b5f5d"
+    },
+    {
+      "path": "501-001-carrier.gltf",
+      "bytes": 2113,
+      "sha256": "c2e2fa30e27c5c39239b4e3a5202d1e084e1ef7037f5ec835eba7cbc0a9b6711"
+    }
+  ]
+}

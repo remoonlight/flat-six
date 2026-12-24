@@ -1,0 +1,118 @@
+{
+  "asset": {
+    "generator": "Khronos glTF Blender I/O v5.3.43",
+    "version": "2.0"
+  },
+  "scene": 0,
+  "scenes": [
+    {
+      "name": "Scene",
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "name": "tripo_part_20"
+    }
+  ],
+  "meshes": [
+    {
+      "name": "A123_shell.001",
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0,
+            "NORMAL": 1
+          },
+          "indices": 2
+        }
+      ]
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "count": 3209329,
+      "type": "VEC3",
+      "max": [
+        0.2523517310619354,
+        0.5955597162246704,
+        0.5173372030258179
+      ],
+      "min": [
+        -0.31218263506889343,
+        0.06538628786802292,
+        -0.4922636151313782
+      ]
+    },
+    {
+      "bufferView": 1,
+      "byteOffset": 0,
+      "componentType": 5126,
+      "count": 3209329,
+      "type": "VEC3",
+      "max": [
+        1,
+        1,
+        1
+      ],
+      "min": [
+        -1,
+        -1,
+        -1
+      ]
+    },
+    {
+      "bufferView": 2,
+      "byteOffset": 0,
+      "componentType": 5125,
+      "count": 19257222,
+      "type": "SCALAR",
+      "max": [
+        3209328
+      ],
+      "min": [
+        0
+      ]
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 38511948,
+      "target": 34962
+    },
+    {
+      "buffer": 1,
+      "byteOffset": 0,
+      "byteLength": 38511948,
+      "target": 34962
+    },
+    {
+      "buffer": 2,
+      "byteOffset": 0,
+      "byteLength": 77028888,
+      "target": 34963
+    }
+  ],
+  "buffers": [
+    {
+      "uri": "010-000-block-1.bin",
+      "byteLength": 38511948
+    },
+    {
+      "uri": "010-000-block-2.bin",
+      "byteLength": 38511948
+    },
+    {
+      "uri": "010-000-block-3.bin",
+      "byteLength": 77028888
+    }
+  ]
+}
